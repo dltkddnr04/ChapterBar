@@ -393,7 +393,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     image.template=YES;
     return image;
 }
-@interface Delegate : NSObject <NSApplicationDelegate>
+@interface Delegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property(strong) Timeline *timeline;
 @property(strong) NSTouchBar *bar;
 @property(strong) NSButton *playButton;
@@ -403,6 +403,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 @property NSUInteger commandEpoch, presentationEpoch;
 @property(strong) NSCustomTouchBarItem *tray;
 @property(strong) NSStatusItem *status;
+@property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem;
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS;
 @property BOOL presented, polling, enabled, busy;
@@ -412,12 +413,23 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 @property(strong) dispatch_queue_t queue;
 @end
 @implementation Delegate
+- (void)updateStatusMenu {
+    // enabled is the user's auto-display preference, not the unreliable cached
+    // private modal visibility. Keep explicit recovery available while enabled.
+    self.modeMenuItem.title=self.enabled?@"순정 Touch Bar로 돌아가기":@"ChapterBar 활성화";
+    self.modeMenuItem.action=self.enabled?@selector(returnToSystem:):@selector(toggle:);
+    self.reopenMenuItem.hidden=!self.enabled;
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    if(menu==self.status.menu)[self updateStatusMenu];
+}
 - (void)updateStatusIcon {
     NSStatusBarButton *button=self.status.button;
     NSString *label=self.enabled?@"ChapterBar — On":@"ChapterBar — Off";
     button.title=@"";button.imagePosition=NSImageOnly;
     button.image=chapterBarStatusImage(self.enabled);
     button.toolTip=label;button.accessibilityLabel=label;
+    [self updateStatusMenu];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     if([NSProcessInfo.processInfo.arguments containsObject:@"--probe-native"]){nativeProbe();[NSApp terminate:nil];return;}
@@ -481,7 +493,14 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [panel layoutSubtreeIfNeeded];
     NSLog(@"panel budget: %.1f (empty escape=%d)",panel.widthBudget,self.emptyEscapeConfigured);
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];[self updateStatusIcon];
-    NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"순정 Touch Bar로 돌아가기",@"returnToSystem:"],@[@"Touch Bar 다시 열기",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
+    NSMenu *menu=[NSMenu new];menu.delegate=self;
+    self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
+    self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
+    self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 다시 열기" action:@selector(manual:) keyEquivalent:@""];
+    self.reopenMenuItem.target=self;[menu addItem:self.reopenMenuItem];
+    NSMenuItem *quitItem=[[NSMenuItem alloc] initWithTitle:@"ChapterBar 종료" action:@selector(quit:) keyEquivalent:@""];
+    quitItem.target=self;[menu addItem:quitItem];
+    self.status.menu=menu;[self updateStatusMenu];
     void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
     SEL add=NSSelectorFromString(@"addSystemTrayItem:");void (*presence)(NSString *,BOOL)=dfr?dlsym(dfr,"DFRElementSetControlStripPresenceForIdentifier"):NULL;
     void (*closeBox)(BOOL)=dfr?dlsym(dfr,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
