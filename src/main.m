@@ -79,7 +79,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
         CGFloat tw=MIN(span,ceil([activeChapter sizeWithAttributes:white].width)+12),tx=MAX(x,MIN(x+span-tw,activeCenter-tw/2));
-        [[NSColor colorWithWhite:0 alpha:.86] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(tx,18,tw,12) xRadius:3 yRadius:3] fill];
+        // Draw only the title; do not cover the heatmap with a badge.
         [activeChapter drawInRect:NSMakeRect(tx+3,18,MAX(1,tw-6),12) withAttributes:attr];
     }
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
@@ -181,11 +181,13 @@ static void nativeProbe(void){
     playItem.view=self.playButton;
     self.bar.templateItems=[NSSet setWithObjects:playItem,item,nil];self.bar.defaultItemIdentifiers=@[playID,itemID];
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"YT Bar";
-    NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"Touch Bar 다시 열기",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
+    NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"순정 Touch Bar로 돌아가기",@"returnToSystem:"],@[@"Touch Bar 다시 열기",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
     void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
     SEL add=NSSelectorFromString(@"addSystemTrayItem:");void (*presence)(NSString *,BOOL)=dfr?dlsym(dfr,"DFRElementSetControlStripPresenceForIdentifier"):NULL;
     void (*closeBox)(BOOL)=dfr?dlsym(dfr,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
-    if(closeBox)closeBox(YES);
+    BOOL showCloseBox=[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"];
+    if(closeBox){closeBox(showCloseBox);NSLog(@"system close box requested: %@",showCloseBox?@"visible":@"hidden");}
+    else NSLog(@"system close box API unavailable");
     if(presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"YT" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
     self.timer=[NSTimer scheduledTimerWithTimeInterval:.20 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
 }
@@ -236,6 +238,9 @@ static void nativeProbe(void){
     self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSLog(@"command %@ %.3f -> %@",op,t,result);dispatch_async(dispatch_get_main_queue(),^{if(epoch!=self.commandEpoch)return;self.busy=NO;if(seek){if(![result isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command rejected");}else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}}[self tick:nil];});}});
 }
 - (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self hide];self.status.button.title=self.enabled?@"YT Bar":@"YT Off";}
+- (void)returnToSystem:(id)sender {
+    self.enabled=NO;self.status.button.title=@"YT Off";[self dismissModal];
+}
 - (void)manual:(id)sender {
     // The system close button can dismiss the modal without informing us.
     // Never trust our cached presented flag on an explicit reopen request.
