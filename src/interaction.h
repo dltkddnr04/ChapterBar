@@ -3,6 +3,12 @@
 #include <math.h>
 #include <stdbool.h>
 static inline double tb_clamp(double x,double low,double high){return fmax(low,fmin(high,x));}
+typedef struct { double buttonWidth,timelineX,timelineWidth; } TBPanelLayout;
+static inline TBPanelLayout tb_panel_layout(double width){
+    width=fmax(0,width);
+    double button=fmin(72,fmax(0,width-12)),left=fmin(width,button+8);
+    return (TBPanelLayout){button,left,fmax(0,width-left)};
+}
 static inline double tb_axis_left(void){return 3.0;}
 static inline double tb_axis_span(double width){return fmax(1,width-7.0);}
 static inline double tb_time(double x,double width,double duration){return tb_clamp((x-tb_axis_left())/tb_axis_span(width),0,1)*duration;}

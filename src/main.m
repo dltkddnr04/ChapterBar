@@ -201,7 +201,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
 
 @end
 
-// Opt-in experiment: empty replacement for the system Escape/close region.
+// Default on verified Apple-silicon architecture; opt out with --show-close-box.
 // Restricted to Apple silicon, whose Touch Bar Macs have a physical Escape key.
 @interface EmptyEscapeView : NSView
 @end
@@ -212,7 +212,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
 static BOOL closeExperimentRequested(void) {
 #if defined(__arm64__) || defined(__aarch64__)
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    return [args containsObject:@"--experimental-hide-close-box"] && ![args containsObject:@"--show-close-box"];
+    return ![args containsObject:@"--show-close-box"];
 #else
     return NO;
 #endif
@@ -257,6 +257,17 @@ static void inspectCloseViews(NSView *view, NSUInteger depth, NSUInteger *count)
     for(NSView *sub in view.subviews)inspectCloseViews(sub,depth+1,count);
 }
 
+// Request more than the available application region, allowing AppKit to compress
+// the single item to the negotiated width instead of capping it at 600pt.
+static CGFloat preferredPanelWidth(void) {
+    NSArray *args=NSProcessInfo.processInfo.arguments;
+    if([args containsObject:@"--legacy-panel-width"])return 600;
+    for(NSString *arg in args)if([arg hasPrefix:@"--panel-width="]){
+        double width=[[arg substringFromIndex:14] doubleValue];
+        if(isfinite(width)&&width>=300&&width<=1200)return width;
+    }
+    return 1000;
+}
 // A single item prevents the system from dropping the rightmost timeline independently.
 @interface PlaybackPanel : NSView
 @property(strong) NSButton *button;
@@ -264,24 +275,24 @@ static void inspectCloseViews(NSView *view, NSUInteger depth, NSUInteger *count)
 @property NSSize lastLoggedSize;
 @end
 @implementation PlaybackPanel
-- (NSSize)intrinsicContentSize { return NSMakeSize(600,30); }
+- (NSSize)intrinsicContentSize { return NSMakeSize(preferredPanelWidth(),30); }
 - (void)layout {
     [super layout];
     CGFloat w=NSWidth(self.bounds), h=NSHeight(self.bounds);
-    CGFloat buttonWidth=MIN(72,MAX(0,w-12));
-    CGFloat left=MIN(w,buttonWidth+8);
+    TBPanelLayout layout=tb_panel_layout(w);
+    CGFloat buttonWidth=layout.buttonWidth,left=layout.timelineX;
     self.button.frame=NSMakeRect(0,0,buttonWidth,h);
-    self.timeline.frame=NSMakeRect(left,0,MAX(0,w-left),h);
+    self.timeline.frame=NSMakeRect(left,0,layout.timelineWidth,h);
     if(!NSEqualSizes(self.lastLoggedSize,self.bounds.size)){
         self.lastLoggedSize=self.bounds.size;
-        NSLog(@"panel layout: %.1fx%.1f button=%.1f timeline=%.1f",w,h,buttonWidth,NSWidth(self.timeline.frame));
+        NSLog(@"panel layout: %.1fx%.1f preferred=%.1f button=%.1f timeline=%.1f",w,h,preferredPanelWidth(),buttonWidth,NSWidth(self.timeline.frame));
     }
 }
 - (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; self.needsLayout=YES; }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow]; self.needsLayout=YES;
     NSLog(@"panel window: %@",self.window?@"attached":@"detached");
-    if(self.window && (closeExperimentRequested()||[NSProcessInfo.processInfo.arguments containsObject:@"--inspect-close-box"])) {
+    if(self.window && [NSProcessInfo.processInfo.arguments containsObject:@"--inspect-close-box"]) {
         __weak PlaybackPanel *weakSelf=self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
             PlaybackPanel *panel=weakSelf;if(!panel.window)return;
@@ -308,6 +319,8 @@ static void nativeProbe(void){
 @property(strong) NSTouchBar *bar;
 @property(strong) NSButton *playButton;
 @property(strong) NSView *nativeButtonOwner;
+@property(strong) NSImage *playIcon,*pauseIcon;
+@property NSInteger lastPlaybackIcon;
 @property NSUInteger commandEpoch;
 @property(strong) NSCustomTouchBarItem *tray;
 @property(strong) NSStatusItem *status;
@@ -337,7 +350,7 @@ static void nativeProbe(void){
                 id native=((id(*)(id,SEL))objc_msgSend)(self.nativeButtonOwner,make);
                 if([native isKindOfClass:NSButton.class]){
                     self.playButton=native;[self.playButton removeFromSuperview];
-                    for(NSString *binding in @[@"value",@"enabled",@"target",@"argument",@"image"]){if([self.playButton infoForBinding:binding])[self.playButton unbind:binding];}
+                    for(NSString *binding in @[@"value",@"enabled",@"target",@"argument",@"image",@"alternateImage",@"state",@"objectValue"]){if([self.playButton infoForBinding:binding])[self.playButton unbind:binding];}
                     self.playButton.target=self;self.playButton.action=@selector(togglePlayback:);
                     NSLog(@"play button: AVKit factory %@",NSStringFromClass(self.playButton.class));
                 }
@@ -345,9 +358,22 @@ static void nativeProbe(void){
         }
     }@catch(NSException *e){NSLog(@"AVKit button factory failed: %@",e);self.playButton=nil;self.nativeButtonOwner=nil;} }
     if(!self.playButton){self.playButton=[NSButton buttonWithImage:[NSImage imageNamed:NSImageNameTouchBarPlayTemplate] target:self action:@selector(togglePlayback:)];self.playButton.bordered=YES;NSLog(@"play button: AppKit fallback (not original AVKit)");}
+    // Keep the AVKit-created button/bezel, but make Safari state the only
+    // authority for the icon, independent of the NSButton cell toggle state.
+    self.playIcon=[NSImage imageNamed:NSImageNameTouchBarPlayTemplate];
+    self.pauseIcon=[NSImage imageNamed:NSImageNameTouchBarPauseTemplate];
+    if(@available(macOS 11.0,*)){
+        if(!self.playIcon)self.playIcon=[NSImage imageWithSystemSymbolName:@"play.fill" accessibilityDescription:@"Play"];
+        if(!self.pauseIcon)self.pauseIcon=[NSImage imageWithSystemSymbolName:@"pause.fill" accessibilityDescription:@"Pause"];
+    }
+    [self.playButton setButtonType:NSButtonTypeMomentaryPushIn];
+    self.playButton.imagePosition=NSImageOnly;
+    self.playButton.state=NSControlStateValueOff;
+    self.lastPlaybackIcon=-1;
+    NSLog(@"play icon assets: play=%@ pause=%@",self.playIcon?@"available":@"missing",self.pauseIcon?@"available":@"missing");
     self.playButton.enabled=NO;
     self.playButton.accessibilityLabel=@"Play";
-    PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
+    PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,preferredPanelWidth(),30)];
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.
@@ -369,7 +395,9 @@ static void nativeProbe(void){
     BOOL showCloseBox=[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"];
     if(closeBox){closeBox(showCloseBox);NSLog(@"system close box requested: %@",showCloseBox?@"visible":@"hidden");}
     else NSLog(@"system close box API unavailable");
-    if(presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"YT" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
+    BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
+    if(showTray&&presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"YT" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
+    else if(presence){presence(trayID,NO);NSLog(@"YT tray: hidden; menu bar reopen remains available");}
     self.timer=[NSTimer scheduledTimerWithTimeInterval:.20 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
 }
 - (BOOL)safariFront {return [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Safari"];}
@@ -428,9 +456,20 @@ static void nativeProbe(void){
 - (void)updatePlaybackButton {
     BOOL active=[self.timeline.state[@"active"] boolValue], paused=[self.timeline.state[@"paused"] boolValue];
     self.playButton.enabled=active&&!self.busy;
-    NSImage *image=[NSImage imageNamed:paused?NSImageNameTouchBarPlayTemplate:NSImageNameTouchBarPauseTemplate];
-    if(image&&self.playButton.image!=image)self.playButton.image=image;
+    if(!active)return;
+    NSImage *image=paused?self.playIcon:self.pauseIcon;
+    // Both normal and alternate images agree; the native button's internal
+    // highlighted/on state cannot substitute a stale icon.
+    if(image){
+        if(self.playButton.image!=image)self.playButton.image=image;
+        if(self.playButton.alternateImage!=image)self.playButton.alternateImage=image;
+        if(self.playButton.state!=NSControlStateValueOff)self.playButton.state=NSControlStateValueOff;
+    }
     self.playButton.accessibilityLabel=paused?@"Play":@"Pause";
+    if(self.lastPlaybackIcon!=(NSInteger)paused){
+        self.lastPlaybackIcon=(NSInteger)paused;self.playButton.needsDisplay=YES;
+        NSLog(@"playback icon: %@ (Safari paused=%d, asset=%@)",paused?@"play":@"pause",paused,image?@"available":@"missing");
+    }
 }
 - (void)send:(NSString *)op time:(double)t {
     NSString *videoID=self.timeline.state[@"id"];if(!videoID)return;
@@ -438,7 +477,7 @@ static void nativeProbe(void){
     NSUInteger epoch=++self.commandEpoch;
     if(seek){self.timeline.pendingSeek=YES;self.timeline.pendingVideoID=videoID;self.timeline.pendingTime=t;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+5;self.timeline.needsDisplay=YES;}
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[videoID] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();":[NSString stringWithFormat:@"const t=%.6f;const p=document.querySelector('#movie_player');if(typeof p?.seekTo==='function')p.seekTo(t,true);else v.currentTime=t;",t];
+    NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();return v.paused?'paused':'playing';":[NSString stringWithFormat:@"const t=%.6f;const p=document.querySelector('#movie_player');if(typeof p?.seekTo==='function')p.seekTo(t,true);else v.currentTime=t;",t];
     NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||document.querySelector('#movie_player.ad-showing'))return 'missing';const actualID=document.querySelector('#movie_player')?.getVideoData?.()?.video_id;if(actualID&&actualID!==%@ [0])return 'stale';%@return 'ok';})()",json,json,action];
     self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSLog(@"command %@ %.3f -> %@",op,t,result);dispatch_async(dispatch_get_main_queue(),^{if(epoch!=self.commandEpoch)return;self.busy=NO;if(seek){if(![result isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command rejected");}else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}}[self tick:nil];});}});
 }
