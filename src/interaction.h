@@ -30,6 +30,12 @@ static inline TBSegment tb_segment(double x,double span,double duration,double a
 static inline double tb_time(double x,double width,double duration){return tb_clamp((x-tb_axis_left())/tb_axis_span(width),0,1)*duration;}
 static inline bool tb_dragged(double origin,double x,bool already){return already||fabs(x-origin)>=5;}
 static inline double tb_target(double t,bool dragged,const double *starts,unsigned long count){if(dragged||!count)return t;for(unsigned long i=count;i>0;i--)if(t>=starts[i-1])return starts[i-1];return starts[0];}
+// External seeking must freeze extrapolation until Safari reports the new position.
+static inline double tb_display_time(double actual,double duration,double rate,double elapsed,bool paused,bool seeking){
+    if(!isfinite(actual)||!isfinite(duration)||duration<=0)return 0;
+    double delta=(!paused&&!seeking&&isfinite(rate)&&isfinite(elapsed))?tb_clamp(elapsed,0,1.5)*rate:0;
+    return tb_clamp(actual+delta,0,duration);
+}
 static inline bool tb_seek_confirmed(double actual,double target,double elapsed,double rate,bool paused){double predicted=target+(paused?0:fmax(0,elapsed)*rate);return fabs(actual-target)<=0.8||fabs(actual-predicted)<=0.8;}
 // Place the chapter first, without reserving space for the time label.
 typedef enum { TB_TIME_HIDDEN=0, TB_TIME_RIGHT, TB_TIME_LEFT } TBTimeSide;

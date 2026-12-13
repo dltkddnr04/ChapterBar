@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+node --check src/state.js
+node tests/state.test.js
+bash -n build.sh
+for f in tests/*.test.c; do
+  cc -std=c11 -Wall -Wextra -Werror "$f" -lm -o "$tmp/test"
+  "$tmp/test"
+done
+if [[ $(uname -s) == Darwin ]]; then
+  xcrun clang -fobjc-arc -framework Foundation tests/payload.test.m -o "$tmp/payload"
+  "$tmp/payload"
+else
+  echo 'SKIP: Foundation payload validation test (macOS required)'
+fi

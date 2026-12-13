@@ -1,11 +1,17 @@
 (() => {
   if (location.hostname !== 'www.youtube.com' || location.pathname !== '/watch') return JSON.stringify({active:false});
   const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
-  if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0)return JSON.stringify({active:false});
+  if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});
   const id=new URL(location.href).searchParams.get('v'); if(!id)return JSON.stringify({active:false});
   const flexy=document.querySelector('ytd-watch-flexy');
   const flexID=flexy?.getAttribute('video-id'); if(flexID&&flexID!==id)return JSON.stringify({active:false});
   const playerID=p.getVideoData?.()?.video_id; if(playerID&&playerID!==id)return JSON.stringify({active:false});
+  // A previous video's cached paths/titles must not survive a confirmed SPA switch.
+  const session=window.__touchBarVideoSession;
+  if(!session||session.id!==id||session.duration!==v.duration){
+    delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__touchBarHeatCache;
+    window.__touchBarVideoSession={id,duration:v.duration};
+  }
   const text=o=>typeof o==='string'?o:o?.simpleText||o?.runs?.map(x=>x.text).join('')||o?.content||'';
   const clean=s=>String(s??'').trim().replace(/\s+/g,' ');
   const norm=arr=>{if(!Array.isArray(arr)||arr.length<2)return [];const out=arr.map(x=>({start:Number(x?.chapterRenderer?.timeRangeStartMillis??NaN)/1000,title:clean(text(x?.chapterRenderer?.title))}));return out.every((x,i)=>Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&x.title&&(i===0?x.start===0:x.start>out[i-1].start))?out:[];};
@@ -119,7 +125,13 @@
   const previous=window.__touchBarVerifiedChapters;
   const signature=arr=>JSON.stringify(arr.map(c=>[c.start,c.title]));
   for(const c of candidates){const geometryOK=geometryMatches(c.chapters),titleOK=titleMatches(c.chapters);diag.candidates.push({source:c.source,count:c.chapters.length,starts:c.chapters.map(x=>x.start),titles:c.chapters.map(x=>x.title),geometryOK,titleOK});if(!chosen&&geometryOK&&(titleOK||(previous?.id===id&&previous.signature===signature(c.chapters))))chosen=c;}
-  if(chosen)window.__touchBarVerifiedChapters={id,signature:signature(chosen.chapters)};
+  // A hidden/rebuilding controls DOM may temporarily expose no chapter data.
+  // Keep previously validated metadata for the same video only when there is
+  // no conflicting geometry or competing current metadata.
+  if(!chosen&&!candidates.length&&previous?.id===id&&previous.duration===v.duration&&valid(previous.chapters)&&geometryMatches(previous.chapters)){
+    chosen={chapters:previous.chapters,source:previous.source,key:previous.key};
+  }
+  if(chosen)window.__touchBarVerifiedChapters={id,duration:v.duration,signature:signature(chosen.chapters),chapters:chosen.chapters,source:chosen.source,key:chosen.key};
   let chapters=chosen?.chapters||[],source=chosen?.source||'none',approximate=false;
   // If no trustworthy metadata matches, reproduce the visible geometry without inventing titles.
   // All unknown titles remain blank. Never import unrelated key moments or description timestamps.
@@ -239,7 +251,16 @@
     }
     return null;
   }
-  const heat=svgHeat()||{source:'none',image:'',count:0};
+  let heat=svgHeat();
+  // If the controls are temporarily removed altogether, retain the calibrated
+  // chapter raster only for identical time boundaries in the same video.
+  // A partially populated/mismatched SVG set is not safe to reuse.
+  if(!heat&&!(p.querySelectorAll?.('.ytp-heat-map-chapter')||[]).length&&!(p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[]).length){
+    const cached=window.__touchBarHeatCache?.heat;
+    const starts=chapters.map(c=>c.start/v.duration).concat(1);
+    if(cached?.geometry?.mode==='chapter-local'&&JSON.stringify(cached.geometry.starts)===JSON.stringify(starts)&&cached.geometry.approximate===approximate)heat=cached;
+  }
+  heat=heat||{source:'none',image:'',count:0};
   diag.heatGeometry=heat.geometry||null;diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
-  return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,seeking:!!v.seeking,rate:v.playbackRate,chapters,source,approximate,heatImage:heat.image,heatSource:heat.source,diagnostics:diag});
+  return JSON.stringify({active:true,id,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,rate:v.playbackRate,chapters,source,approximate,heatImage:heat.image,heatSource:heat.source,diagnostics:diag});
 })()
