@@ -10,6 +10,7 @@
 #import "interaction.h"
 
 static NSString *const itemID=@"local.touchbarchapters.timeline";
+static NSString *const emptyEscapeID=@"local.touchbarchapters.experimental.empty-escape";
 static NSString *const trayID=@"local.touchbarchapters.tray";
 static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"",[[s stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"] stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]; }
 static NSString *evalJS(NSString *js) {
@@ -200,6 +201,62 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
 
 @end
 
+// Opt-in experiment: empty replacement for the system Escape/close region.
+// Restricted to Apple silicon, whose Touch Bar Macs have a physical Escape key.
+@interface EmptyEscapeView : NSView
+@end
+@implementation EmptyEscapeView
+- (NSSize)intrinsicContentSize { return NSMakeSize(0,30); }
+- (BOOL)acceptsFirstResponder { return NO; }
+@end
+static BOOL closeExperimentRequested(void) {
+#if defined(__arm64__) || defined(__aarch64__)
+    NSArray *args=NSProcessInfo.processInfo.arguments;
+    return [args containsObject:@"--experimental-hide-close-box"] && ![args containsObject:@"--show-close-box"];
+#else
+    return NO;
+#endif
+}
+static BOOL configureEmptyEscape(NSTouchBar *bar) {
+    SEL set=NSSelectorFromString(@"setEscapeKeyReplacementItemIdentifier:");
+    SEL get=NSSelectorFromString(@"escapeKeyReplacementItemIdentifier");
+    SEL getItem=NSSelectorFromString(@"escapeKeyReplacementItem");
+    SEL setItem=NSSelectorFromString(@"setEscapeKeyReplacementItem:");
+    NSSet *original=bar.templateItems;
+    @try {
+        NSCustomTouchBarItem *empty=[[NSCustomTouchBarItem alloc] initWithIdentifier:emptyEscapeID];
+        empty.view=[[EmptyEscapeView alloc] initWithFrame:NSMakeRect(0,0,0,30)];
+        bar.templateItems=[original setByAddingObject:empty];
+        if([bar respondsToSelector:set]) ((void(*)(id,SEL,id))objc_msgSend)(bar,set,emptyEscapeID);
+        else if([bar respondsToSelector:setItem]) ((void(*)(id,SEL,id))objc_msgSend)(bar,setItem,empty);
+        else {bar.templateItems=original;NSLog(@"close experiment: replacement setter unavailable");return NO;}
+        id identifier=[bar respondsToSelector:get]?((id(*)(id,SEL))objc_msgSend)(bar,get):nil;
+        id item=[bar respondsToSelector:getItem]?((id(*)(id,SEL))objc_msgSend)(bar,getItem):nil;
+        NSLog(@"close experiment: replacement identifier=%@ item=%@ (request only)",identifier,item?NSStringFromClass([item class]):@"nil");
+        if([identifier isEqual:emptyEscapeID]||([item isKindOfClass:NSTouchBarItem.class]&&[[item identifier] isEqual:emptyEscapeID]))return YES;
+    } @catch(NSException *e) {NSLog(@"close experiment: replacement rejected %@",e);}
+    @try {
+        if([bar respondsToSelector:set]) ((void(*)(id,SEL,id))objc_msgSend)(bar,set,nil);
+        else if([bar respondsToSelector:setItem]) ((void(*)(id,SEL,id))objc_msgSend)(bar,setItem,nil);
+        bar.templateItems=original;
+    } @catch(NSException *e){NSLog(@"close experiment: reset failed %@",e);}
+    return NO;
+}
+// Read-only diagnostics confined to the window hosting our own panel.
+static void inspectCloseViews(NSView *view, NSUInteger depth, NSUInteger *count) {
+    if(!view||depth>24||*count>=512)return;
+    (*count)++;
+    NSString *name=NSStringFromClass(view.class);
+    SEL selector=NSSelectorFromString(@"isSystemCloseButton");
+    if([view respondsToSelector:selector]) {
+        BOOL close=((BOOL(*)(id,SEL))objc_msgSend)(view,selector);
+        NSLog(@"close inspection: %@ systemClose=%d hidden=%d frame=%@",name,close,view.hidden,NSStringFromRect(view.frame));
+    } else if([name localizedCaseInsensitiveContainsString:@"TouchBar"] || [name localizedCaseInsensitiveContainsString:@"CloseButton"]) {
+        NSLog(@"close inspection: %@ hidden=%d frame=%@",name,view.hidden,NSStringFromRect(view.frame));
+    }
+    for(NSView *sub in view.subviews)inspectCloseViews(sub,depth+1,count);
+}
+
 // A single item prevents the system from dropping the rightmost timeline independently.
 @interface PlaybackPanel : NSView
 @property(strong) NSButton *button;
@@ -224,6 +281,15 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow]; self.needsLayout=YES;
     NSLog(@"panel window: %@",self.window?@"attached":@"detached");
+    if(self.window && (closeExperimentRequested()||[NSProcessInfo.processInfo.arguments containsObject:@"--inspect-close-box"])) {
+        __weak PlaybackPanel *weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            PlaybackPanel *panel=weakSelf;if(!panel.window)return;
+            NSLog(@"close inspection: window=%@ frame=%@",NSStringFromClass(panel.window.class),NSStringFromRect(panel.window.frame));
+            NSView *root=panel;while(root.superview)root=root.superview;
+            NSUInteger count=0;inspectCloseViews(root,0,&count);NSLog(@"close inspection: visited=%lu",(unsigned long)count);
+        });
+    }
 }
 @end
 
@@ -248,6 +314,7 @@ static void nativeProbe(void){
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS;
 @property BOOL presented, polling, enabled, busy;
+@property BOOL emptyEscapeConfigured;
 @property double reopenNotBefore;
 @property(copy) NSString *lastStateKey;
 @property(strong) dispatch_queue_t queue;
@@ -292,6 +359,8 @@ static void nativeProbe(void){
     panel.needsLayout=YES;[panel layoutSubtreeIfNeeded];
     item.view=panel;item.visibilityPriority=NSTouchBarItemPriorityHigh;
     self.bar.templateItems=[NSSet setWithObject:item];self.bar.defaultItemIdentifiers=@[itemID];
+    if(closeExperimentRequested())self.emptyEscapeConfigured=configureEmptyEscape(self.bar);
+    else if([NSProcessInfo.processInfo.arguments containsObject:@"--experimental-hide-close-box"])NSLog(@"close experiment: disabled (architecture or explicit show-close-box)");
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"YT Bar";
     NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"순정 Touch Bar로 돌아가기",@"returnToSystem:"],@[@"Touch Bar 다시 열기",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
     void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
@@ -314,7 +383,13 @@ static void nativeProbe(void){
 - (void)show {
     if(self.presented||CACurrentMediaTime()<self.reopenNotBefore)return;
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    BOOL legacy=![args containsObject:@"--experimental-placement"]||[args containsObject:@"--legacy-modal"], showClose=[args containsObject:@"--show-close-box"];
+    BOOL legacy=(![args containsObject:@"--experimental-placement"]&&!self.emptyEscapeConfigured)||[args containsObject:@"--legacy-modal"], showClose=[args containsObject:@"--show-close-box"];
+    if(self.emptyEscapeConfigured){
+        void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
+        void (*closeBox)(BOOL)=h?dlsym(h,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
+        if(closeBox)closeBox(NO);if(h)dlclose(h);
+        NSLog(@"close experiment: presenting with empty replacement; frontmost=%@",NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier);
+    }
     if(!legacy&&!showClose){
         void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
         void (*closeBox)(BOOL)=h?dlsym(h,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
