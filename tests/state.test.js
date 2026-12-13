@@ -5,10 +5,10 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null}={}){
  const span=1000;
- const container=fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
- const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
+ const container=rawRects?{getBoundingClientRect:()=>({width:972}),querySelectorAll:()=>rawRects.map(r=>({getBoundingClientRect:()=>r}))}:fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
+ const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
  return JSON.parse(vm.runInNewContext(code,{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=abc`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
@@ -85,3 +85,23 @@ assert.equal(run({svgPath:screenPath,canvas,Path2DImpl:PathMock}).heatSource,'no
 const singular={...screenPath,getScreenCTM:()=>({a:0,b:0,c:0,d:0,e:0,f:0})};
 assert.equal(run({svgPath:singular,canvas,Path2DImpl:PathMock,progressRect:{left:100,top:90,width:1000,height:5}}).heatSource,'none');
 console.log('PASS: chapterless payload, no-axis and singular-transform regression checks');
+
+const fixture=require('./heatmap-fixture.json');
+const nodes=fixture.segments.map(seg=>{const svg={viewBox:{baseVal:{x:0,y:0,width:1000,height:100}}};const path={parentElement:svg,getAttribute:k=>k==='d'?seg.d:null};svg.querySelector=()=>path;return {querySelector:()=>svg};});
+const actualVideo={...video,duration:fixture.duration,currentTime:892};
+const actualMarker=mark('DESCRIPTION_CHAPTERS',fixture.starts.map((t,i)=>[t,`chapter ${i}`]));
+calls.length=0;
+const real=run({data:overlay([actualMarker]),v:actualVideo,rawRects:fixture.rects,activeTitle:'chapter 6',chapterNodes:nodes,canvas,Path2DImpl:PathMock});
+assert.equal(real.chapters.length,14);
+assert.deepEqual(real.chapters.map(c=>c.start),fixture.starts);
+assert.equal(real.diagnostics.heatGeometry.mode,'chapter-local');
+assert.equal(real.diagnostics.heatCount,14);
+assert.equal(calls.filter(c=>c[0]==='fill').length,14);
+assert.equal(calls.filter(c=>c[0]==='matrix').length,14);
+assert.equal(calls.filter(c=>c[0]==='clipRect').length,14);
+assert.deepEqual(calls.filter(c=>c[0]==='fill').map(c=>c[1]),fixture.segments.map(s=>s.d));
+assert.ok(Math.abs(calls.filter(c=>c[0]==='matrix')[6][5]-2400*806/fixture.duration)<1e-8);
+assert.equal(run({data:overlay([actualMarker]),v:actualVideo,rawRects:fixture.rects,activeTitle:'chapter 6',chapterNodes:nodes.slice(0,13),canvas,Path2DImpl:PathMock}).heatSource,'none');
+const trusted={};run({data:overlay([actualMarker]),v:actualVideo,rawRects:fixture.rects,activeTitle:'chapter 6',windowState:trusted});
+assert.equal(run({data:overlay([actualMarker]),v:actualVideo,rawRects:fixture.rects,activeTitle:'chapter 5',windowState:trusted}).chapters[6].title,'chapter 6');
+console.log('PASS: 11 dump-derived chapter-local and transient label assertions');

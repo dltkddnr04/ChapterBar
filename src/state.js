@@ -26,7 +26,10 @@
       if(span<100||r.some((x,i)=>i>0&&(x.left<r[i-1].right-1||x.left-r[i-1].right>Math.max(12,span*.03)||Math.abs(x.top-r[0].top)>4)))continue;
       const parent=container.getBoundingClientRect?.();
       if(parent?.width>0&&(span/parent.width<.85||span/parent.width>1.1))continue;
-      dom={left,span,fractions:r.map(x=>(x.left-left)/span)};break;
+      // YouTube inserts fixed pixel gaps between chapters. Remove them before converting pixels to seconds.
+      const widths=r.map(x=>x.right-x.left), contentWidth=widths.reduce((a,b)=>a+b,0);
+      let offset=0;const timeFractions=widths.map(w=>{const f=offset/contentWidth;offset+=w;return f;});
+      dom={left,span,fractions:timeFractions,visualFractions:r.map(x=>(x.left-left)/span),rects:r};break;
     }
   }catch(e){diag.geometryError=String(e);}
   diag.dom=dom?{count:dom.fractions.length,starts:dom.fractions.map(f=>Math.round(f*v.duration*100)/100)}:null;
@@ -113,7 +116,10 @@
   const geometryMatches=(arr)=>!dom||(arr.length===dom.fractions.length&&arr.every((x,i)=>Math.abs(x.start/v.duration-dom.fractions[i])<=Math.max(.008,4/dom.span)));
   candidates.sort((a,b)=>(a.source.startsWith('watch-data')?0:2)+(a.key==='DESCRIPTION_CHAPTERS'?0:1)-((b.source.startsWith('watch-data')?0:2)+(b.key==='DESCRIPTION_CHAPTERS'?0:1)));
   let chosen=null;
-  for(const c of candidates){const geometryOK=geometryMatches(c.chapters),titleOK=titleMatches(c.chapters);diag.candidates.push({source:c.source,count:c.chapters.length,starts:c.chapters.map(x=>x.start),titles:c.chapters.map(x=>x.title),geometryOK,titleOK});if(!chosen&&geometryOK&&titleOK)chosen=c;}
+  const previous=window.__touchBarVerifiedChapters;
+  const signature=arr=>JSON.stringify(arr.map(c=>[c.start,c.title]));
+  for(const c of candidates){const geometryOK=geometryMatches(c.chapters),titleOK=titleMatches(c.chapters);diag.candidates.push({source:c.source,count:c.chapters.length,starts:c.chapters.map(x=>x.start),titles:c.chapters.map(x=>x.title),geometryOK,titleOK});if(!chosen&&geometryOK&&(titleOK||(previous?.id===id&&previous.signature===signature(c.chapters))))chosen=c;}
+  if(chosen)window.__touchBarVerifiedChapters={id,signature:signature(chosen.chapters)};
   let chapters=chosen?.chapters||[],source=chosen?.source||'none',approximate=false;
   // If no trustworthy metadata matches, reproduce the visible geometry without inventing titles.
   // All unknown titles remain blank. Never import unrelated key moments or description timestamps.
@@ -142,6 +148,48 @@
     const paths=[...(p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[])];
     const groups=new Map();
     for(const path of paths){const d=path.getAttribute('d')?.trim(),svg=path.ownerSVGElement;if(!d||!svg)continue;if(!groups.has(svg))groups.set(svg,[]);groups.get(svg).push({path,d});}
+    // Modern YouTube: each chapter has its OWN 0..1000 SVG, including a populated
+    // modern path and an empty legacy path. Compose every chapter in timeline order.
+    const chapterNodes=[...(p.querySelectorAll?.('.ytp-heat-map-chapter')||[])];
+    if(chapterNodes.length>1){
+      try{
+        const segments=chapterNodes.map(node=>{
+          const svg=node.querySelector?.('svg.ytp-heat-map-svg');
+          const path=svg?.querySelector?.('path.ytp-modern-heat-map[d]:not([d=""])')||svg?.querySelector?.('path.ytp-heat-map-path[d]:not([d=""])');
+          const vb=svg?.viewBox?.baseVal,d=path?.getAttribute('d')?.trim();
+          if(!d||!vb||![vb.x,vb.y,vb.width,vb.height].every(Number.isFinite)||vb.width<=0||vb.height<=0)return null;
+          // Dump shows no local transform on these paths. Never silently ignore a future transform.
+          if(path.getAttribute('transform')||path.parentElement!==svg&&path.parentElement?.closest?.('[transform]'))return null;
+          return {d,box:[vb.x,vb.y,vb.width,vb.height]};
+        });
+        const identity=JSON.stringify([id,v.duration,segments]);
+        const cached=window.__touchBarHeatCache;
+        // Bind each independent path to the same chapter boundaries as the native timeline.
+        // Exact time metadata is preferred; gap-corrected DOM is an approximate fallback.
+        if(segments.every(Boolean)&&chapters.length===segments.length){
+          const starts=chapters.map(c=>c.start/v.duration).concat(1);
+          const key=JSON.stringify([identity,starts]);
+          if(cached?.key===key)return cached.heat;
+          const canvas=document.createElement('canvas');canvas.width=2400;canvas.height=100;
+          const ctx=canvas.getContext('2d');if(!ctx)return null;
+          ctx.fillStyle='#858585';
+          for(let i=0;i<segments.length;i++){
+            const {d,box:[bx,by,bw,bh]}=segments[i];
+            const left=starts[i]*canvas.width,width=(starts[i+1]-starts[i])*canvas.width;
+            if(!(width>0))return null;
+            ctx.save();ctx.beginPath();ctx.rect(left,0,width,canvas.height);ctx.clip();
+            ctx.transform(width/bw,0,0,canvas.height/bh,left-bx*width/bw,-by*canvas.height/bh);
+            ctx.fill(new Path2D(d),'nonzero');ctx.restore();
+          }
+          const png=canvas.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))return null;
+          const heat={source:'player-svg-raster',image:png.slice(22),count:segments.length,geometry:{mode:'chapter-local',count:segments.length,starts,approximate}};
+          window.__touchBarHeatCache={key,identity,heat};return heat;
+        }
+        diag.heatCalibration={mode:'chapter-local',segments:segments.length,valid:segments.filter(Boolean).length,chapters:chapters.length};
+        return null; // Never stretch one chapter across the whole video.
+      }catch(e){diag.heatError=String(e);return null;}
+    }
+    if(groups.size>1)return null;
     for(const [svg,all] of groups){
       try{
         const vb=svg.viewBox?.baseVal;if(!vb||vb.width<=0||vb.height<=0)continue;
