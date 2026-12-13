@@ -40,6 +40,18 @@ Older Safari versions: find step 3 in the Develop menu.
 
 Tap a chapter to jump, or drag the timeline to seek. Grant Automation permission only to trusted apps.
 
+#### If macOS still blocks the app
+
+The app is not notarized, so macOS may block it again after updates. Compare the SHA-256 of the ZIP downloaded from the [official release](https://github.com/dltkddnr04/ChapterBar/releases/latest) with `SHA256SUMS.txt`. Proceed only if you trust the app.
+
+```bash
+codesign --verify --deep --strict /Applications/ChapterBar.app &&
+xattr -dr com.apple.quarantine /Applications/ChapterBar.app &&
+open /Applications/ChapterBar.app
+```
+
+Do not proceed if signature verification fails or macOS reports malware. This command removes quarantine only from ChapterBar.
+
 ## Build from source
 
 Requires Xcode Command Line Tools.

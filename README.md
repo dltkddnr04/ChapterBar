@@ -40,6 +40,18 @@ Touch Bar가 있는 Mac과 Safari가 필요합니다.
 
 챕터 탭으로 이동, 재생바 드래그로 탐색할 수 있습니다. 자동화 권한은 신뢰하는 앱에만 부여하세요.
 
+#### 실행이 계속 차단될 때
+
+공증되지 않은 앱이므로 업데이트 후에도 실행이 차단될 수 있습니다. [공식 릴리스](https://github.com/dltkddnr04/ChapterBar/releases/latest)에서 받은 ZIP의 SHA-256을 `SHA256SUMS.txt`와 비교한 뒤, 신뢰할 수 있는 앱임을 확인한 경우에만 실행하세요.
+
+```bash
+codesign --verify --deep --strict /Applications/ChapterBar.app &&
+xattr -dr com.apple.quarantine /Applications/ChapterBar.app &&
+open /Applications/ChapterBar.app
+```
+
+서명 검사가 실패하거나 실제 악성코드 경고가 표시되면 실행하지 마세요. 이 명령은 ChapterBar의 격리 속성만 제거합니다.
+
 ## 소스 빌드
 
 Xcode Command Line Tools가 필요합니다.
