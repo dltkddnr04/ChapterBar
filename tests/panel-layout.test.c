@@ -39,6 +39,7 @@ int main(void){
             double center=tb_axis_left()+span*i/100;
             double left=tb_playhead_left(center,w);
             assert(left>=0 && left+7<=w);
+            if(center>=3.5&&center<=w-3.5)assert(fabs(left+3.5-center)<1e-9);
         }
         assert(tb_playhead_left(w,w)==w-7);
     }

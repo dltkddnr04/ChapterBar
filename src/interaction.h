@@ -30,17 +30,26 @@ static inline double tb_axis_left(void){return 3.0;}
 // Preserve the button-side inset, but let the timeline reach its trailing edge.
 static inline double tb_axis_span(double width){return fmax(1,width-tb_axis_left());}
 // Keep the 7pt playhead entirely visible even at the new flush right endpoint.
-static inline double tb_playhead_left(double center,double width){return tb_clamp(center-3,0,fmax(0,width-7));}
-// A common geometry for heatmap mask, progress fill and chapter labels.
-// Keep the continuous time axis unchanged; reserve up to 2pt at each
-// internal boundary, but do not erase or overlap very short chapters.
+static inline double tb_playhead_left(double center,double width){return tb_clamp(center-3.5,0,fmax(0,width-7));}
+// Each internal gap is centered on the exact time boundary. Both adjacent
+// chapters use the same half-gap, reduced if either is very short.
+static inline double tb_boundary_half_gap(double before,double after){
+    return fmin(1,fmax(0,(fmin(before,after)-0.5)/2));
+}
+// Shared geometry for heatmap, progress fill and inactive chapter labels.
+// prev is the previous chapter's start (a at the first chapter); next is
+// the following chapter's end (b at the last chapter).
 typedef struct { double left,width; } TBSegment;
-static inline TBSegment tb_segment(double x,double span,double duration,double a,double b,bool last){
+static inline TBSegment tb_segment(double x,double span,double duration,double a,double b,double prev,double next){
     if(duration<=0||span<=0)return (TBSegment){x,0};
     double lo=tb_clamp(a/duration,0,1),hi=tb_clamp(b/duration,lo,1);
     double raw=span*(hi-lo);
-    double gap=last?0:fmin(2,fmax(0,raw-0.5));
-    return (TBSegment){x+span*lo,fmax(0,raw-gap)};
+    double leftGap=a>0?tb_boundary_half_gap(span*(a-prev)/duration,span*(b-a)/duration):0;
+    double rightGap=b<duration?tb_boundary_half_gap(span*(b-a)/duration,span*(next-b)/duration):0;
+    return (TBSegment){x+span*lo+leftGap,fmax(0,raw-leftGap-rightGap)};
+}
+static inline double tb_segment_fill(TBSegment seg,double playhead){
+    return tb_clamp(playhead-seg.left,0,seg.width);
 }
 static inline double tb_time(double x,double width,double duration){return tb_clamp((x-tb_axis_left())/tb_axis_span(width),0,1)*duration;}
 static inline bool tb_dragged(double origin,double x,bool already){return already||fabs(x-origin)>=5;}

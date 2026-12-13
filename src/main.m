@@ -121,7 +121,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         NSBezierPath *mask=[NSBezierPath bezierPath];
         for(NSUInteger i=0;i<cs.count;i++){
             double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-            TBSegment seg=tb_segment(x,span,d,a,b,i+1==cs.count);
+            double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
+            TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
             if(seg.width>0)[mask appendBezierPathWithRect:NSMakeRect(seg.left,y+7,seg.width,11)];
         }
         [NSGraphicsContext saveGraphicsState];
@@ -134,10 +135,11 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     BOOL hasChapterIndex=[activeIndex isKindOfClass:NSNumber.class] && [self.state[@"chapters"] count]>0;
     for(NSUInteger i=0;i<cs.count;i++){
         NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        TBSegment seg=tb_segment(x,span,d,a,b,i+1==cs.count);
+        double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
+        TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
         CGFloat left=seg.left,width=seg.width;
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
-        double filled=MIN(width,MAX(0,span*(time-a)/d)); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
+        double filled=tb_segment_fill(seg,activeCenter); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
         BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
         if(current){currentChapter=i;activeChapter=[c[@"title"] isKindOfClass:NSString.class]?c[@"title"]:@""; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
     }
@@ -159,7 +161,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }else if(before.phase!=TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_OUT){self.otherChapterTitle=activeChapter;}
     for(NSUInteger i=0;i<cs.count;i++){
         double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        TBSegment seg=tb_segment(x,span,d,a,b,i+1==cs.count);
+        double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
+        TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
         CGFloat left=seg.left,width=seg.width;
         double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
         if(width<=8||alpha<=0)continue;
