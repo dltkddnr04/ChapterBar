@@ -518,6 +518,29 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     image.template=YES;
     return image;
 }
+// Run only the updater bundled in the current signed app, with separate argv
+// (never a shell command assembled from a remote release response).
+typedef void (^UpdateResult)(int,NSString *);
+static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,UpdateResult completion){
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        @autoreleasepool {
+            NSTask *task=[NSTask new];task.launchPath=@"/bin/bash";
+            task.arguments=[@[script] arrayByAddingObjectsFromArray:arguments];
+            NSPipe *pipe=[NSPipe pipe];task.standardOutput=pipe;task.standardError=pipe;
+            NSError *error=nil;
+            if(![task launchAndReturnError:&error]){
+                dispatch_async(dispatch_get_main_queue(),^{completion(-1,error.localizedDescription?:@"실행 실패");});return;
+            }
+            [pipe.fileHandleForWriting closeFile];
+            NSData *data=[pipe.fileHandleForReading readDataToEndOfFile];
+            [task waitUntilExit];
+            NSString *raw=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+            NSString *output=[(raw?:@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            int result=task.terminationStatus;
+            dispatch_async(dispatch_get_main_queue(),^{completion(result,output);});
+        }
+    });
+}
 @interface Delegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property(strong) Timeline *timeline;
 @property(strong) NSTouchBar *bar;
@@ -528,7 +551,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 @property NSUInteger commandEpoch, presentationEpoch;
 @property(strong) NSCustomTouchBarItem *tray;
 @property(strong) NSStatusItem *status;
-@property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem;
+@property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
+@property BOOL updating;
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS;
 @property BOOL presented, polling, enabled, busy;
@@ -543,6 +567,60 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (NSString *)versionLabel {
     NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     return version.length?[NSString stringWithFormat:@"ChapterBar v%@",version]:@"ChapterBar";
+}
+- (void)updateNotice:(NSString *)title detail:(NSString *)detail {
+    [NSApp activateIgnoringOtherApps:YES];
+    NSAlert *alert=[NSAlert new];alert.messageText=title;alert.informativeText=detail?:@"";
+    [alert addButtonWithTitle:@"확인"];[alert runModal];
+}
+- (void)setUpdateBusy:(BOOL)busy title:(NSString *)title {
+    self.updating=busy;self.updateMenuItem.title=title?:@"업데이트 확인…";
+    self.updateMenuItem.action=busy?NULL:@selector(checkUpdate:);
+    self.updateMenuItem.enabled=!busy;
+}
+- (void)checkUpdate:(id)sender {
+    if(self.updating)return;
+    NSString *script=[NSBundle.mainBundle pathForResource:@"update" ofType:@"sh"];
+    NSString *current=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *app=NSBundle.mainBundle.bundlePath;
+    if(!script.length||!current.length){[self updateNotice:@"업데이트 확인 실패" detail:@"설치 파일을 다시 확인해 주세요."];return;}
+    [self setUpdateBusy:YES title:@"업데이트 확인 중…"];
+    runUpdateTask(script,@[@"check"],^(int status,NSString *output){
+        NSRegularExpression *version=[NSRegularExpression regularExpressionWithPattern:@"^[0-9]+\\.[0-9]+\\.[0-9]+$" options:0 error:nil];
+        if(status!=0||![version numberOfMatchesInString:output options:0 range:NSMakeRange(0,output.length)]){
+            [self setUpdateBusy:NO title:nil];[self updateNotice:@"업데이트 확인 실패" detail:output];return;
+        }
+        if([output compare:current options:NSNumericSearch]!=NSOrderedDescending){
+            [self setUpdateBusy:NO title:nil];[self updateNotice:@"현재 최신 버전입니다" detail:[self versionLabel]];return;
+        }
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"ChapterBar v%@ 업데이트",output];
+        alert.informativeText=[NSString stringWithFormat:@"현재 v%@ → v%@. 공식 GitHub 릴리스를 다운로드하고 SHA-256 및 코드 무결성을 검증한 후 앱을 교체하고 다시 실행합니다.\n\nChapterBar는 Apple 공증을 받지 않았습니다. 신뢰하는 경우에만 진행하세요. 앱의 격리 속성만 제거하며 Safari 권한은 다시 요청될 수 있습니다.",current,output];
+        [alert addButtonWithTitle:@"업데이트"];[alert addButtonWithTitle:@"취소"];
+        if([alert runModal]!=NSAlertFirstButtonReturn){[self setUpdateBusy:NO title:nil];return;}
+        [self setUpdateBusy:YES title:@"다운로드 및 검증 중…"];
+        runUpdateTask(script,@[@"prepare",app,current,output],^(int result,NSString *stage){
+            NSString *parent=app.stringByDeletingLastPathComponent;
+            NSString *expected=[parent stringByAppendingPathComponent:@".chapterbar-update."];
+            NSString *helper=[stage stringByAppendingPathComponent:@"update.sh"];
+            if(result!=0||![stage hasPrefix:expected]||![NSFileManager.defaultManager fileExistsAtPath:helper]){
+                [self setUpdateBusy:NO title:nil];[self updateNotice:@"업데이트 준비 실패" detail:stage];return;
+            }
+            // The copied helper is outside the app bundle and survives its replacement.
+            NSTask *task=[NSTask new];task.launchPath=@"/bin/bash";
+            task.arguments=@[helper,@"apply",app,current,output,[NSString stringWithFormat:@"%d",NSProcessInfo.processInfo.processIdentifier]];
+            NSString *log=[stage stringByAppendingPathComponent:@"update.log"];
+            [NSFileManager.defaultManager createFileAtPath:log contents:nil attributes:@{NSFilePosixPermissions:@0600}];
+            NSFileHandle *handle=[NSFileHandle fileHandleForWritingAtPath:log];
+            if(handle){task.standardOutput=handle;task.standardError=handle;}
+            NSError *error=nil;
+            if(![task launchAndReturnError:&error]){
+                [handle closeFile];[self setUpdateBusy:NO title:nil];[self updateNotice:@"업데이트 시작 실패" detail:error.localizedDescription];return;
+            }
+            [handle closeFile];
+            [NSApp terminate:nil];
+        });
+    });
 }
 - (void)updateStatusMenu {
     // enabled is the user's auto-display preference, not the unreliable cached
@@ -629,7 +707,9 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];[self updateStatusIcon];
     NSMenu *menu=[NSMenu new];menu.delegate=self;
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
-    versionItem.enabled=NO;[menu addItem:versionItem];[menu addItem:NSMenuItem.separatorItem];
+    versionItem.enabled=NO;[menu addItem:versionItem];
+    self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
+    self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];[menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
     self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 다시 열기" action:@selector(manual:) keyEquivalent:@""];

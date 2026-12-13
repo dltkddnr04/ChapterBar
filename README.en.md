@@ -38,6 +38,10 @@ The app is not notarized. Quarantine removal applies only to ChapterBar and requ
 
 [Review installer source](install.sh)
 
+### In-app updates
+
+From v0.1.33, choose **업데이트 확인… (Check for Updates)** in the menu bar. Install to a writable `/Applications` or `~/Applications` directory. The app briefly quits and relaunches; Safari settings are not changed. Older versions can first update using the installer above.
+
 ### Manual install
 
 > [!IMPORTANT]

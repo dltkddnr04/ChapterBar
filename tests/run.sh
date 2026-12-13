@@ -8,6 +8,8 @@ node tests/state.test.js
 bash -n build.sh
 bash -n install.sh
 bash tests/install.test.sh
+bash -n src/update.sh
+bash tests/update.test.sh
 for f in tests/*.test.c; do
   cc -std=c11 -Wall -Wextra -Werror "$f" -lm -o "$tmp/test"
   "$tmp/test"
