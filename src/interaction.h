@@ -2,7 +2,15 @@
 #define TB_INTERACTION_H
 #include <math.h>
 #include <stdbool.h>
+#include <stddef.h>
 static inline double tb_clamp(double x,double low,double high){return fmax(low,fmin(high,x));}
+// Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
+static inline double tb_bridge_backoff(unsigned int failures){
+    return failures?0.5*(1u<<((failures>5?5:failures)-1)):0;
+}
+static inline bool tb_command_allowed(size_t epoch,size_t currentEpoch,size_t presentation,size_t currentPresentation,bool enabled,bool foreground,bool sameVideo,bool ready){
+    return epoch==currentEpoch&&presentation==currentPresentation&&enabled&&foreground&&sameVideo&&ready;
+}
 // Tested screenshot: compact application region starts at x=16 px and
 // clips near x=1370 px at 2x. Budget 676pt leaves a small safety margin.
 static inline double tb_panel_budget(bool emptyEscape,bool tray,bool legacy){

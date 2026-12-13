@@ -14,9 +14,10 @@ static NSString *const itemID=@"local.touchbarchapters.timeline";
 static NSString *const emptyEscapeID=@"local.touchbarchapters.experimental.empty-escape";
 static NSString *const trayID=@"local.touchbarchapters.tray";
 static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"",[[s stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"] stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]; }
-static NSString *evalJS(NSString *js) {
-    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nif (count of windows) is 0 then return \"\"\nwith timeout of 5 seconds\nreturn do JavaScript %@ in current tab of front window\nend timeout\nend tell",quote(js)];
+static NSString *evalJS(NSString *js,BOOL *failed) {
+    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nwith timeout of 5 seconds\nif (count of windows) is 0 then return \"\"\nreturn do JavaScript %@ in current tab of front window\nend timeout\nend tell",quote(js)];
     NSDictionary *err=nil; NSAppleEventDescriptor *d=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
+    if(failed)*failed=err!=nil;
     if(err) NSLog(@"Safari bridge: %@",err); return d.stringValue;
 }
 static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return [NSString stringWithFormat:@"%ld:%02ld",(long)n/60,(long)n%60]; }
@@ -84,10 +85,13 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
         else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
     }
-    NSString *imageKey=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:@"";
-    if(![imageKey isEqualToString:self.heatImageKey]){
-        self.heatImageKey=imageKey;NSData *data=imageKey.length?[[NSData alloc] initWithBase64EncodedString:imageKey options:0]:nil;
+    NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";
+    NSString *encoded=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:nil;
+    // An omitted image is valid only for the exact raster already decoded here.
+    if(!token.length||![token isEqualToString:self.heatImageKey]||!self.heatImage){
+        NSData *data=encoded.length?[[NSData alloc] initWithBase64EncodedString:encoded options:0]:nil;
         self.heatImage=data?[[NSImage alloc] initWithData:data]:nil;
+        self.heatImageKey=self.heatImage&&token.length?token:nil;
     }
     self.state=obj;self.received=now;self.needsDisplay=YES;
 }
@@ -468,7 +472,9 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 @property(strong) NSString *stateJS;
 @property BOOL presented, polling, enabled, busy;
 @property BOOL emptyEscapeConfigured;
-@property double reopenNotBefore;
+@property double reopenNotBefore, bridgeRetryAt;
+@property unsigned int bridgeFailures;
+@property(copy) dispatch_block_t pendingCommand;
 @property(copy) NSString *lastStateKey;
 @property(strong) dispatch_queue_t queue;
 @end
@@ -567,7 +573,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
     SEL add=NSSelectorFromString(@"addSystemTrayItem:");void (*presence)(NSString *,BOOL)=dfr?dlsym(dfr,"DFRElementSetControlStripPresenceForIdentifier"):NULL;
     void (*closeBox)(BOOL)=dfr?dlsym(dfr,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
-    BOOL showCloseBox=[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"];
+    BOOL showCloseBox=!self.emptyEscapeConfigured||[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"];
     if(closeBox){closeBox(showCloseBox);NSLog(@"system close box requested: %@",showCloseBox?@"visible":@"hidden");}
     else NSLog(@"system close box API unavailable");
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
@@ -588,7 +594,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (void)show {
     if(self.presented||CACurrentMediaTime()<self.reopenNotBefore)return;
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    BOOL legacy=(![args containsObject:@"--experimental-placement"]&&!self.emptyEscapeConfigured)||[args containsObject:@"--legacy-modal"], showClose=[args containsObject:@"--show-close-box"];
+    BOOL legacy=(![args containsObject:@"--experimental-placement"]&&!self.emptyEscapeConfigured)||[args containsObject:@"--legacy-modal"], showClose=!self.emptyEscapeConfigured||[args containsObject:@"--show-close-box"];
     if(self.emptyEscapeConfigured){
         void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
         void (*closeBox)(BOOL)=h?dlsym(h,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
@@ -623,7 +629,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
 - (void)invalidatePresentation {
-    self.presentationEpoch++;[self.timeline clearState];self.lastStateKey=nil;
+    self.presentationEpoch++;self.pendingCommand=nil;
+    [self.timeline clearState];self.lastStateKey=nil;
     [self hide];[self updatePlaybackButton];
 }
 - (void)frontApplicationChanged:(NSNotification *)note {
@@ -631,8 +638,14 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     BOOL switchedAway=activated&&![activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
         if(switchedAway||![self safariFront])[self invalidatePresentation];
-        else [self tick:nil];
+        else {[self resetBridgeBackoff];[self tick:nil];}
     });
+}
+- (void)resetBridgeBackoff {self.bridgeFailures=0;self.bridgeRetryAt=0;}
+- (void)recordBridgeResult:(BOOL)failed {
+    if(!failed){[self resetBridgeBackoff];return;}
+    if(self.bridgeFailures<5)self.bridgeFailures++;
+    self.bridgeRetryAt=CACurrentMediaTime()+tb_bridge_backoff(self.bridgeFailures);
 }
 - (void)tick:(id)sender {
     if(!self.enabled||![self safariFront]){
@@ -641,14 +654,19 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     }
     self.timeline.needsDisplay=YES;[self updatePlaybackButton];
     if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline clearPending];NSLog(@"seek confirmation timeout");}
-    if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<self.reopenNotBefore)return;
-    self.polling=YES;NSString *js=self.stateJS;NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
+    if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
+    NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
+    NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known] options:0 error:nil];
+    NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
+    NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
+    self.polling=YES;NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{
-        NSString *result=evalJS(js);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];
+        BOOL failed=NO;NSString *result=evalJS(js,&failed);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];
         id obj=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
         dispatch_async(dispatch_get_main_queue(),^{
             self.polling=NO;
             if(self.busy||epoch!=self.commandEpoch||presentation!=self.presentationEpoch)return;
+            [self recordBridgeResult:failed];
             if(!self.enabled||![self safariFront]||!tb_valid_state(obj)){[self invalidatePresentation];return;}
             NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
             if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
@@ -684,9 +702,33 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[videoID] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();return v.paused?'paused':'playing';":[NSString stringWithFormat:@"const t=%.6f;const p=document.querySelector('#movie_player');if(typeof p?.seekTo==='function')p.seekTo(t,true);else v.currentTime=t;",t];
     NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||!Number.isFinite(v.duration)||v.duration<=0||document.querySelector('#movie_player.ad-showing'))return 'missing';const flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');if(flexID&&flexID!==%@ [0])return 'stale';const actualID=document.querySelector('#movie_player')?.getVideoData?.()?.video_id;if(actualID&&actualID!==%@ [0])return 'stale';%@return 'ok';})()",json,json,json,action];
-    self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSLog(@"command %@ %.3f -> %@",op,t,result);dispatch_async(dispatch_get_main_queue(),^{if(epoch!=self.commandEpoch)return;self.busy=NO;if(seek&&presentation==self.presentationEpoch){if(![result isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command rejected");}else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}}[self tick:nil];});}});
+    // Keep at most one running Apple Event and one replaceable latest seek.
+    // Check the epoch immediately before dispatching the event, not merely on reply.
+    dispatch_block_t start=^{
+        self.busy=YES;[self updatePlaybackButton];
+        dispatch_async(self.queue,^{@autoreleasepool{
+            __block BOOL allowed=NO;
+            dispatch_sync(dispatch_get_main_queue(),^{
+                allowed=tb_command_allowed(epoch,self.commandEpoch,presentation,self.presentationEpoch,
+                    self.enabled,[self safariFront],[videoID isEqualToString:self.timeline.state[@"id"]],
+                    CACurrentMediaTime()>=self.bridgeRetryAt);
+            });
+            BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed):nil;
+            if(allowed)NSLog(@"command %@ %.3f -> %@",op,t,result);
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed];
+                if(epoch==self.commandEpoch&&presentation==self.presentationEpoch&&seek){
+                    if(![result isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command skipped or rejected");}
+                    else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}
+                }
+                dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.busy=NO;
+                if(next)next();else [self tick:nil];
+            });
+        }});
+    };
+    if(self.busy)self.pendingCommand=start;else start();
 }
-- (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self invalidatePresentation];else [self tick:nil];[self updateStatusIcon];}
+- (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self invalidatePresentation];else {[self resetBridgeBackoff];[self tick:nil];}[self updateStatusIcon];}
 - (void)returnToSystem:(id)sender {
     self.enabled=NO;[self updateStatusIcon];BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
 }
@@ -694,7 +736,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     // The system close button can dismiss the modal without informing us.
     // Never trust our cached presented flag on an explicit reopen request.
     self.enabled=YES;[self updateStatusIcon];
-    self.reopenNotBefore=0;
+    self.reopenNotBefore=0;[self resetBridgeBackoff];
     NSLog(@"manual reopen: cached presented=%d",self.presented);
     BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
     // The menu item can also be invoked while another app is foreground.
@@ -709,6 +751,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {
+    self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[self.timer invalidate];[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){SEL rm=NSSelectorFromString(@"removeSystemTrayItem:");if([NSTouchBarItem respondsToSelector:rm])((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,rm,self.tray);void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);void (*p)(NSString *,BOOL)=h?dlsym(h,"DFRElementSetControlStripPresenceForIdentifier"):NULL;if(p)p(trayID,NO);}
 }
 @end

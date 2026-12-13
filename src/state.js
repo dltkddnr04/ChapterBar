@@ -1,4 +1,4 @@
-(() => {
+((knownHeatToken) => {
   if (location.hostname !== 'www.youtube.com' || location.pathname !== '/watch') return JSON.stringify({active:false});
   const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
   if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});
@@ -262,5 +262,11 @@
   }
   heat=heat||{source:'none',image:'',count:0};
   diag.heatGeometry=heat.geometry||null;diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
-  return JSON.stringify({active:true,id,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,rate:v.playbackRate,chapters,source,approximate,heatImage:heat.image,heatSource:heat.source,diagnostics:diag});
-})()
+  // A token identifies one cached raster, not just a video or its geometry.
+  // Native code acknowledges only successfully decoded images. A new tab,
+  // cache loss, raster change or native reset therefore sends the full image.
+  if(heat.image&&!heat.token)heat.token=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
+  const heatToken=heat.image?heat.token:'';
+  const heatImage=heatToken&&knownHeatToken===heatToken?undefined:heat.image;
+  return JSON.stringify({active:true,id,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,rate:v.playbackRate,chapters,source,approximate,heatImage,heatToken,heatSource:heat.source,diagnostics:diag});
+})(/*CHAPTERBAR_HEAT_TOKEN*/ "")

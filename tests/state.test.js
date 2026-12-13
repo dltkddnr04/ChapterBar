@@ -5,11 +5,11 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken=""}={}){
  const span=1000;
  const container=rawRects?{getBoundingClientRect:()=>({width:972}),querySelectorAll:()=>rawRects.map(r=>({getBoundingClientRect:()=>r}))}:fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
  const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
- return JSON.parse(vm.runInNewContext(code,{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
+ return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)),{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
 assert.equal(run({pathname:'/'}).active,false);
@@ -129,3 +129,25 @@ const durationCache={};run({windowState:durationCache,data:overlay([actualMarker
 const changedDuration=run({windowState:durationCache,v:{...actualVideo,duration:actualVideo.duration+1}});
 assert.equal(changedDuration.chapters.length,0);assert.equal(changedDuration.heatImage,'');
 console.log('PASS: 16 final-review assertions (invalid state, ended, DOM loss, mismatched SVG, SPA identity and duration changes)');
+
+ // Transfer a raster once per native acknowledgement, with full recovery on reset.
+const deltaCache={};
+const deltaArgs={windowState:deltaCache,data:overlay([actualMarker]),v:actualVideo,rawRects:fixture.rects,activeTitle:'chapter 6',chapterNodes:nodes,canvas,Path2DImpl:PathMock};
+const firstDelta=run(deltaArgs);
+assert.ok(firstDelta.heatToken&&firstDelta.heatImage);
+const acknowledged=run({...deltaArgs,knownHeatToken:firstDelta.heatToken});
+assert.equal(acknowledged.heatToken,firstDelta.heatToken);
+assert.equal(Object.hasOwn(acknowledged,'heatImage'),false);
+assert.equal(run(deltaArgs).heatImage,firstDelta.heatImage);
+assert.equal(run({...deltaArgs,knownHeatToken:'incorrect'}).heatImage,firstDelta.heatImage);
+const hiddenDelta=run({windowState:deltaCache,v:actualVideo,knownHeatToken:firstDelta.heatToken});
+assert.equal(hiddenDelta.heatToken,firstDelta.heatToken);
+assert.equal(Object.hasOwn(hiddenDelta,'heatImage'),false);
+const lostDelta=run({windowState:deltaCache,v:actualVideo,chapterNodes:nodes.slice(0,13),canvas,Path2DImpl:PathMock,knownHeatToken:firstDelta.heatToken});
+assert.equal(lostDelta.heatImage,'');assert.equal(lostDelta.heatToken,'');
+const otherTab=run({...deltaArgs,windowState:{},knownHeatToken:firstDelta.heatToken});
+assert.notEqual(otherTab.heatToken,firstDelta.heatToken);
+assert.equal(otherTab.heatImage,firstDelta.heatImage);
+const newVideo=run({windowState:deltaCache,v:actualVideo,videoID:'new',playerID:'new',initialID:'new',knownHeatToken:firstDelta.heatToken});
+assert.equal(newVideo.heatImage,'');assert.equal(newVideo.heatToken,'');
+console.log('PASS: heat raster acknowledgement, cache loss, reset, wrong token, new tab and video');
