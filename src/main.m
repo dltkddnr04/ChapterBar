@@ -190,9 +190,23 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     if(visibleTitle.length&&_chapterFade.alpha>0){
         // The active label has priority over the time label.
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
-        NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;attr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:1 alpha:_chapterFade.alpha];
-        // Draw only the title; do not cover the heatmap with a badge.
-        if(overlay.titleWidth>0)[visibleTitle drawInRect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) withAttributes:attr];
+        NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
+        // A diffuse, centered glyph shadow only; no badge or rectangular fill.
+        // Apply fade to the composited title and its shadow as a single group.
+        if(overlay.titleWidth>0){
+            [NSGraphicsContext saveGraphicsState];
+            CGContextRef context=NSGraphicsContext.currentContext.CGContext;
+            NSShadow *shadow=[NSShadow new];
+            shadow.shadowOffset=NSZeroSize;
+            shadow.shadowBlurRadius=4.0;
+            shadow.shadowColor=[NSColor colorWithWhite:0 alpha:.9];
+            [shadow set];
+            CGContextSetAlpha(context,_chapterFade.alpha);
+            CGContextBeginTransparencyLayer(context,NULL);
+            [visibleTitle drawInRect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) withAttributes:attr];
+            CGContextEndTransparencyLayer(context);
+            [NSGraphicsContext restoreGraphicsState];
+        }
     }
 }
 - (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
