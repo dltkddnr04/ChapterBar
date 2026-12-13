@@ -4,12 +4,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 static inline double tb_clamp(double x,double low,double high){return fmax(low,fmin(high,x));}
-// Snap in device pixels, including the host view's fractional translation.
-// Signed scale also supports a vertically flipped drawing context.
-static inline double tb_snap_to_pixel(double value,double scale,double offset){
-    if(!isfinite(value)||!isfinite(scale)||!isfinite(offset)||scale==0)return value;
-    return (round(value*scale+offset)-offset)/scale;
-}
 // Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
 static inline double tb_bridge_backoff(unsigned int failures){
     return failures?0.5*(1u<<((failures>5?5:failures)-1)):0;

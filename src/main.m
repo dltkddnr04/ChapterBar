@@ -77,13 +77,6 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(alpha<=0||NSWidth(rect)<=0)return;
     [NSGraphicsContext saveGraphicsState];
     CGContextRef context=NSGraphicsContext.currentContext.CGContext;
-    // Preserve AppKit's native glyph rasterization in the host context.
-    // Only align the moving label origin; never rasterize into an intermediate image.
-    CGAffineTransform t=CGContextGetUserSpaceToDeviceSpaceTransform(context);
-    if(fabs(t.b)<1e-6&&fabs(t.c)<1e-6){
-        rect.origin.x=tb_snap_to_pixel(rect.origin.x,t.a,t.tx);
-        rect.origin.y=tb_snap_to_pixel(rect.origin.y,t.d,t.ty);
-    }
     NSShadow *shadow=[NSShadow new];
     shadow.shadowOffset=NSZeroSize;
     shadow.shadowBlurRadius=4.0;
