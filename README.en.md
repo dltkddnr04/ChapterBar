@@ -17,6 +17,11 @@ Example video: [3Blue1Brown — Attention in transformers, step-by-step](https:/
 
 </details>
 
+## Controls
+
+- **Tap (chapter navigation):** Tap a chapter on the timeline to jump to its beginning.
+- **Drag (precise seeking):** Drag along the timeline to seek to any playback position without snapping to chapter boundaries.
+
 ## Install
 
 Requires a Mac with a Touch Bar and Safari.
@@ -52,7 +57,7 @@ Older Safari versions: find step 3 in the Develop menu.
 - Permission denied: System Settings → Privacy & Security → Automation → ChapterBar → enable Safari
 - Touch Bar not showing: menu bar icon → Reopen Touch Bar
 
-Tap a chapter to jump, or drag the timeline to seek. Grant Automation permission only to trusted apps.
+Grant Automation permission only to trusted apps.
 
 #### If macOS still blocks the app
 
