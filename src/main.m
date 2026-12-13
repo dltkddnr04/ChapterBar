@@ -8,7 +8,6 @@
 #import <stdlib.h>
 #import "interaction.h"
 
-static NSString *const playID=@"local.touchbarchapters.play";
 static NSString *const itemID=@"local.touchbarchapters.timeline";
 static NSString *const trayID=@"local.touchbarchapters.tray";
 static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"",[[s stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"] stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]; }
@@ -125,6 +124,33 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
 
 @end
 
+// A single item prevents the system from dropping the rightmost timeline independently.
+@interface PlaybackPanel : NSView
+@property(strong) NSButton *button;
+@property(strong) Timeline *timeline;
+@property NSSize lastLoggedSize;
+@end
+@implementation PlaybackPanel
+- (NSSize)intrinsicContentSize { return NSMakeSize(600,30); }
+- (void)layout {
+    [super layout];
+    CGFloat w=NSWidth(self.bounds), h=NSHeight(self.bounds);
+    CGFloat buttonWidth=MIN(72,MAX(0,w-12));
+    CGFloat left=MIN(w,buttonWidth+8);
+    self.button.frame=NSMakeRect(0,0,buttonWidth,h);
+    self.timeline.frame=NSMakeRect(left,0,MAX(0,w-left),h);
+    if(!NSEqualSizes(self.lastLoggedSize,self.bounds.size)){
+        self.lastLoggedSize=self.bounds.size;
+        NSLog(@"panel layout: %.1fx%.1f button=%.1f timeline=%.1f",w,h,buttonWidth,NSWidth(self.timeline.frame));
+    }
+}
+- (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; self.needsLayout=YES; }
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow]; self.needsLayout=YES;
+    NSLog(@"panel window: %@",self.window?@"attached":@"detached");
+}
+@end
+
 // Diagnostic only: do not attach undocumented controllers to a live Safari process.
 static void nativeProbe(void){
     dlopen("/System/Library/Frameworks/AVKit.framework/AVKit",RTLD_LAZY|RTLD_LOCAL);
@@ -158,7 +184,7 @@ static void nativeProbe(void){
     self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t){[weakSelf send:op time:t];};
-    self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];item.view=self.timeline;NSCustomTouchBarItem *playItem=[[NSCustomTouchBarItem alloc] initWithIdentifier:playID];
+    self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];
     // Use AVKit's own private button factory, retaining the originating scrubber.
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--appkit-button"]){ @try {
         dlopen("/System/Library/Frameworks/AVKit.framework/AVKit",RTLD_LAZY|RTLD_LOCAL);
@@ -178,8 +204,18 @@ static void nativeProbe(void){
     if(!self.playButton){self.playButton=[NSButton buttonWithImage:[NSImage imageNamed:NSImageNameTouchBarPlayTemplate] target:self action:@selector(togglePlayback:)];self.playButton.bordered=YES;NSLog(@"play button: AppKit fallback (not original AVKit)");}
     self.playButton.enabled=NO;
     self.playButton.accessibilityLabel=@"Play";
-    playItem.view=self.playButton;
-    self.bar.templateItems=[NSSet setWithObjects:playItem,item,nil];self.bar.defaultItemIdentifiers=@[playID,itemID];
+    PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
+    panel.button=self.playButton;panel.timeline=self.timeline;
+    // The panel owns frame layout. Never let the standalone button's fitting size
+    // compete with the timeline at NSTouchBar's item level.
+    self.playButton.translatesAutoresizingMaskIntoConstraints=YES;
+    self.timeline.translatesAutoresizingMaskIntoConstraints=YES;
+    [panel addSubview:self.playButton];[panel addSubview:self.timeline];
+    [panel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [panel setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    panel.needsLayout=YES;[panel layoutSubtreeIfNeeded];
+    item.view=panel;item.visibilityPriority=NSTouchBarItemPriorityHigh;
+    self.bar.templateItems=[NSSet setWithObject:item];self.bar.defaultItemIdentifiers=@[itemID];
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"YT Bar";
     NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"순정 Touch Bar로 돌아가기",@"returnToSystem:"],@[@"Touch Bar 다시 열기",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
     void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
