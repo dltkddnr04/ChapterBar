@@ -88,6 +88,60 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     CGContextEndTransparencyLayer(context);
     [NSGraphicsContext restoreGraphicsState];
 }
+// Cache the complete text+shadow group at the actual drawing context's
+// device resolution. Translate by whole device pixels; apply fades only
+// when compositing, so neither glyph coverage nor shadow changes with motion.
+@interface UpperLabelRaster : NSObject
+- (void)drawLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha;
+@end
+@implementation UpperLabelRaster {
+    CGImageRef _image;
+    NSString *_label;
+    NSDictionary *_attributes;
+    NSSize _labelSize;
+    CGFloat _sx,_sy,_padX,_padY;
+}
+- (void)dealloc {if(_image)CGImageRelease(_image);}
+- (void)drawLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha {
+    if(alpha<=0||!label.length||NSWidth(rect)<=0||NSHeight(rect)<=0)return;
+    CGContextRef context=NSGraphicsContext.currentContext.CGContext;
+    if(!context)return;
+    CGAffineTransform t=CGContextGetCTM(context);
+    CGFloat sx=fabs(t.a),sy=fabs(t.d);
+    if(fabs(t.b)>1e-6||fabs(t.c)>1e-6||!isfinite(sx)||!isfinite(sy)||sx<.5||sy<.5||sx>8||sy>8){
+        drawUpperLabel(label,rect,attributes,alpha);return;
+    }
+    // Cache keys deliberately exclude position and opacity.
+    BOOL hit=_image&&[_label isEqualToString:label]&&[_attributes isEqualToDictionary:attributes]&&NSEqualSizes(_labelSize,rect.size)&&_sx==sx&&_sy==sy;
+    if(!hit){
+        CGFloat padX=ceil(12*sx)/sx,padY=ceil(12*sy)/sy;
+        size_t pw=(size_t)ceil((NSWidth(rect)+2*padX)*sx),ph=(size_t)ceil((NSHeight(rect)+2*padY)*sy);
+        CGColorSpaceRef color=CGColorSpaceCreateDeviceRGB();
+        CGContextRef bitmap=CGBitmapContextCreate(NULL,pw,ph,8,0,color,kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(color);
+        if(!bitmap){drawUpperLabel(label,rect,attributes,alpha);return;}
+        CGContextScaleCTM(bitmap,sx,sy);
+        CGContextClearRect(bitmap,CGRectMake(0,0,pw/sx,ph/sy));
+        [NSGraphicsContext saveGraphicsState];
+        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:bitmap flipped:NO]];
+        drawUpperLabel(label,NSMakeRect(padX,padY,NSWidth(rect),NSHeight(rect)),attributes,1);
+        [NSGraphicsContext restoreGraphicsState];
+        CGImageRef image=CGBitmapContextCreateImage(bitmap);
+        CGContextRelease(bitmap);
+        if(!image){drawUpperLabel(label,rect,attributes,alpha);return;}
+        if(_image)CGImageRelease(_image);
+        _image=image;_label=[label copy];_attributes=[attributes copy];_labelSize=rect.size;
+        _sx=sx;_sy=sy;_padX=padX;_padY=padY;
+    }
+    CGFloat x=tb_snap_to_pixel(NSMinX(rect),t.a,t.tx)-_padX;
+    CGFloat y=tb_snap_to_pixel(NSMinY(rect),t.d,t.ty)-_padY;
+    CGContextSaveGState(context);
+    CGContextSetAlpha(context,alpha);
+    CGContextSetInterpolationQuality(context,kCGInterpolationNone);
+    CGContextDrawImage(context,CGRectMake(x,y,CGImageGetWidth(_image)/sx,CGImageGetHeight(_image)/sy),_image);
+    CGContextRestoreGState(context);
+}
+@end
 @interface Timeline : NSView
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
@@ -106,9 +160,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) NSString *shownChapterTitle;
 @property(copy) NSString *otherChapterTitle;
 @property(strong) NSTimer *timeFadeTimer;
+@property(strong) UpperLabelRaster *titleRaster,*clockRaster;
 @end
 @implementation Timeline
-- (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
+- (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;self.titleRaster=nil;}
 - (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil; }
 - (void)updateTimeFadeTimer:(BOOL)needed {
     if(!needed||!self.window){[self stopTimeFadeTimer];return;}
@@ -126,7 +181,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)clearState {
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
-    self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.received=0;self.needsDisplay=YES;
+    self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.clockRaster=nil;self.received=0;self.needsDisplay=YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
     double now=CACurrentMediaTime();
@@ -264,7 +319,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         BOOL right=_timeFade.side==TB_TIME_RIGHT;
         NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
         NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
-        drawUpperLabel(timeLabel,NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12),timeAttr,_timeFade.alpha);
+        if(!self.clockRaster)self.clockRaster=[UpperLabelRaster new];
+        [self.clockRaster drawLabel:timeLabel rect:NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12) attributes:timeAttr alpha:_timeFade.alpha];
     }
     // Keep title full-width, and temporarily constrain only its position while
     // the clock is still visible. Once alpha is zero, release the constraint.
@@ -273,7 +329,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         // The active label has priority over the time label.
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
-        drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha);
+        if(!self.titleRaster)self.titleRaster=[UpperLabelRaster new];
+        [self.titleRaster drawLabel:visibleTitle rect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) attributes:attr alpha:_chapterFade.alpha];
     }
 }
 - (void)updateDragX:(CGFloat)x {if(!isfinite(x))return;double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
