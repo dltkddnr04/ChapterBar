@@ -3,6 +3,11 @@
 #include <math.h>
 #include <stdbool.h>
 static inline double tb_clamp(double x,double low,double high){return fmax(low,fmin(high,x));}
+// Tested screenshot: compact application region starts at x=16 px and
+// clips near x=1370 px at 2x. Budget 676pt leaves a small safety margin.
+static inline double tb_panel_budget(bool emptyEscape,bool tray,bool legacy){
+    return emptyEscape&&!tray&&!legacy?676.0:600.0;
+}
 typedef struct { double buttonWidth,timelineX,timelineWidth; } TBPanelLayout;
 static inline TBPanelLayout tb_panel_layout(double width){
     width=fmax(0,width);

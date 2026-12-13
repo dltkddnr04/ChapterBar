@@ -257,35 +257,38 @@ static void inspectCloseViews(NSView *view, NSUInteger depth, NSUInteger *count)
     for(NSView *sub in view.subviews)inspectCloseViews(sub,depth+1,count);
 }
 
-// Request more than the available application region, allowing AppKit to compress
-// the single item to the negotiated width instead of capping it at 600pt.
-static CGFloat preferredPanelWidth(void) {
+// The remote compositor can clip an oversized item without negotiating its
+// width. Use the measured safe budget for the compact strip on the tested Mac.
+static CGFloat preferredPanelWidth(BOOL emptyEscapeConfigured) {
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    if([args containsObject:@"--legacy-panel-width"])return 600;
+    BOOL tray=[args containsObject:@"--show-tray"]||[args containsObject:@"--keep-tray-link"];
+    BOOL legacy=[args containsObject:@"--legacy-modal"]||[args containsObject:@"--legacy-panel-width"];
+    double budget=tb_panel_budget(emptyEscapeConfigured,tray,legacy);
     for(NSString *arg in args)if([arg hasPrefix:@"--panel-width="]){
         double width=[[arg substringFromIndex:14] doubleValue];
-        if(isfinite(width)&&width>=300&&width<=1200)return width;
+        if(isfinite(width)&&width>=300)return fmin(width,budget);
     }
-    return 1000;
+    return budget;
 }
 // A single item prevents the system from dropping the rightmost timeline independently.
 @interface PlaybackPanel : NSView
 @property(strong) NSButton *button;
 @property(strong) Timeline *timeline;
 @property NSSize lastLoggedSize;
+@property CGFloat widthBudget;
 @end
 @implementation PlaybackPanel
-- (NSSize)intrinsicContentSize { return NSMakeSize(preferredPanelWidth(),30); }
+- (NSSize)intrinsicContentSize { return NSMakeSize(self.widthBudget,30); }
 - (void)layout {
     [super layout];
-    CGFloat w=NSWidth(self.bounds), h=NSHeight(self.bounds);
+    CGFloat w=fmin(NSWidth(self.bounds),self.widthBudget), h=NSHeight(self.bounds);
     TBPanelLayout layout=tb_panel_layout(w);
     CGFloat buttonWidth=layout.buttonWidth,left=layout.timelineX;
     self.button.frame=NSMakeRect(0,0,buttonWidth,h);
     self.timeline.frame=NSMakeRect(left,0,layout.timelineWidth,h);
     if(!NSEqualSizes(self.lastLoggedSize,self.bounds.size)){
         self.lastLoggedSize=self.bounds.size;
-        NSLog(@"panel layout: %.1fx%.1f preferred=%.1f button=%.1f timeline=%.1f",w,h,preferredPanelWidth(),buttonWidth,NSWidth(self.timeline.frame));
+        NSLog(@"panel layout: bounds=%.1fx%.1f budget=%.1f effective=%.1f button=%.1f timeline=%.1f",NSWidth(self.bounds),h,self.widthBudget,w,buttonWidth,NSWidth(self.timeline.frame));
     }
 }
 - (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; self.needsLayout=YES; }
@@ -373,7 +376,8 @@ static void nativeProbe(void){
     NSLog(@"play icon assets: play=%@ pause=%@",self.playIcon?@"available":@"missing",self.pauseIcon?@"available":@"missing");
     self.playButton.enabled=NO;
     self.playButton.accessibilityLabel=@"Play";
-    PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,preferredPanelWidth(),30)];
+    PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
+    panel.widthBudget=600;
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.
@@ -387,6 +391,11 @@ static void nativeProbe(void){
     self.bar.templateItems=[NSSet setWithObject:item];self.bar.defaultItemIdentifiers=@[itemID];
     if(closeExperimentRequested())self.emptyEscapeConfigured=configureEmptyEscape(self.bar);
     else if([NSProcessInfo.processInfo.arguments containsObject:@"--experimental-hide-close-box"])NSLog(@"close experiment: disabled (architecture or explicit show-close-box)");
+    panel.widthBudget=preferredPanelWidth(self.emptyEscapeConfigured);
+    [panel invalidateIntrinsicContentSize];
+    [panel setFrameSize:NSMakeSize(panel.widthBudget,30)];
+    [panel layoutSubtreeIfNeeded];
+    NSLog(@"panel budget: %.1f (empty escape=%d)",panel.widthBudget,self.emptyEscapeConfigured);
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"YT Bar";
     NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"순정 Touch Bar로 돌아가기",@"returnToSystem:"],@[@"Touch Bar 다시 열기",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
     void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);

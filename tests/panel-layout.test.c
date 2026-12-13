@@ -12,5 +12,17 @@ int main(void){
         assert(p.timelineX+p.timelineWidth==w);
         if(w>=88){assert(p.timelineWidth==w-80);assert(tb_time(tb_axis_left()+tb_axis_span(p.timelineWidth),p.timelineWidth,200)==200);}
     }
-    puts("panel layout: 1201 width cases passed");
+    for(int e=0;e<2;e++)for(int t=0;t<2;t++)for(int l=0;l<2;l++){
+        double budget=tb_panel_budget(e,t,l);
+        assert(budget==((e&&!t&&!l)?676:600));
+        for(int bounds=0;bounds<=1200;bounds++){
+            double effective=fmin(bounds,budget);
+            TBPanelLayout p=tb_panel_layout(effective);
+            assert(p.timelineX+p.timelineWidth<=budget);
+            if(effective>=88)assert(tb_time(tb_axis_left()+tb_axis_span(p.timelineWidth),p.timelineWidth,2085)==2085);
+        }
+    }
+    TBPanelLayout compact=tb_panel_layout(tb_panel_budget(true,false,false));
+    assert(compact.timelineWidth==596 && tb_axis_span(compact.timelineWidth)==589);
+    puts("panel layout: 1201 width cases + 9608 capped cases passed");
 }
