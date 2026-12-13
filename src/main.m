@@ -57,11 +57,16 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     NSDictionary *dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
     if(d<=0){[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
     BOOL paused=[self.state[@"paused"] boolValue]; double time=self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:[self.state[@"time"] doubleValue]+(paused?0:MIN(1.5,CACurrentMediaTime()-self.received)*[self.state[@"rate"] doubleValue]);time=MAX(0,MIN(d,time));
-    CGFloat x=3,span=MAX(1,w-69), y=11;
+    CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
+    // The top-right time label shares the upper overlay row, not timeline width.
+    NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
+    CGFloat timeWidth=MIN(span,ceil([timeLabel sizeWithAttributes:dim].width)+2);
+    CGFloat timeX=x+span-timeWidth;
+    CGFloat titleRight=MAX(x,timeX-6);
     if(self.heatImage){
         // The browser rasterizes the actual SVG at its original aspect ratio.
         // Only scale it to fit the timeline: no contour reconstruction.
-        [self.heatImage drawInRect:NSMakeRect(x,y+5,span,13) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     }
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
     NSString *activeChapter=@""; CGFloat activeCenter=x;
@@ -80,18 +85,19 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         // The active label uses the whole timeline, not its narrow chapter segment.
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
-        CGFloat tw=MIN(span,ceil([activeChapter sizeWithAttributes:white].width)+12),tx=MAX(x,MIN(x+span-tw,activeCenter-tw/2));
+        CGFloat tw=MIN(titleRight-x,ceil([activeChapter sizeWithAttributes:white].width)+12),tx=MAX(x,MIN(titleRight-tw,activeCenter-tw/2));
         // Draw only the title; do not cover the heatmap with a badge.
-        [activeChapter drawInRect:NSMakeRect(tx+3,18,MAX(1,tw-6),12) withAttributes:attr];
+        if(tw>6)[activeChapter drawInRect:NSMakeRect(tx+3,18,tw-6,12) withAttributes:attr];
     }
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
-    [[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)] drawInRect:NSMakeRect(w-64,8,64,15) withAttributes:dim];
+    NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=NSTextAlignmentRight;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
+    NSMutableDictionary *timeAttr=[dim mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
+    [timeLabel drawInRect:NSMakeRect(timeX,18,timeWidth,12) withAttributes:timeAttr];
 }
 - (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
 - (void)beginX:(CGFloat)x {
     NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
     if([self.state[@"duration"] doubleValue]<=0)return;
-    if(x>self.bounds.size.width-66)return;
     self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.moved=NO;[self updateDragX:x];
 }
 - (void)endX:(CGFloat)x {
