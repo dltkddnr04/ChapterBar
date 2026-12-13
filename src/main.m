@@ -40,7 +40,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
         else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
     }
-    NSString *imageKey=obj[@"heatImage"];
+    NSString *imageKey=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:@"";
     if(![imageKey isEqualToString:self.heatImageKey]){
         self.heatImageKey=imageKey;NSData *data=imageKey.length?[[NSData alloc] initWithBase64EncodedString:imageKey options:0]:nil;
         self.heatImage=data?[[NSImage alloc] initWithData:data]:nil;
@@ -65,13 +65,15 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     }
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
     NSString *activeChapter=@""; CGFloat activeCenter=x;
+    id activeIndex=self.state[@"diagnostics"][@"activeIndex"];
+    BOOL hasChapterIndex=[activeIndex isKindOfClass:NSNumber.class] && [self.state[@"chapters"] count]>0;
     for(NSUInteger i=0;i<cs.count;i++){
         NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
         CGFloat left=x+span*a/d, width=MAX(0,span*(b-a)/d-(i+1<cs.count?2:0));if(width<=0)width=0.5;
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
         double filled=MIN(width,MAX(0,span*(time-a)/d)); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
         BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
-        if(current){activeChapter=c[@"title"]?:@"";activeCenter=left+width/2; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&[self.state[@"diagnostics"][@"activeIndex"] integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
+        if(current){activeChapter=c[@"title"]?:@"";activeCenter=left+width/2; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
         else if(width>8){NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=style;NSString *title=c[@"title"];[title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];}
     }
     if(activeChapter.length){
@@ -239,7 +241,7 @@ static void nativeProbe(void){
 - (void)show {
     if(self.presented||CACurrentMediaTime()<self.reopenNotBefore)return;
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    BOOL legacy=[args containsObject:@"--legacy-modal"], showClose=[args containsObject:@"--show-close-box"];
+    BOOL legacy=![args containsObject:@"--experimental-placement"]||[args containsObject:@"--legacy-modal"], showClose=[args containsObject:@"--show-close-box"];
     if(!legacy&&!showClose){
         void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
         void (*closeBox)(BOOL)=h?dlsym(h,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
@@ -272,7 +274,7 @@ static void nativeProbe(void){
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<self.reopenNotBefore)return;
     self.polling=YES;NSString *js=self.stateJS;NSUInteger epoch=self.commandEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id obj=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-        dispatch_async(dispatch_get_main_queue(),^{self.polling=NO; if(self.busy||epoch!=self.commandEpoch)return; if(!self.enabled||![self safariFront]||![obj isKindOfClass:NSDictionary.class]||![obj[@"active"] boolValue]){[self.timeline clearPending];self.timeline.state=nil;[self hide];return;} NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"]];if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;} if(self.timeline.dragging&&![self.timeline.dragVideoID isEqualToString:obj[@"id"]])[self.timeline cancelInput];[self.timeline acceptState:obj];[self updatePlaybackButton];[self show];});}});
+        dispatch_async(dispatch_get_main_queue(),^{self.polling=NO; if(self.busy||epoch!=self.commandEpoch)return; if(!self.enabled||![self safariFront]||![obj isKindOfClass:NSDictionary.class]||![obj[@"active"] boolValue]){[self.timeline clearPending];self.timeline.state=nil;[self hide];return;} NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;} if(self.timeline.dragging&&![self.timeline.dragVideoID isEqualToString:obj[@"id"]])[self.timeline cancelInput];[self.timeline acceptState:obj];[self updatePlaybackButton];[self show];});}});
 }
 - (void)togglePlayback:(id)sender {[self send:@"toggle" time:0];}
 - (void)updatePlaybackButton {

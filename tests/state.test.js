@@ -56,12 +56,11 @@ const calls=[]; const pixels=new Uint8ClampedArray(1200*100*4);for(let x=0;x<120
 class PathMock{constructor(d){this.d=d;}}
 const canvas={getContext:()=>({setTransform:(...a)=>calls.push(['scale',...a]),save(){},restore(){},beginPath(){},rect:(...a)=>calls.push(['clipRect',...a]),clip(){},transform:(...a)=>calls.push(['matrix',...a]),fill:(p,r)=>calls.push(['fill',p.d,r]),getImageData:()=>({data:pixels})}),toDataURL:()=> 'data:image/png;base64,TEST'};
 const win2={};const raster=run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:win2});
-assert.equal(raster.heatSource,'player-svg-raster');
-assert.equal(raster.heatImage,'TEST');
-assert.equal(raster.diagnostics.heatCount,1);
-assert.deepEqual(calls[0],['scale',12,0,0,1,-0,-0]);
-assert.deepEqual(calls[2],['fill','M0 100C25 25 75 25 100 100Z','nonzero']);
-const count=calls.length;assert.equal(run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:win2}).heatImage,'TEST');assert.equal(calls.length,count);
+assert.equal(raster.heatSource,'none');
+assert.equal(raster.heatImage,'');
+assert.equal(raster.diagnostics.heatCount,0);
+assert.equal(calls.length,0);
+assert.equal(run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:win2}).heatImage,'');
 assert.equal(run({svgPath:{...path,getAttribute:()=>''},canvas,Path2DImpl:PathMock}).heatSource,'none');
 assert.equal(run({v:{...video,seeking:true}}).seeking,true);
 console.log('PASS: 18 additional assertions for chapter cache, metadata rejection, actual SVG path rendering contract, cache, and seek state');
@@ -77,3 +76,12 @@ assert.deepEqual(calls[2],['matrix',8,0,0,.4,120,50]);
 const calibrated={};run({svgPath:screenPath,canvas,Path2DImpl:PathMock,windowState:calibrated,progressRect:{left:100,top:90,width:1000,height:5}});
 assert.equal(run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:calibrated}).diagnostics.heatGeometry.mode,'screen-ctm');
 console.log('PASS: 6 screen-coordinate alignment and hidden-overlay cache assertions');
+
+const noChapter=run({activeTitle:'동영상 정보',fractions:[0],svgPath:screenPath,canvas,Path2DImpl:PathMock,progressRect:{left:100,top:90,width:1000,height:5}});
+assert.equal(noChapter.chapters.length,0);
+assert.equal(noChapter.diagnostics.activeIndex,null);
+assert.equal(noChapter.heatSource,'player-svg-raster');
+assert.equal(run({svgPath:screenPath,canvas,Path2DImpl:PathMock}).heatSource,'none');
+const singular={...screenPath,getScreenCTM:()=>({a:0,b:0,c:0,d:0,e:0,f:0})};
+assert.equal(run({svgPath:singular,canvas,Path2DImpl:PathMock,progressRect:{left:100,top:90,width:1000,height:5}}).heatSource,'none');
+console.log('PASS: chapterless payload, no-axis and singular-transform regression checks');

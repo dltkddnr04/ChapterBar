@@ -152,8 +152,15 @@
         const rect=svg.getBoundingClientRect?.();
         const progress=p.querySelector?.('.ytp-progress-bar')?.getBoundingClientRect?.();
         const validRect=r=>r&&[r.left,r.top,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
-        const axis=validRect(progress)?{left:progress.left,width:progress.width}:dom?{left:dom.left,width:dom.span}:validRect(rect)?{left:rect.left,width:rect.width}:null;
-        const screen=validRect(rect)&&axis&&selected.every(o=>{const m=o.path.getScreenCTM?.();return m&&[m.a,m.b,m.c,m.d,m.e,m.f].every(Number.isFinite);});
+        const axis=validRect(progress)?{left:progress.left,width:progress.width}:dom?{left:dom.left,width:dom.span}:null;
+        const screen=validRect(rect)&&axis&&selected.every(o=>{const m=o.path.getScreenCTM?.();return m&&[m.a,m.b,m.c,m.d,m.e,m.f].every(Number.isFinite)&&Math.abs(m.a*m.d-m.b*m.c)>1e-12;});
+        const identity=JSON.stringify([id,v.duration,selected.map(o=>o.d)]);
+        const cached=window.__touchBarHeatCache;
+        if(!screen){
+          diag.heatCalibration={svgRect:!!validRect(rect),axis:!!axis,ctm:!!selected.every(o=>o.path.getScreenCTM?.())};
+          if(cached?.identity===identity&&cached.heat.geometry.mode==='screen-ctm')return cached.heat;
+          continue;
+        }
         const root=svg.getCTM?.();
         const shapes=selected.map(({path,d})=>{
           const local=path.getCTM?.();
@@ -161,11 +168,8 @@
           if(!m&&(path.hasAttribute?.('transform')||path.parentElement!==svg&&path.parentElement?.closest?.('[transform]')))throw Error('heatmap transform unavailable');
           return {d,m:m?[m.a,m.b,m.c,m.d,m.e,m.f]:[1,0,0,1,0,0],rule:path.getAttribute('fill-rule')==='evenodd'?'evenodd':'nonzero'};
         });
-        const geometry=screen?{mode:'screen-ctm',left:axis.left,top:rect.top,width:axis.width,height:rect.height,svgLeft:rect.left,svgWidth:rect.width}: {mode:'viewbox-fallback',left:vb.x,top:vb.y,width:vb.width,height:vb.height};
+        const geometry={mode:'screen-ctm',left:axis.left,top:rect.top,width:axis.width,height:rect.height,svgLeft:rect.left,svgWidth:rect.width};
         // If the overlay is temporarily hidden, retain the last screen-calibrated raster for this video.
-        const identity=JSON.stringify([id,v.duration,selected.map(o=>o.d)]);
-        const cached=window.__touchBarHeatCache;
-        if(!screen&&cached?.identity===identity&&cached.heat.geometry.mode==='screen-ctm')return cached.heat;
         const key=JSON.stringify([identity,geometry,shapes]);
         if(cached?.key===key)return cached.heat;
         const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=100;
