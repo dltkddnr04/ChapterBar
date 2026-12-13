@@ -42,7 +42,7 @@ jobs:
       - name: Build and verify
         run: |
           bash build.sh
-          xcrun lipo -verify_arch x86_64 arm64 build/ChapterBar.app/Contents/MacOS/ChapterBar
+          xcrun lipo build/ChapterBar.app/Contents/MacOS/ChapterBar -verify_arch x86_64 arm64
           codesign --verify --deep --strict --verbose=2 build/ChapterBar.app
       - name: Package
         id: package
