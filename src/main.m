@@ -14,8 +14,59 @@ static NSString *const itemID=@"local.touchbarchapters.timeline";
 static NSString *const emptyEscapeID=@"local.touchbarchapters.experimental.empty-escape";
 static NSString *const trayID=@"local.touchbarchapters.tray";
 static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"",[[s stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"] stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]; }
-static NSString *evalJS(NSString *js,BOOL *failed) {
-    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nwith timeout of 5 seconds\nif (count of windows) is 0 then return \"\"\nreturn do JavaScript %@ in current tab of front window\nend timeout\nend tell",quote(js)];
+// Safari's selected tab can differ from the video shown in a fullscreen Space.
+// Only an actually focused, visible fullscreen watch document overrides it.
+static NSString *const fullscreenPredicate=@"!!(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||document.querySelector('video.html5-main-video')?.webkitDisplayingFullscreen)";
+static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expectedDocument){
+    NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if((fs&&!focused)||(%@&&!fs))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false"];
+    if(expectedDocument){
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@[expectedDocument] options:0 error:nil];
+        NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if(!json)return @"'stale'";
+        return [NSString stringWithFormat:@"%@if(window.__chapterBarDocumentToken!==%@ [0])return 'stale';return (%@);})()",prefix,json,js];
+    }
+    return [NSString stringWithFormat:@"%@const raw=(%@);const state=JSON.parse(raw);if(state.active){if(!window.__chapterBarDocumentToken)window.__chapterBarDocumentToken=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);state.documentToken=window.__chapterBarDocumentToken;state.fullscreenTarget=fs;}return JSON.stringify(state);})()",prefix,js];
+}
+static NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument) {
+    NSString *probe=[NSString stringWithFormat:@"(()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&%@&&document.hasFocus()&&document.visibilityState==='visible'?'focused':'other')()",fullscreenPredicate];
+    NSString *script=[NSString stringWithFormat:
+        @"tell application \"Safari\"\n"
+         "with timeout of 5 seconds\n"
+         "if (count of windows) is 0 then return \"\"\n"
+         "set chosenWindow to 0\n"
+         "set chosenIndex to 0\n"
+         "set winIDs to id of every window\n"
+         "repeat with widRef in winIDs\n"
+         "set wid to contents of widRef\n"
+         "try\n"
+         "set tabURLs to URL of every tab of window id wid\n"
+         "repeat with ti from 1 to count of tabURLs\n"
+         "set u to item ti of tabURLs\n"
+         "if u is not missing value then\n"
+         "if u starts with \"https://www.youtube.com/watch\" then\n"
+         "try\n"
+         "set q to do JavaScript %@ in tab ti of window id wid\n"
+         "if q is \"focused\" then\n"
+         "if chosenIndex is not 0 then return \"\"\n"
+         "set chosenWindow to wid\n"
+         "set chosenIndex to ti as integer\n"
+         "end if\n"
+         "on error errMsg number errNum\n"
+         "if errNum is not -1728 and errNum is not -1719 then error errMsg number errNum\n"
+         "end try\n"
+         "end if\n"
+         "end if\n"
+         "end repeat\n"
+         "on error errMsg number errNum\n"
+         "if errNum is not -1728 and errNum is not -1719 then error errMsg number errNum\n"
+         "end try\n"
+         "end repeat\n"
+         "if chosenIndex is not 0 then\n"
+         "return do JavaScript %@ in tab chosenIndex of window id chosenWindow\n"
+         "end if\n"
+         "return do JavaScript %@ in current tab of front window\n"
+         "end timeout\n"
+         "end tell",quote(probe),quote(guardedJS(js,YES,expectedDocument)),quote(guardedJS(js,NO,expectedDocument))];
     NSDictionary *err=nil; NSAppleEventDescriptor *d=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
     if(failed)*failed=err!=nil;
     if(err) NSLog(@"Safari bridge: %@",err); return d.stringValue;
@@ -79,7 +130,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 }
 - (void)acceptState:(NSDictionary *)obj {
     double now=CACurrentMediaTime();
-    if(![self.state[@"id"] isEqualToString:obj[@"id"]]){[self clearState];}
+    if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
     else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
@@ -664,7 +715,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
     self.polling=YES;NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{
-        BOOL failed=NO;NSString *result=evalJS(js,&failed);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];
+        BOOL failed=NO;NSString *result=evalJS(js,&failed,nil);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];
         id obj=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
         dispatch_async(dispatch_get_main_queue(),^{
             self.polling=NO;
@@ -673,6 +724,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
             if(!self.enabled||![self safariFront]||!tb_valid_state(obj)){[self invalidatePresentation];return;}
             NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
             if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
+            if(![self.timeline.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]||![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]])NSLog(@"FULLSCREEN target mode=%@ video=%@",[obj[@"fullscreenTarget"] boolValue]?@"focused-fullscreen":@"selected-tab",obj[@"id"]);
             [self.timeline acceptState:obj];[self updatePlaybackButton];[self show];
         });
     }});
@@ -697,7 +749,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     }
 }
 - (void)send:(NSString *)op time:(double)t {
-    NSString *videoID=self.timeline.state[@"id"];if(!videoID||!self.enabled||![self safariFront]||!isfinite(t))return;
+    NSString *videoID=self.timeline.state[@"id"],*documentToken=self.timeline.state[@"documentToken"];if(!videoID||!documentToken.length||!self.enabled||![self safariFront]||!isfinite(t))return;
     BOOL seek=[op isEqualToString:@"seek"];if(self.busy&&!seek)return;
     if(seek)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
     NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;
@@ -713,10 +765,10 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
             __block BOOL allowed=NO;
             dispatch_sync(dispatch_get_main_queue(),^{
                 allowed=tb_command_allowed(epoch,self.commandEpoch,presentation,self.presentationEpoch,
-                    self.enabled,[self safariFront],[videoID isEqualToString:self.timeline.state[@"id"]],
+                    self.enabled,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
                     CACurrentMediaTime()>=self.bridgeRetryAt);
             });
-            BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed):nil;
+            BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed,documentToken):nil;
             if(allowed)NSLog(@"command %@ %.3f -> %@",op,t,result);
             dispatch_async(dispatch_get_main_queue(),^{
                 if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed];
