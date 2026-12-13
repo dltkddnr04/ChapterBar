@@ -60,9 +60,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
     // The top-right time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
-    CGFloat timeWidth=MIN(span,ceil([timeLabel sizeWithAttributes:dim].width)+2);
-    CGFloat timeX=x+span-timeWidth;
-    CGFloat titleRight=MAX(x,timeX-6);
+    CGFloat timeWidth=ceil([timeLabel sizeWithAttributes:dim].width)+2;
     if(self.heatImage){
         // The browser rasterizes the actual SVG at its original aspect ratio.
         // Only scale it to fit the timeline: no contour reconstruction.
@@ -81,18 +79,21 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         if(current){activeChapter=c[@"title"]?:@"";activeCenter=left+width/2; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
         else if(width>8){NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=style;NSString *title=c[@"title"];[title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];}
     }
+    CGFloat titleWidth=activeChapter.length?ceil([activeChapter sizeWithAttributes:white].width)+2:0;
+    TBOverlayLayout overlay=tb_overlay_layout(x,span,activeCenter,titleWidth,timeWidth,6);
     if(activeChapter.length){
-        // The active label uses the whole timeline, not its narrow chapter segment.
+        // The active label has priority over the time label.
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
-        CGFloat tw=MIN(titleRight-x,ceil([activeChapter sizeWithAttributes:white].width)+12),tx=MAX(x,MIN(titleRight-tw,activeCenter-tw/2));
         // Draw only the title; do not cover the heatmap with a badge.
-        if(tw>6)[activeChapter drawInRect:NSMakeRect(tx+3,18,tw-6,12) withAttributes:attr];
+        if(overlay.titleWidth>0)[activeChapter drawInRect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) withAttributes:attr];
     }
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
-    NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=NSTextAlignmentRight;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
-    NSMutableDictionary *timeAttr=[dim mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
-    [timeLabel drawInRect:NSMakeRect(timeX,18,timeWidth,12) withAttributes:timeAttr];
+    if(overlay.side!=TB_TIME_HIDDEN){
+        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=overlay.side==TB_TIME_RIGHT?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
+        NSMutableDictionary *timeAttr=[dim mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
+        [timeLabel drawInRect:NSMakeRect(overlay.timeX,18,overlay.timeWidth,12) withAttributes:timeAttr];
+    }
 }
 - (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
 - (void)beginX:(CGFloat)x {
