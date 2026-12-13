@@ -373,6 +373,26 @@ static void nativeProbe(void){
         if([name isEqualToString:@"AVTouchBarScrubber"]){@try{NSView *view=[[c alloc] initWithFrame:NSMakeRect(0,0,590,30)];NSLog(@"initWithFrame: %@, controller setter=%d",view,[view respondsToSelector:NSSelectorFromString(@"setPlaybackControlsController:")]);}@catch(NSException *e){NSLog(@"init failed: %@",e);}}
     }
 }
+// A single monochrome, resolution-independent status glyph, tinted by AppKit.
+static NSImage *chapterBarStatusImage(BOOL enabled){
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
+        [[NSColor blackColor] setFill];
+        NSRect segments[]={NSMakeRect(1,4,4,2),NSMakeRect(7,4,4,2),NSMakeRect(13,4,4,2)};
+        for(NSUInteger i=0;i<3;i++)[[NSBezierPath bezierPathWithRoundedRect:segments[i] xRadius:1 yRadius:1] fill];
+        if(enabled){
+            NSBezierPath *play=[NSBezierPath bezierPath];
+            [play moveToPoint:NSMakePoint(7,8)];[play lineToPoint:NSMakePoint(12,11.5)];[play lineToPoint:NSMakePoint(7,15)];
+            [play closePath];[play fill];
+        }else{
+            [[NSColor blackColor] setStroke];
+            NSBezierPath *off=[NSBezierPath bezierPath];off.lineWidth=1.6;off.lineCapStyle=NSLineCapStyleRound;
+            [off moveToPoint:NSMakePoint(6,14.5)];[off lineToPoint:NSMakePoint(12,8.5)];[off stroke];
+        }
+        return YES;
+    }];
+    image.template=YES;
+    return image;
+}
 @interface Delegate : NSObject <NSApplicationDelegate>
 @property(strong) Timeline *timeline;
 @property(strong) NSTouchBar *bar;
@@ -392,6 +412,13 @@ static void nativeProbe(void){
 @property(strong) dispatch_queue_t queue;
 @end
 @implementation Delegate
+- (void)updateStatusIcon {
+    NSStatusBarButton *button=self.status.button;
+    NSString *label=self.enabled?@"ChapterBar — On":@"ChapterBar — Off";
+    button.title=@"";button.imagePosition=NSImageOnly;
+    button.image=chapterBarStatusImage(self.enabled);
+    button.toolTip=label;button.accessibilityLabel=label;
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     if([NSProcessInfo.processInfo.arguments containsObject:@"--probe-native"]){nativeProbe();[NSApp terminate:nil];return;}
     self.queue=dispatch_queue_create("local.touchbarchapters.safari",DISPATCH_QUEUE_SERIAL);
@@ -453,7 +480,7 @@ static void nativeProbe(void){
     [panel setFrameSize:NSMakeSize(panel.widthBudget,30)];
     [panel layoutSubtreeIfNeeded];
     NSLog(@"panel budget: %.1f (empty escape=%d)",panel.widthBudget,self.emptyEscapeConfigured);
-    self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"ChapterBar";
+    self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];[self updateStatusIcon];
     NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"순정 Touch Bar로 돌아가기",@"returnToSystem:"],@[@"Touch Bar 다시 열기",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
     void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
     SEL add=NSSelectorFromString(@"addSystemTrayItem:");void (*presence)(NSString *,BOOL)=dfr?dlsym(dfr,"DFRElementSetControlStripPresenceForIdentifier"):NULL;
@@ -463,7 +490,7 @@ static void nativeProbe(void){
     else NSLog(@"system close box API unavailable");
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
     if(showTray&&presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
-    else if(presence){presence(trayID,NO);NSLog(@"YT tray: hidden; menu bar reopen remains available");}
+    else if(presence){presence(trayID,NO);NSLog(@"ChapterBar tray: hidden; menu bar reopen remains available");}
     self.timer=[NSTimer timerWithTimeInterval:.20 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
@@ -503,7 +530,7 @@ static void nativeProbe(void){
         if(h)dlclose(h);NSLog(@"explicit placement unavailable; falling back to original modal");
     }
     for(NSString *name in @[@"presentSystemModalTouchBar:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:systemTrayItemIdentifier:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id,id))objc_msgSend)(NSTouchBar.class,s,self.bar,self.tray?trayID:nil);self.presented=YES;NSLog(@"modal present requested: %@",name);return;}}
-    NSLog(@"System modal API unavailable");self.enabled=NO;self.status.button.title=@"ChapterBar Off";
+    NSLog(@"System modal API unavailable");self.enabled=NO;[self updateStatusIcon];
 }
 - (void)hide {
     if(!self.presented)return;[self dismissModal];
@@ -577,14 +604,14 @@ static void nativeProbe(void){
     NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||!Number.isFinite(v.duration)||v.duration<=0||document.querySelector('#movie_player.ad-showing'))return 'missing';const flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');if(flexID&&flexID!==%@ [0])return 'stale';const actualID=document.querySelector('#movie_player')?.getVideoData?.()?.video_id;if(actualID&&actualID!==%@ [0])return 'stale';%@return 'ok';})()",json,json,json,action];
     self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSLog(@"command %@ %.3f -> %@",op,t,result);dispatch_async(dispatch_get_main_queue(),^{if(epoch!=self.commandEpoch)return;self.busy=NO;if(seek&&presentation==self.presentationEpoch){if(![result isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command rejected");}else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}}[self tick:nil];});}});
 }
-- (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self invalidatePresentation];else [self tick:nil];self.status.button.title=self.enabled?@"ChapterBar":@"ChapterBar Off";}
+- (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self invalidatePresentation];else [self tick:nil];[self updateStatusIcon];}
 - (void)returnToSystem:(id)sender {
-    self.enabled=NO;self.status.button.title=@"ChapterBar Off";BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
+    self.enabled=NO;[self updateStatusIcon];BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
 }
 - (void)manual:(id)sender {
     // The system close button can dismiss the modal without informing us.
     // Never trust our cached presented flag on an explicit reopen request.
-    self.enabled=YES;self.status.button.title=@"ChapterBar";
+    self.enabled=YES;[self updateStatusIcon];
     self.reopenNotBefore=0;
     NSLog(@"manual reopen: cached presented=%d",self.presented);
     BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
