@@ -21,6 +21,8 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
 @property double received;
 @property BOOL dragging;
 @property double dragTime;
+@property(strong) id touchIdentity;
+@property(copy) NSString *dragVideoID;
 @end
 @implementation Timeline
 - (NSSize)intrinsicContentSize { return NSMakeSize(590,30); }
@@ -46,10 +48,39 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
     [[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)] drawInRect:NSMakeRect(w-61,8,61,15) withAttributes:dim];
 }
-- (void)updateDrag:(NSEvent *)e {CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;double d=[self.state[@"duration"] doubleValue];self.dragTime=MAX(0,MIN(1,(x-35)/MAX(1,self.bounds.size.width-100)))*d;self.needsDisplay=YES;}
-- (void)mouseDown:(NSEvent *)e {if([self.state[@"duration"] doubleValue]<=0)return;CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;if(x<30){self.command(@"toggle",0);return;}if(x>self.bounds.size.width-60)return;self.dragging=YES;[self updateDrag:e];}
-- (void)mouseDragged:(NSEvent *)e {if(self.dragging)[self updateDrag:e];}
-- (void)mouseUp:(NSEvent *)e {if(!self.dragging)return;[self updateDrag:e];self.dragging=NO;self.command(@"seek",self.dragTime);}
+- (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=MAX(0,MIN(1,(x-35)/MAX(1,self.bounds.size.width-100)))*d;self.needsDisplay=YES;}
+- (void)beginX:(CGFloat)x {
+    NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
+    if([self.state[@"duration"] doubleValue]<=0)return;
+    if(x<30){if(self.command)self.command(@"toggle",0);return;}
+    if(x>self.bounds.size.width-60)return;
+    self.dragVideoID=self.state[@"id"];self.dragging=YES;[self updateDragX:x];
+}
+- (void)endX:(CGFloat)x {
+    if(!self.dragging)return;
+    [self updateDragX:x];self.dragging=NO;
+    if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){NSLog(@"input seek %.3f",self.dragTime);self.command(@"seek",self.dragTime);}
+    self.dragVideoID=nil;self.needsDisplay=YES;
+}
+- (void)cancelInput {self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;}
+- (void)touchesBeganWithEvent:(NSEvent *)event {
+    if(self.touchIdentity)return;
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseBegan inView:self]){
+        if(t.type!=NSTouchTypeDirect)continue;
+        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x];break;
+    }
+}
+- (void)touchesMovedWithEvent:(NSEvent *)event {
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&self.dragging)[self updateDragX:[t locationInView:self].x];
+}
+- (void)touchesEndedWithEvent:(NSEvent *)event {
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x];self.touchIdentity=nil;break;}
+}
+- (void)touchesCancelledWithEvent:(NSEvent *)event {[self cancelInput];}
+- (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
+- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&self.dragging)[self updateDragX:[self convertPoint:e.locationInWindow fromView:nil].x];}
+- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x];}
+
 @end
 
 // Diagnostic only: do not attach undocumented controllers to a live Safari process.
@@ -70,6 +101,7 @@ static void nativeProbe(void){
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS;
 @property BOOL presented, polling, enabled, busy;
+@property(copy) NSString *lastStateKey;
 @property(strong) dispatch_queue_t queue;
 @end
 @implementation Delegate
@@ -78,6 +110,7 @@ static void nativeProbe(void){
     self.queue=dispatch_queue_create("local.touchbarchapters.safari",DISPATCH_QUEUE_SERIAL);
     self.stateJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"state" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,590,30)];
+    self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t){[weakSelf send:op time:t];};
     self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];item.view=self.timeline;self.bar.templateItems=[NSSet setWithObject:item];self.bar.defaultItemIdentifiers=@[itemID];
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"YT Bar";
@@ -94,7 +127,7 @@ static void nativeProbe(void){
     NSLog(@"System modal API unavailable");self.enabled=NO;
 }
 - (void)hide {
-    if(!self.presented)return;for(NSString *name in @[@"dismissSystemModalTouchBar:",@"dismissSystemModalFunctionBar:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id))objc_msgSend)(NSTouchBar.class,s,self.bar);break;}}self.presented=NO;
+    if(!self.presented)return;[self.timeline cancelInput];for(NSString *name in @[@"dismissSystemModalTouchBar:",@"dismissSystemModalFunctionBar:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id))objc_msgSend)(NSTouchBar.class,s,self.bar);break;}}self.presented=NO;
 }
 - (void)tick:(id)sender {
     self.timeline.needsDisplay=YES;
@@ -102,14 +135,14 @@ static void nativeProbe(void){
     if(self.polling||self.busy||!self.stateJS)return;
     self.polling=YES;NSString *js=self.stateJS;
     dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id obj=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-        dispatch_async(dispatch_get_main_queue(),^{self.polling=NO; if(self.busy)return; if(!self.enabled||![self safariFront]||![obj isKindOfClass:NSDictionary.class]||![obj[@"active"] boolValue]){self.timeline.state=nil;[self hide];return;} self.timeline.state=obj;self.timeline.received=CACurrentMediaTime();[self show];});}});
+        dispatch_async(dispatch_get_main_queue(),^{self.polling=NO; if(self.busy)return; if(!self.enabled||![self safariFront]||![obj isKindOfClass:NSDictionary.class]||![obj[@"active"] boolValue]){self.timeline.state=nil;[self hide];return;} NSString *key=[NSString stringWithFormat:@"%@|%@|%lu",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count]];if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;} if(self.timeline.dragging&&![self.timeline.dragVideoID isEqualToString:obj[@"id"]])[self.timeline cancelInput];self.timeline.state=obj;self.timeline.received=CACurrentMediaTime();[self show];});}});
 }
 - (void)send:(NSString *)op time:(double)t {
     NSString *videoID=self.timeline.state[@"id"];if(!videoID||self.busy)return;
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[videoID] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();":[NSString stringWithFormat:@"v.currentTime=%.6f;",t];
     NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||document.querySelector('#movie_player.ad-showing'))return 'missing';%@return 'ok';})()",json,action];
-    self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{evalJS(js);dispatch_async(dispatch_get_main_queue(),^{self.busy=NO;});}});
+    self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSLog(@"command %@ %.3f -> %@",op,t,result);dispatch_async(dispatch_get_main_queue(),^{self.busy=NO;});}});
 }
 - (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self hide];self.status.button.title=self.enabled?@"YT Bar":@"YT Off";}
 - (void)manual:(id)sender {self.enabled=YES;[self tick:nil];}
