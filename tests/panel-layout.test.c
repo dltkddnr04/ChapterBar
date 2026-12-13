@@ -24,6 +24,14 @@ int main(void){
     }
     TBPanelLayout compact=tb_panel_layout(tb_panel_budget(true,false,false));
     assert(compact.timelineWidth==596 && tb_axis_span(compact.timelineWidth)==593);
+    assert(tb_panel_expanded_budget(676,false)==676);
+    assert(tb_panel_expanded_budget(676,true)==684);
+    assert(tb_panel_expanded_budget(600,true)==600);
+    assert(tb_panel_expanded_budget(650,true)==650);
+    TBPanelLayout expanded=tb_panel_layout(tb_panel_expanded_budget(676,true));
+    assert(expanded.buttonWidth==72 && expanded.timelineX==80);
+    assert(expanded.timelineWidth==604 && tb_axis_span(expanded.timelineWidth)==601);
+    assert(tb_time(604,604,200)==200);
     for(int w=8;w<=1200;w++){
         double span=tb_axis_span(w);
         assert(tb_axis_left()+span==w);

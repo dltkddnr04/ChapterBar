@@ -8,6 +8,10 @@ static inline double tb_clamp(double x,double low,double high){return fmax(low,f
 static inline double tb_panel_budget(bool emptyEscape,bool tray,bool legacy){
     return emptyEscape&&!tray&&!legacy?676.0:600.0;
 }
+// Expand only after the verified 8pt local Escape inset has been removed.
+static inline double tb_panel_expanded_budget(double base,bool compactVerified){
+    return compactVerified&&base==676.0?684.0:base;
+}
 typedef struct { double buttonWidth,timelineX,timelineWidth; } TBPanelLayout;
 static inline TBPanelLayout tb_panel_layout(double width){
     width=fmax(0,width);

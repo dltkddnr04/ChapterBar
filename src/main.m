@@ -20,6 +20,22 @@ static NSString *evalJS(NSString *js) {
     if(err) NSLog(@"Safari bridge: %@",err); return d.stringValue;
 }
 static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return [NSString stringWithFormat:@"%ld:%02ld",(long)n/60,(long)n%60]; }
+// Shared upper-row text treatment. Fade the text and its shadow together.
+static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,CGFloat alpha){
+    if(alpha<=0||NSWidth(rect)<=0)return;
+    [NSGraphicsContext saveGraphicsState];
+    CGContextRef context=NSGraphicsContext.currentContext.CGContext;
+    NSShadow *shadow=[NSShadow new];
+    shadow.shadowOffset=NSZeroSize;
+    shadow.shadowBlurRadius=4.0;
+    shadow.shadowColor=[NSColor colorWithWhite:0 alpha:.9];
+    [shadow set];
+    CGContextSetAlpha(context,alpha);
+    CGContextBeginTransparencyLayer(context,NULL);
+    [label drawInRect:rect withAttributes:attributes];
+    CGContextEndTransparencyLayer(context);
+    [NSGraphicsContext restoreGraphicsState];
+}
 @interface Timeline : NSView
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
@@ -189,8 +205,8 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     if(tb_time_should_draw(_timeFade)){
         BOOL right=_timeFade.side==TB_TIME_RIGHT;
         NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
-        NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:1 alpha:_timeFade.alpha];
-        [timeLabel drawInRect:NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12) withAttributes:timeAttr];
+        NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
+        drawUpperLabel(timeLabel,NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12),timeAttr,_timeFade.alpha);
     }
     // Keep title full-width, and temporarily constrain only its position while
     // the clock is still visible. Once alpha is zero, release the constraint.
@@ -199,22 +215,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         // The active label has priority over the time label.
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
-        // A diffuse, centered glyph shadow only; no badge or rectangular fill.
-        // Apply fade to the composited title and its shadow as a single group.
-        if(overlay.titleWidth>0){
-            [NSGraphicsContext saveGraphicsState];
-            CGContextRef context=NSGraphicsContext.currentContext.CGContext;
-            NSShadow *shadow=[NSShadow new];
-            shadow.shadowOffset=NSZeroSize;
-            shadow.shadowBlurRadius=4.0;
-            shadow.shadowColor=[NSColor colorWithWhite:0 alpha:.9];
-            [shadow set];
-            CGContextSetAlpha(context,_chapterFade.alpha);
-            CGContextBeginTransparencyLayer(context,NULL);
-            [visibleTitle drawInRect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) withAttributes:attr];
-            CGContextEndTransparencyLayer(context);
-            [NSGraphicsContext restoreGraphicsState];
-        }
+        drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha);
     }
 }
 - (void)updateDragX:(CGFloat)x {if(!isfinite(x))return;double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
@@ -326,35 +327,39 @@ static CGFloat preferredPanelWidth(BOOL emptyEscapeConfigured) {
     }
     return budget;
 }
-// Only reclaim spacing next to our own zero-width Escape replacement, never
-// change a system Control Strip item or a window's global layout margins.
-static NSView *emptyEscapeInView(NSView *view) {
-    if([view isKindOfClass:EmptyEscapeView.class])return view;
-    for(NSView *child in view.subviews){NSView *found=emptyEscapeInView(child);if(found)return found;}
-    return nil;
-}
-static BOOL compactEscapeSpacing(NSView *panel) {
-    for(NSView *branch=panel;branch.superview;branch=branch.superview){
-        NSView *parent=branch.superview;
-        if(![parent isKindOfClass:NSStackView.class])continue;
-        NSStackView *stack=(NSStackView *)parent;
-        if(stack.orientation!=NSUserInterfaceLayoutOrientationHorizontal)continue;
-        NSArray<NSView *> *arranged=stack.arrangedSubviews;
-        NSUInteger index=[arranged indexOfObjectIdenticalTo:branch];
-        if(index==NSNotFound||index==0)continue;
-        NSView *previous=arranged[index-1];
-        NSView *empty=emptyEscapeInView(previous);
-        if(!empty||NSWidth(previous.bounds)>1||NSWidth(empty.bounds)>1)continue;
-        NSRect a=[stack convertRect:previous.bounds fromView:previous];
-        NSRect b=[stack convertRect:branch.bounds fromView:branch];
-        double gap=NSMinX(b)-NSMaxX(a);
-        if(gap<=0||gap>8.5)continue;
-        [stack setCustomSpacing:0 afterView:previous];
-        [stack setNeedsLayout:YES];[stack layoutSubtreeIfNeeded];
-        double remaining=NSMinX([stack convertRect:branch.bounds fromView:branch])-NSMaxX([stack convertRect:previous.bounds fromView:previous]);
-        NSLog(@"outer margins: local Escape gap %.2f -> %.2f pt",gap,remaining);
-        return YES;
-    }
+// Match only the measured, local zero-width Escape wrapper. Do not alter the
+// Control Strip or an unknown host. Return success only when the panel is flush.
+static BOOL compactEscapeInsets(NSView *panel){
+    @try {
+        NSView *bar=panel;
+        while(bar&&![NSStringFromClass(bar.class) isEqualToString:@"NSTouchBarView"])bar=bar.superview;
+        NSView *host=bar.superview;
+        if(!host||![NSStringFromClass(host.class) isEqualToString:@"NSFunctionRowBackgroundColorView"])return NO;
+        if(fabs(NSWidth(host.bounds)-685)>0.5)return NO;
+        for(NSView *v in host.subviews){
+            if(![v isKindOfClass:NSStackView.class])continue;
+            NSStackView *stack=(NSStackView *)v;
+            NSArray<NSView *> *items=stack.arrangedSubviews;
+            if(stack.orientation!=NSUserInterfaceLayoutOrientationHorizontal||items.count!=1)continue;
+            NSView *empty=items.firstObject;
+            if(![empty isKindOfClass:EmptyEscapeView.class]||fabs(NSWidth(empty.bounds))>0.5)continue;
+            NSEdgeInsets e=stack.edgeInsets;
+            if(fabs(e.left)>0.1||fabs(e.top)>0.1||fabs(e.bottom)>0.1)continue;
+            BOOL alreadyZero=fabs(e.right)<0.01&&fabs(NSWidth(stack.frame))<0.5;
+            if(!alreadyZero){
+                if(fabs(e.right-8)>0.1||fabs(NSWidth(stack.frame)-8)>0.5)continue;
+                e.right=0;stack.edgeInsets=e;
+                [stack setNeedsUpdateConstraints:YES];[host setNeedsLayout:YES];[host layoutSubtreeIfNeeded];
+            }
+            NSRect r=[panel convertRect:panel.bounds toView:host];
+            BOOL flush=fabs(stack.edgeInsets.right)<0.01&&fabs(NSWidth(stack.frame))<0.5&&fabs(NSMinX(r)-NSMinX(host.bounds))<0.5&&NSWidth(bar.frame)>=684;
+            if(!flush&&!alreadyZero){
+                e.right=8;stack.edgeInsets=e;
+                [stack setNeedsUpdateConstraints:YES];[host setNeedsLayout:YES];[host layoutSubtreeIfNeeded];
+            }
+            return flush;
+        }
+    } @catch(NSException *e){NSLog(@"outer margins: %@",e);}
     return NO;
 }
 // A single item prevents the system from dropping the rightmost timeline independently.
@@ -363,6 +368,9 @@ static BOOL compactEscapeSpacing(NSView *panel) {
 @property(strong) Timeline *timeline;
 @property NSSize lastLoggedSize;
 @property CGFloat widthBudget;
+@property CGFloat baseWidthBudget;
+@property BOOL compactInsetsEnabled;
+@property NSUInteger attachmentGeneration;
 @end
 @implementation PlaybackPanel
 - (NSSize)intrinsicContentSize { return NSMakeSize(self.widthBudget,30); }
@@ -379,14 +387,28 @@ static BOOL compactEscapeSpacing(NSView *panel) {
     }
 }
 - (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; self.needsLayout=YES; }
+- (void)applyWidthBudget:(CGFloat)budget {
+    if(self.widthBudget==budget)return;
+    self.widthBudget=budget;
+    [self invalidateIntrinsicContentSize];
+    [self setFrameSize:NSMakeSize(budget,30)];
+    [self layoutSubtreeIfNeeded];
+}
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow]; self.needsLayout=YES;
+    NSUInteger generation=++self.attachmentGeneration;
     NSLog(@"panel window: %@",self.window?@"attached":@"detached");
-    if(self.window && closeExperimentRequested() && ![NSProcessInfo.processInfo.arguments containsObject:@"--legacy-outer-margins"]){
+    // Each presentation can get a fresh host. Start from the safe width and
+    // reclaim 8pt only after verifying that this host actually removed its inset.
+    if(self.baseWidthBudget>0)[self applyWidthBudget:self.baseWidthBudget];
+    if(self.window&&self.compactInsetsEnabled){
         __weak PlaybackPanel *weakSelf=self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            PlaybackPanel *panel=weakSelf;if(!panel.window)return;
-            if(!compactEscapeSpacing(panel))NSLog(@"outer margins: local zero-width Escape spacing not found; retaining system geometry");
+            PlaybackPanel *panel=weakSelf;
+            if(!panel.window||panel.attachmentGeneration!=generation)return;
+            BOOL compact=compactEscapeInsets(panel);
+            [panel applyWidthBudget:tb_panel_expanded_budget(panel.baseWidthBudget,compact)];
+            NSLog(@"outer margins: %@; panel budget=%.1f",compact?@"compact":@"safe fallback",panel.widthBudget);
         });
     }
     if(self.window && [NSProcessInfo.processInfo.arguments containsObject:@"--inspect-close-box"]) {
@@ -525,7 +547,10 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.bar.templateItems=[NSSet setWithObject:item];self.bar.defaultItemIdentifiers=@[itemID];
     if(closeExperimentRequested())self.emptyEscapeConfigured=configureEmptyEscape(self.bar);
     else if([NSProcessInfo.processInfo.arguments containsObject:@"--experimental-hide-close-box"])NSLog(@"close experiment: disabled (architecture or explicit show-close-box)");
-    panel.widthBudget=preferredPanelWidth(self.emptyEscapeConfigured);
+    panel.baseWidthBudget=preferredPanelWidth(self.emptyEscapeConfigured);
+    panel.widthBudget=panel.baseWidthBudget;
+    panel.compactInsetsEnabled=self.emptyEscapeConfigured&&panel.baseWidthBudget==676.0&&![NSProcessInfo.processInfo.arguments containsObject:@"--legacy-outer-margins"];
+    for(NSString *arg in NSProcessInfo.processInfo.arguments)if([arg hasPrefix:@"--panel-width="])panel.compactInsetsEnabled=NO;
     [panel invalidateIntrinsicContentSize];
     [panel setFrameSize:NSMakeSize(panel.widthBudget,30)];
     [panel layoutSubtreeIfNeeded];
