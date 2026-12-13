@@ -5,11 +5,11 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null}={}){
  const span=1000;
  const container=fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
- const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),querySelector:()=>({textContent:activeTitle}),querySelectorAll:()=>container?[container]:[]};
- return JSON.parse(vm.runInNewContext(code,{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=abc`},window:{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data},document:{querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
+ const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:()=>({textContent:activeTitle}),querySelectorAll:s=>s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
+ return JSON.parse(vm.runInNewContext(code,{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=abc`},window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
 assert.equal(run({pathname:'/'}).active,false);
@@ -34,3 +34,24 @@ assert.equal(run({data:overlay([manual]),v:{...video,currentTime:119.5},activeTi
 assert.equal(run({data:overlay([manual]),fractions:[0]}).chapters.length,0);
 assert.equal(run({data:overlay([mark('DESCRIPTION_CHAPTERS',[[0,'a'],[0,'b']])])}).chapters.length,0);
 console.log('PASS: 22 assertions for video identity, strict markers, competing chapter sets, geometry, current title, boundary transition, approximate fallback and irrelevant marker exclusion');
+
+const direct={playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{playerBar:{chapteredPlayerBarRenderer:{chapters:manual.value.chapters}}}}}};
+assert.equal(run({data:direct,activeTitle:'1부',fractions:[0,.4,.8]}).chapters[2].title,'3부');
+const pr={videoDetails:{videoId:'abc',shortDescription:'0:00 1부\n2:00 2부\n4:00 3부'}};
+assert.equal(run({playerResponse:pr,activeTitle:'1부',fractions:[0,.4,.8]}).source,'player-description');
+assert.equal(run({playerResponse:{videoDetails:{...pr.videoDetails,videoId:'old'}},activeTitle:'1부',fractions:[0,.4,.8]}).source,'player-dom-approximate');
+const win={};
+run({windowState:win,activeTitle:'1부',fractions:[0,.4,.8]});
+let learned=run({windowState:win,activeTitle:'2부',v:{...video,currentTime:150},fractions:[0,.4001,.8]});
+assert.deepEqual(learned.chapters.map(x=>x.title),['1부','2부','']);
+assert.equal(learned.diagnostics.namedCount,2);
+const marker={key:'HEATSEEKER',value:{heatmap:{heatmapRenderer:{heatMarkers:[{heatMarkerRenderer:{timeRangeStartMillis:0,markerDurationMillis:150000,heatMarkerIntensityScoreNormalized:.2}},{heatMarkerRenderer:{timeRangeStartMillis:150000,markerDurationMillis:150000,heatMarkerIntensityScoreNormalized:.8}}]}}}};
+const heated=run({data:overlay([manual,marker])});
+assert.equal(heated.heatSource,'initial-data:heatmap');
+assert.deepEqual(heated.heatmap,[{x:.25,y:.2},{x:.75,y:.8}]);
+assert.equal(run({data:overlay([marker]),initialID:'old'}).heatmap.length,0);
+assert.equal(run().heatSource,'none');
+const path={getAttribute:()=> 'M0 100L100 0L100 100Z',ownerSVGElement:{viewBox:{baseVal:{x:0,y:0,width:100,height:100}}},getBBox:()=>({width:100,height:100}),getTotalLength:()=>100,getPointAtLength:t=>({x:t,y:100-t})};
+assert.equal(run({svgPath:path}).heatSource,'player-svg');
+assert.equal(run({svgPath:path}).heatmap.at(-1).y,1);
+console.log('PASS: 11 additional assertions for direct chapters, description validation, stable label cache and real heatmap sources');

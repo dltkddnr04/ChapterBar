@@ -31,14 +31,42 @@
   }catch(e){diag.geometryError=String(e);}
   diag.dom=dom?{count:dom.fractions.length,starts:dom.fractions.map(f=>Math.round(f*v.duration*100)/100)}:null;
   const indexAt=(arr,t)=>{let i=0;while(i+1<arr.length&&arr[i+1].start<=t)i++;return i;};
-  const candidates=[];
+  const candidates=[], heatCandidates=[];
+  const parseTime=s=>{const t=clean(s);if(!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(t))return NaN;const parts=t.split(':').map(Number);if(parts.slice(1).some(n=>n>=60))return NaN;return parts.reduce((a,b)=>a*60+b,0);};
+  const valid=arr=>Array.isArray(arr)&&arr.length>=2&&arr.every((x,i)=>Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&x.title&&(i===0?x.start===0:x.start>arr[i-1].start));
+  function add(arr,source,key){if(valid(arr))candidates.push({chapters:arr,source,key});}
+  function panelItems(items,source,key){
+    const arr=[];
+    for(const item of items||[]){const m=item?.macroMarkersListItemRenderer;if(!m)continue;const ep=m.onTap?.watchEndpoint;if(ep?.videoId&&ep.videoId!==id)return;arr.push({start:ep?.startTimeSeconds!=null?Number(ep.startTimeSeconds):parseTime(text(m.timeDescription)),title:clean(text(m.title))});}
+    add(arr,source,key);
+  }
+  function collectDescription(desc,source){
+    if(typeof desc!=='string')return;
+    const arr=[];
+    for(const line of desc.split(/\r?\n/)){const m=line.match(/^\s*(?:[-•*]\s*)?(\d{1,3}:\d{2}(?::\d{2})?)\s+[-–—]?\s*(.+?)\s*$/);if(m)arr.push({start:parseTime(m[1]),title:clean(m[2])});}
+    // A description is only trusted when matched against the actual player geometry.
+    if(dom&&activeTitle)add(arr,source,'DESCRIPTION_CHAPTERS');
+  }
+  function collectHeat(markers,source){
+    const arr=(markers||[]).map(x=>{const h=x?.heatMarkerRenderer||x;return {start:Number(h?.timeRangeStartMillis)/1000,end:(Number(h?.timeRangeStartMillis)+Number(h?.markerDurationMillis))/1000,value:Number(h?.heatMarkerIntensityScoreNormalized)};});
+    if(arr.length<2||arr.length>1000||!arr.every((h,i)=>Number.isFinite(h.start)&&Number.isFinite(h.end)&&Number.isFinite(h.value)&&h.start>=0&&h.start<h.end&&h.value>=0&&h.value<=1&&(!i||h.start>=arr[i-1].start)))return;
+    if(arr[0].start>v.duration*.03||Math.abs(arr.at(-1).end-v.duration)>v.duration*.04)return;
+    heatCandidates.push({source,points:arr.map(h=>({x:Math.min(1,(h.start+h.end)/2/v.duration),y:h.value}))});
+  }
+  function collectPanel(root,name){
+    for(const entry of root?.engagementPanels||[]){const panel=entry?.engagementPanelSectionListRenderer;const key=panel?.panelIdentifier==='engagement-panel-macro-markers-description-chapters'?'DESCRIPTION_CHAPTERS':panel?.panelIdentifier==='engagement-panel-macro-markers-auto-chapters'?'AUTO_CHAPTERS':null;if(!key)continue;const items=panel.content?.macroMarkersListRenderer?.contents;panelItems(items,`${name}:panel:${key}`,key);}
+  }
+
   function collect(root,name){
     if(!root||typeof root!=='object')return;
+    collectPanel(root,name);
     const overlay=root.playerOverlays?.playerOverlayRenderer;
     const decorated=overlay?.decoratedPlayerBarRenderer?.decoratedPlayerBarRenderer||overlay?.decoratedPlayerBarRenderer;
     const bar=decorated?.playerBar;
-    for(const renderer of [bar?.multiMarkersPlayerBarRenderer,bar?.chapterMarkersRenderer]){
+    const direct=norm(bar?.chapteredPlayerBarRenderer?.chapters);if(direct.length)candidates.push({chapters:direct,source:`${name}:chapteredPlayerBarRenderer`,key:'DESCRIPTION_CHAPTERS'});
+    for(const renderer of [bar?.multiMarkersPlayerBarRenderer,bar?.chapterMarkersRenderer,bar?.chapteredPlayerBarRenderer]){
       for(const marker of Array.isArray(renderer?.markersMap)?renderer.markersMap:[]){
+        if(['HEATSEEKER','HEATMAP'].includes(marker?.key)&&Array.isArray(marker?.value?.heatmap?.heatmapRenderer?.heatMarkers))collectHeat(marker.value.heatmap.heatmapRenderer.heatMarkers,`${name}:heatmap`);
         if(!['DESCRIPTION_CHAPTERS','AUTO_CHAPTERS'].includes(marker?.key))continue;
         const chapters=norm(marker.value?.chapters);if(chapters.length)candidates.push({chapters,source:`${name}:${marker.key}`,key:marker.key});
       }
@@ -51,11 +79,34 @@
       const wid=wd?.playerResponse?.videoDetails?.videoId;
       if((rid||wid||flexID)===id&&(!rid||rid===id)&&(!wid||wid===id))collect(response,'watch-data');
     }
+    // Current watch flexy Polymer data may live on the element itself or in __data.
+    for(const [r,name] of [[flexy?.response,'watch-element'],[flexy?.__data?.response,'watch-polymer'],[wd?.response?.response,'watch-nested'],[flexy?.__data?.data?.response,'watch-polymer-data']]){
+      const rid=r?.currentVideoEndpoint?.watchEndpoint?.videoId;if(r&&flexID===id&&(!rid||rid===id))collect(r,name);
+    }
+    const pr=p.getPlayerResponse?.();
+    if(pr?.videoDetails?.videoId===id){collect(pr,'player-response');collectDescription(pr.videoDetails.shortDescription,'player-description');}
+    if(wd?.playerResponse?.videoDetails?.videoId===id)collectDescription(wd.playerResponse.videoDetails.shortDescription,'watch-description');
     const initial=window.ytInitialData;
     const iid=initial?.currentVideoEndpoint?.watchEndpoint?.videoId;
     const ipid=window.ytInitialPlayerResponse?.videoDetails?.videoId;
     // On SPA navigation, never pair initial data with a conflicting ID.
     if((iid||ipid)===id&&(!iid||iid===id)&&(!ipid||ipid===id))collect(initial,'initial-data');
+    if(ipid===id)collectDescription(window.ytInitialPlayerResponse.videoDetails.shortDescription,'initial-description');
+    if(flexID===id&&dom&&activeTitle){
+      const desc=flexy.querySelector?.('ytd-watch-metadata #description-inline-expander #description-text, ytd-watch-metadata #description-inline-expander yt-attributed-string#content');
+      if(desc){collectDescription(desc.innerText,'description-dom');collectDescription(desc.textContent,'description-dom-full');}
+      const md=flexy.querySelector?.('ytd-watch-metadata');
+      for(const data of [md?.data,md?.__data?.data]){
+        for(const value of [data?.attributedDescription,data?.description,data?.description?.attributedDescription])collectDescription(text(value),'watch-metadata-description');
+      }
+    }
+    // Only the two real chapter panels, never key moments or transcript panels.
+    if(flexID===id&&dom&&activeTitle){for(const [suffix,key] of [['description','DESCRIPTION_CHAPTERS'],['auto','AUTO_CHAPTERS']]){
+      const panel=flexy.querySelector?.(`ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-macro-markers-${suffix}-chapters"]`);
+      const items=[...(panel?.querySelectorAll?.('ytd-macro-markers-list-item-renderer')||[])];
+      const arr=items.map(e=>{const m=e.data||e.__data?.data;const ep=m?.onTap?.watchEndpoint;return {start:ep?.videoId&&ep.videoId!==id?NaN:ep?.startTimeSeconds!=null?Number(ep.startTimeSeconds):parseTime(e.querySelector?.('#time')?.textContent||text(m?.timeDescription)),title:clean(e.querySelector?.('#title')?.textContent||text(m?.title))};});
+      add(arr,`chapter-panel-dom:${key}`,key);
+    }}
   }catch(e){diag.scanError=String(e);}
   // A visible active label may update slightly before/after currentTime at a boundary.
   const titleMatches=(arr)=>!activeTitle||[-2,0,2].some(delta=>clean(arr[indexAt(arr,Math.max(0,v.currentTime+delta))]?.title)===activeTitle);
@@ -70,6 +121,40 @@
     approximate=true;source='player-dom-approximate';chapters=dom.fractions.map(f=>({start:f*v.duration,title:''}));
     const i=indexAt(chapters,v.currentTime);if(activeTitle)chapters[i].title=activeTitle;
   }
-  if(chapters.length)diag.activeIndex=indexAt(chapters,v.currentTime);
-  return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,rate:v.playbackRate,chapters,source,approximate,diagnostics:diag});
+  // Learn only the active label observed from this exact video and chapter geometry.
+  // This also preserves names already seen while metadata/panels are unavailable.
+  if(chapters.length){
+    const key=id+'|'+v.duration.toFixed(1)+'|'+chapters.length;
+    let cache=window.__touchBarChapterLabels;
+    if(!cache||cache.key!==key||!chapters.every((c,i)=>Math.abs(c.start-cache.starts[i])<=Math.max(1,v.duration*.004)))cache=window.__touchBarChapterLabels={key,starts:chapters.map(c=>c.start),titles:{}};
+    const i=indexAt(chapters,v.currentTime);diag.activeIndex=i;
+    if(approximate){
+      // Avoid associating a transitioning UI label with the wrong segment.
+      const next=chapters[i+1]?.start??v.duration;
+      if(activeTitle&&(i===0||v.currentTime-chapters[i].start>2)&&next-v.currentTime>2)cache.titles[i]=activeTitle;
+      chapters=chapters.map((c,j)=>({...c,title:cache.titles[j]||''}));
+    }else chapters.forEach((c,j)=>{cache.titles[j]=c.title;});
+  }
+  // Modern player renders a full-width SVG path. Sample its actual upper contour,
+  // not its closing baseline; never use an empty legacy placeholder.
+  function svgHeat(){
+    for(const path of p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[]){
+      try{
+        const shape=path.getAttribute('d');if(!shape?.trim())continue;
+        const vb=path.ownerSVGElement?.viewBox?.baseVal;if(!vb||vb.width<=0||vb.height<=0)continue;
+        const box=path.getBBox();if(box.width<vb.width*.9||box.height<.01)continue;
+        const heatKey=id+'|'+v.duration+'|'+[vb.x,vb.y,vb.width,vb.height].join(',')+'|'+shape;
+        if(window.__touchBarHeatCache?.key===heatKey)return window.__touchBarHeatCache.heat;
+        const length=path.getTotalLength();if(!Number.isFinite(length)||length<=0)continue;
+        const n=160,bins=Array(n).fill(null);
+        for(let k=0;k<=2048;k++){const q=path.getPointAtLength(length*k/2048);const x=(q.x-vb.x)/vb.width,y=1-(q.y-vb.y)/vb.height;if(x<-.001||x>1.001||!Number.isFinite(y))continue;const i=Math.max(0,Math.min(n-1,Math.round(x*(n-1))));bins[i]=Math.max(bins[i]??0,Math.max(0,Math.min(1,y)));}
+        if(bins.filter(x=>x!==null).length<n*.9||Math.max(...bins.map(x=>x??0))<.01)continue;
+        const heat={source:'player-svg',points:bins.flatMap((y,i)=>y===null?[]:[{x:i/(n-1),y}])};window.__touchBarHeatCache={key:heatKey,heat};return heat;
+      }catch(e){}
+    }
+    return null;
+  }
+  const heat=svgHeat()||heatCandidates[0]||{source:'none',points:[]};
+  diag.heatSource=heat.source;diag.heatCount=heat.points.length;diag.namedCount=chapters.filter(c=>c.title).length;
+  return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,rate:v.playbackRate,chapters,source,approximate,heatmap:heat.points,heatSource:heat.source,diagnostics:diag});
 })()
