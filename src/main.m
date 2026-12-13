@@ -5,6 +5,8 @@
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <math.h>
+#import <stdlib.h>
+#import "interaction.h"
 
 static NSString *const playID=@"local.touchbarchapters.play";
 static NSString *const itemID=@"local.touchbarchapters.timeline";
@@ -18,14 +20,33 @@ static NSString *evalJS(NSString *js) {
 static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return [NSString stringWithFormat:@"%ld:%02ld",(long)n/60,(long)n%60]; }
 @interface Timeline : NSView
 @property(strong) NSDictionary *state;
+@property(strong) NSImage *heatImage;
+@property(copy) NSString *heatImageKey;
 @property(copy) void (^command)(NSString *,double);
 @property double received;
 @property BOOL dragging;
-@property double dragTime;
+@property double dragTime, originX;
+@property BOOL moved, pendingSeek;
+@property double pendingTime, pendingSince, pendingDeadline;
+@property(copy) NSString *pendingVideoID;
 @property(strong) id touchIdentity;
 @property(copy) NSString *dragVideoID;
 @end
 @implementation Timeline
+- (void)clearPending {self.pendingSeek=NO;self.pendingVideoID=nil;}
+- (void)acceptState:(NSDictionary *)obj {
+    double now=CACurrentMediaTime();
+    if(self.pendingSeek){
+        if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
+        else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
+    }
+    NSString *imageKey=obj[@"heatImage"];
+    if(![imageKey isEqualToString:self.heatImageKey]){
+        self.heatImageKey=imageKey;NSData *data=imageKey.length?[[NSData alloc] initWithBase64EncodedString:imageKey options:0]:nil;
+        self.heatImage=data?[[NSImage alloc] initWithData:data]:nil;
+    }
+    self.state=obj;self.received=now;self.needsDisplay=YES;
+}
 - (NSSize)intrinsicContentSize { return NSMakeSize(555,30); }
 - (BOOL)acceptsFirstResponder {return YES;}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {return YES;}
@@ -35,38 +56,52 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     NSDictionary *white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
     NSDictionary *dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
     if(d<=0){[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
-    BOOL paused=[self.state[@"paused"] boolValue]; double time=self.dragging?self.dragTime:[self.state[@"time"] doubleValue]+(paused?0:MIN(1.5,CACurrentMediaTime()-self.received)*[self.state[@"rate"] doubleValue]);time=MAX(0,MIN(d,time));
-    CGFloat x=3,span=MAX(1,w-69), y=12;
-    NSArray *heat=self.state[@"heatmap"];
-    if(heat.count>=2){
-        NSBezierPath *graph=[NSBezierPath bezierPath];
-        [graph moveToPoint:NSMakePoint(x,18)];
-        for(NSDictionary *point in heat){CGFloat px=MAX(0,MIN(1,[point[@"x"] doubleValue])),py=MAX(0,MIN(1,[point[@"y"] doubleValue]));[graph lineToPoint:NSMakePoint(x+span*px,18+11*py)];}
-        [graph lineToPoint:NSMakePoint(x+span,18)];[graph closePath];
-        [[NSColor colorWithWhite:.52 alpha:.85] setFill];[graph fill];
+    BOOL paused=[self.state[@"paused"] boolValue]; double time=self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:[self.state[@"time"] doubleValue]+(paused?0:MIN(1.5,CACurrentMediaTime()-self.received)*[self.state[@"rate"] doubleValue]);time=MAX(0,MIN(d,time));
+    CGFloat x=3,span=MAX(1,w-69), y=11;
+    if(self.heatImage){
+        // The browser rasterizes the actual SVG at its original aspect ratio.
+        // Only scale it to fit the timeline: no contour reconstruction.
+        [self.heatImage drawInRect:NSMakeRect(x,17,span,12) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     }
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
+    NSString *activeChapter=@""; CGFloat activeCenter=x;
     for(NSUInteger i=0;i<cs.count;i++){
         NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        CGFloat left=x+span*a/d, width=MAX(0,span*(b-a)/d-(i+1<cs.count?2:0));if(width<=0)continue;
+        CGFloat left=x+span*a/d, width=MAX(0,span*(b-a)/d-(i+1<cs.count?2:0));if(width<=0)width=0.5;
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
         double filled=MIN(width,MAX(0,span*(time-a)/d)); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
-        if(width>8){NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;NSMutableDictionary *attr=[(time>=a&&time<b?white:dim) mutableCopy];attr[NSParagraphStyleAttributeName]=style;attr[NSFontAttributeName]=[NSFont systemFontOfSize:8 weight:(time>=a&&time<b?NSFontWeightMedium:NSFontWeightRegular)];NSString *title=c[@"title"];[title drawInRect:NSMakeRect(left,0,width,11) withAttributes:attr];}
+        BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
+        if(current){activeChapter=c[@"title"]?:@"";activeCenter=left+width/2; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&[self.state[@"diagnostics"][@"activeIndex"] integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
+        else if(width>8){NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=style;NSString *title=c[@"title"];[title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];}
+    }
+    if(activeChapter.length){
+        // The active label uses the whole timeline, not its narrow chapter segment.
+        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
+        NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
+        CGFloat tw=MIN(span,ceil([activeChapter sizeWithAttributes:white].width)+12),tx=MAX(x,MIN(x+span-tw,activeCenter-tw/2));
+        [[NSColor colorWithWhite:0 alpha:.86] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(tx,18,tw,12) xRadius:3 yRadius:3] fill];
+        [activeChapter drawInRect:NSMakeRect(tx+3,18,MAX(1,tw-6),12) withAttributes:attr];
     }
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
     [[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)] drawInRect:NSMakeRect(w-64,8,64,15) withAttributes:dim];
 }
-- (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=MAX(0,MIN(1,(x-3)/MAX(1,self.bounds.size.width-69)))*d;self.needsDisplay=YES;}
+- (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
 - (void)beginX:(CGFloat)x {
     NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
     if([self.state[@"duration"] doubleValue]<=0)return;
     if(x>self.bounds.size.width-66)return;
-    self.dragVideoID=self.state[@"id"];self.dragging=YES;[self updateDragX:x];
+    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.moved=NO;[self updateDragX:x];
 }
 - (void)endX:(CGFloat)x {
     if(!self.dragging)return;
     [self updateDragX:x];self.dragging=NO;
-    if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){NSLog(@"input seek %.3f",self.dragTime);self.command(@"seek",self.dragTime);}
+    if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
+        NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
+        if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
+        double target=tb_target(self.dragTime,self.moved,starts,starts?n:0);free(starts);
+        NSLog(@"input %@ %.3f -> %.3f",self.moved?@"drag":@"tap",self.dragTime,target);
+        self.command(@"seek",target);
+    }
     self.dragVideoID=nil;self.needsDisplay=YES;
 }
 - (void)cancelInput {self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;}
@@ -104,6 +139,8 @@ static void nativeProbe(void){
 @property(strong) Timeline *timeline;
 @property(strong) NSTouchBar *bar;
 @property(strong) NSButton *playButton;
+@property(strong) NSView *nativeButtonOwner;
+@property NSUInteger commandEpoch;
 @property(strong) NSCustomTouchBarItem *tray;
 @property(strong) NSStatusItem *status;
 @property(strong) NSTimer *timer;
@@ -122,9 +159,25 @@ static void nativeProbe(void){
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t){[weakSelf send:op time:t];};
     self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];item.view=self.timeline;NSCustomTouchBarItem *playItem=[[NSCustomTouchBarItem alloc] initWithIdentifier:playID];
-    self.playButton=[NSButton buttonWithImage:[NSImage imageNamed:NSImageNameTouchBarPlayTemplate] target:self action:@selector(togglePlayback:)];
-    self.playButton.bordered=NO;self.playButton.enabled=NO;
-    self.playButton.imagePosition=NSImageOnly;self.playButton.accessibilityLabel=@"Play";
+    // Use AVKit's own private button factory, retaining the originating scrubber.
+    if(![NSProcessInfo.processInfo.arguments containsObject:@"--appkit-button"]){ @try {
+        dlopen("/System/Library/Frameworks/AVKit.framework/AVKit",RTLD_LAZY|RTLD_LOCAL);
+        Class cls=NSClassFromString(@"AVTouchBarScrubber");SEL make=NSSelectorFromString(@"_makePlayButton");
+        if(cls){self.nativeButtonOwner=[[cls alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+            if([self.nativeButtonOwner respondsToSelector:make]){
+                id native=((id(*)(id,SEL))objc_msgSend)(self.nativeButtonOwner,make);
+                if([native isKindOfClass:NSButton.class]){
+                    self.playButton=native;[self.playButton removeFromSuperview];
+                    for(NSString *binding in @[@"value",@"enabled",@"target",@"argument",@"image"]){if([self.playButton infoForBinding:binding])[self.playButton unbind:binding];}
+                    self.playButton.target=self;self.playButton.action=@selector(togglePlayback:);
+                    NSLog(@"play button: AVKit factory %@",NSStringFromClass(self.playButton.class));
+                }
+            }
+        }
+    }@catch(NSException *e){NSLog(@"AVKit button factory failed: %@",e);self.playButton=nil;self.nativeButtonOwner=nil;} }
+    if(!self.playButton){self.playButton=[NSButton buttonWithImage:[NSImage imageNamed:NSImageNameTouchBarPlayTemplate] target:self action:@selector(togglePlayback:)];self.playButton.bordered=YES;NSLog(@"play button: AppKit fallback (not original AVKit)");}
+    self.playButton.enabled=NO;
+    self.playButton.accessibilityLabel=@"Play";
     playItem.view=self.playButton;
     self.bar.templateItems=[NSSet setWithObjects:playItem,item,nil];self.bar.defaultItemIdentifiers=@[playID,itemID];
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"YT Bar";
@@ -158,10 +211,11 @@ static void nativeProbe(void){
 - (void)tick:(id)sender {
     self.timeline.needsDisplay=YES;[self updatePlaybackButton];
     if(!self.enabled||![self safariFront]){[self hide];return;}
+    if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline clearPending];NSLog(@"seek confirmation timeout");}
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<self.reopenNotBefore)return;
-    self.polling=YES;NSString *js=self.stateJS;
+    self.polling=YES;NSString *js=self.stateJS;NSUInteger epoch=self.commandEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id obj=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-        dispatch_async(dispatch_get_main_queue(),^{self.polling=NO; if(self.busy)return; if(!self.enabled||![self safariFront]||![obj isKindOfClass:NSDictionary.class]||![obj[@"active"] boolValue]){self.timeline.state=nil;[self hide];return;} NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"]];if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;} if(self.timeline.dragging&&![self.timeline.dragVideoID isEqualToString:obj[@"id"]])[self.timeline cancelInput];self.timeline.state=obj;self.timeline.received=CACurrentMediaTime();[self updatePlaybackButton];[self show];});}});
+        dispatch_async(dispatch_get_main_queue(),^{self.polling=NO; if(self.busy||epoch!=self.commandEpoch)return; if(!self.enabled||![self safariFront]||![obj isKindOfClass:NSDictionary.class]||![obj[@"active"] boolValue]){[self.timeline clearPending];self.timeline.state=nil;[self hide];return;} NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"]];if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;} if(self.timeline.dragging&&![self.timeline.dragVideoID isEqualToString:obj[@"id"]])[self.timeline cancelInput];[self.timeline acceptState:obj];[self updatePlaybackButton];[self show];});}});
 }
 - (void)togglePlayback:(id)sender {[self send:@"toggle" time:0];}
 - (void)updatePlaybackButton {
@@ -172,18 +226,21 @@ static void nativeProbe(void){
     self.playButton.accessibilityLabel=paused?@"Play":@"Pause";
 }
 - (void)send:(NSString *)op time:(double)t {
-    NSString *videoID=self.timeline.state[@"id"];if(!videoID||self.busy)return;
+    NSString *videoID=self.timeline.state[@"id"];if(!videoID)return;
+    BOOL seek=[op isEqualToString:@"seek"];if(self.busy&&!seek)return;
+    NSUInteger epoch=++self.commandEpoch;
+    if(seek){self.timeline.pendingSeek=YES;self.timeline.pendingVideoID=videoID;self.timeline.pendingTime=t;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+5;self.timeline.needsDisplay=YES;}
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[videoID] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();":[NSString stringWithFormat:@"v.currentTime=%.6f;",t];
-    NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||document.querySelector('#movie_player.ad-showing'))return 'missing';%@return 'ok';})()",json,action];
-    self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSLog(@"command %@ %.3f -> %@",op,t,result);dispatch_async(dispatch_get_main_queue(),^{self.busy=NO;});}});
+    NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();":[NSString stringWithFormat:@"const t=%.6f;const p=document.querySelector('#movie_player');if(typeof p?.seekTo==='function')p.seekTo(t,true);else v.currentTime=t;",t];
+    NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||document.querySelector('#movie_player.ad-showing'))return 'missing';const actualID=document.querySelector('#movie_player')?.getVideoData?.()?.video_id;if(actualID&&actualID!==%@ [0])return 'stale';%@return 'ok';})()",json,json,action];
+    self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSLog(@"command %@ %.3f -> %@",op,t,result);dispatch_async(dispatch_get_main_queue(),^{if(epoch!=self.commandEpoch)return;self.busy=NO;if(seek){if(![result isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command rejected");}else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}}[self tick:nil];});}});
 }
 - (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self hide];self.status.button.title=self.enabled?@"YT Bar":@"YT Off";}
 - (void)manual:(id)sender {
     // The system close button can dismiss the modal without informing us.
     // Never trust our cached presented flag on an explicit reopen request.
     self.enabled=YES;self.status.button.title=@"YT Bar";
-    self.reopenNotBefore=CACurrentMediaTime()+.35;
+    self.reopenNotBefore=0;
     NSLog(@"manual reopen: cached presented=%d",self.presented);
     [self dismissModal];
     // The menu item can also be invoked while another app is foreground.
@@ -193,7 +250,12 @@ static void nativeProbe(void){
         if(safari)[safari activateWithOptions:NSApplicationActivateIgnoringOtherApps];
         else NSLog(@"manual reopen: Safari is not running");
     }
-    // The existing timer retries after the modal dismissal delay; no cached state is presented.
+    // The same active video's recent state is already polled while closed.
+    // Present on the next main-queue turn, without the old 350ms + polling delay.
+    dispatch_async(dispatch_get_main_queue(),^{
+        if([self safariFront]&&[self.timeline.state[@"active"] boolValue]&&CACurrentMediaTime()-self.timeline.received<1.0)[self show];
+        [self tick:nil];
+    });
 }
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {

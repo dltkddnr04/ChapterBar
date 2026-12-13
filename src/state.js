@@ -135,26 +135,46 @@
       chapters=chapters.map((c,j)=>({...c,title:cache.titles[j]||''}));
     }else chapters.forEach((c,j)=>{cache.titles[j]=c.title;});
   }
-  // Modern player renders a full-width SVG path. Sample its actual upper contour,
-  // not its closing baseline; never use an empty legacy placeholder.
+  // Render the actual SVG path(s) using the browser's own Path2D engine.
+  // Do not estimate the outline with bins, normalize intensities or substitute
+  // server heat markers: these can differ from the displayed Bézier curve.
   function svgHeat(){
-    for(const path of p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[]){
+    const paths=[...(p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[])];
+    const groups=new Map();
+    for(const path of paths){const d=path.getAttribute('d')?.trim(),svg=path.ownerSVGElement;if(!d||!svg)continue;if(!groups.has(svg))groups.set(svg,[]);groups.get(svg).push({path,d});}
+    for(const [svg,all] of groups){
       try{
-        const shape=path.getAttribute('d');if(!shape?.trim())continue;
-        const vb=path.ownerSVGElement?.viewBox?.baseVal;if(!vb||vb.width<=0||vb.height<=0)continue;
-        const box=path.getBBox();if(box.width<vb.width*.9||box.height<.01)continue;
-        const heatKey=id+'|'+v.duration+'|'+[vb.x,vb.y,vb.width,vb.height].join(',')+'|'+shape;
-        if(window.__touchBarHeatCache?.key===heatKey)return window.__touchBarHeatCache.heat;
-        const length=path.getTotalLength();if(!Number.isFinite(length)||length<=0)continue;
-        const n=160,bins=Array(n).fill(null);
-        for(let k=0;k<=2048;k++){const q=path.getPointAtLength(length*k/2048);const x=(q.x-vb.x)/vb.width,y=1-(q.y-vb.y)/vb.height;if(x<-.001||x>1.001||!Number.isFinite(y))continue;const i=Math.max(0,Math.min(n-1,Math.round(x*(n-1))));bins[i]=Math.max(bins[i]??0,Math.max(0,Math.min(1,y)));}
-        if(bins.filter(x=>x!==null).length<n*.9||Math.max(...bins.map(x=>x??0))<.01)continue;
-        const heat={source:'player-svg',points:bins.flatMap((y,i)=>y===null?[]:[{x:i/(n-1),y}])};window.__touchBarHeatCache={key:heatKey,heat};return heat;
-      }catch(e){}
+        const vb=svg.viewBox?.baseVal;if(!vb||vb.width<=0||vb.height<=0)continue;
+        const modern=all.filter(o=>o.path.classList?.contains('ytp-modern-heat-map'));
+        const selected=modern.length?modern:all;
+        const root=svg.getCTM?.();
+        const shapes=selected.map(({path,d})=>{
+          const local=path.getCTM?.();
+          const m=root&&local?root.inverse().multiply(local):null;
+          // CTM is unavailable when a player overlay is hidden. Honor explicit SVG
+          // transforms if present instead of silently guessing their coordinates.
+          if(!m&&(path.hasAttribute?.('transform')||path.parentElement!==svg&&path.parentElement?.closest?.('[transform]')))throw Error('heatmap transform unavailable');
+          return {d,m:m?[m.a,m.b,m.c,m.d,m.e,m.f]:[1,0,0,1,0,0],rule:path.getAttribute('fill-rule')==='evenodd'?'evenodd':'nonzero'};
+        });
+        const key=JSON.stringify([id,v.duration,vb.x,vb.y,vb.width,vb.height,shapes]);
+        if(window.__touchBarHeatCache?.key===key)return window.__touchBarHeatCache.heat;
+        const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=100;
+        const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)continue;
+        ctx.setTransform(canvas.width/vb.width,0,0,canvas.height/vb.height,-vb.x*canvas.width/vb.width,-vb.y*canvas.height/vb.height);
+        ctx.fillStyle='#858585';
+        for(const shape of shapes){ctx.save();ctx.transform(...shape.m);ctx.fill(new Path2D(shape.d),shape.rule);ctx.restore();}
+        const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        // Reject empty SVG placeholders; verify the original graph covers most of the time axis.
+        let columns=0;for(let x=0;x<canvas.width;x++){for(let y=0;y<canvas.height;y++){if(pixels[(y*canvas.width+x)*4+3]>0){columns++;break;}}}
+        if(columns<canvas.width*.85)continue;
+        const png=canvas.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))continue;
+        const heat={source:'player-svg-raster',image:png.slice(22),count:shapes.length};
+        window.__touchBarHeatCache={key,heat};return heat;
+      }catch(e){diag.heatError=String(e);}
     }
     return null;
   }
-  const heat=svgHeat()||heatCandidates[0]||{source:'none',points:[]};
-  diag.heatSource=heat.source;diag.heatCount=heat.points.length;diag.namedCount=chapters.filter(c=>c.title).length;
-  return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,rate:v.playbackRate,chapters,source,approximate,heatmap:heat.points,heatSource:heat.source,diagnostics:diag});
+  const heat=svgHeat()||{source:'none',image:'',count:0};
+  diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
+  return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,seeking:!!v.seeking,rate:v.playbackRate,chapters,source,approximate,heatImage:heat.image,heatSource:heat.source,diagnostics:diag});
 })()
