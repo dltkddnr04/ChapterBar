@@ -5,10 +5,10 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null}={}){
  const span=1000;
  const container=fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
- const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:()=>({textContent:activeTitle}),querySelectorAll:s=>s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
+ const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
  return JSON.parse(vm.runInNewContext(code,{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=abc`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
@@ -52,16 +52,28 @@ assert.equal(heated.diagnostics.heatMetadataCandidates,1);
 assert.equal(run({data:overlay([marker]),initialID:'old'}).heatImage,'');
 assert.equal(run().heatSource,'none');
 const path={getAttribute:name=>name==='d'?'M0 100C25 25 75 25 100 100Z':null,ownerSVGElement:{viewBox:{baseVal:{x:0,y:0,width:100,height:100}}}};
-const calls=[]; const pixels=new Uint8ClampedArray(1000*100*4);for(let x=0;x<1000;x++)pixels[(90*1000+x)*4+3]=255;
+const calls=[]; const pixels=new Uint8ClampedArray(1200*100*4);for(let x=0;x<1200;x++)pixels[(90*1200+x)*4+3]=255;
 class PathMock{constructor(d){this.d=d;}}
-const canvas={getContext:()=>({setTransform:(...a)=>calls.push(['scale',...a]),save(){},restore(){},transform:(...a)=>calls.push(['matrix',...a]),fill:(p,r)=>calls.push(['fill',p.d,r]),getImageData:()=>({data:pixels})}),toDataURL:()=> 'data:image/png;base64,TEST'};
+const canvas={getContext:()=>({setTransform:(...a)=>calls.push(['scale',...a]),save(){},restore(){},beginPath(){},rect:(...a)=>calls.push(['clipRect',...a]),clip(){},transform:(...a)=>calls.push(['matrix',...a]),fill:(p,r)=>calls.push(['fill',p.d,r]),getImageData:()=>({data:pixels})}),toDataURL:()=> 'data:image/png;base64,TEST'};
 const win2={};const raster=run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:win2});
 assert.equal(raster.heatSource,'player-svg-raster');
 assert.equal(raster.heatImage,'TEST');
 assert.equal(raster.diagnostics.heatCount,1);
-assert.deepEqual(calls[0],['scale',10,0,0,1,-0,-0]);
+assert.deepEqual(calls[0],['scale',12,0,0,1,-0,-0]);
 assert.deepEqual(calls[2],['fill','M0 100C25 25 75 25 100 100Z','nonzero']);
 const count=calls.length;assert.equal(run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:win2}).heatImage,'TEST');assert.equal(calls.length,count);
 assert.equal(run({svgPath:{...path,getAttribute:()=>''},canvas,Path2DImpl:PathMock}).heatSource,'none');
 assert.equal(run({v:{...video,seeking:true}}).seeking,true);
 console.log('PASS: 18 additional assertions for chapter cache, metadata rejection, actual SVG path rendering contract, cache, and seek state');
+
+const screenPath={...path,ownerSVGElement:{...path.ownerSVGElement,getBoundingClientRect:()=>({left:120,top:50,width:800,height:40})},getScreenCTM:()=>({a:8,b:0,c:0,d:.4,e:120,f:50})};
+calls.length=0;
+const screenRaster=run({svgPath:screenPath,canvas,Path2DImpl:PathMock,progressRect:{left:100,top:90,width:1000,height:5}});
+assert.equal(screenRaster.diagnostics.heatGeometry.mode,'screen-ctm');
+assert.equal(screenRaster.diagnostics.heatGeometry.width,1000);
+assert.deepEqual(calls[0],['scale',1.2,0,0,2.5,-120,-125]);
+assert.deepEqual(calls[1],['clipRect',120,50,800,40]);
+assert.deepEqual(calls[2],['matrix',8,0,0,.4,120,50]);
+const calibrated={};run({svgPath:screenPath,canvas,Path2DImpl:PathMock,windowState:calibrated,progressRect:{left:100,top:90,width:1000,height:5}});
+assert.equal(run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:calibrated}).diagnostics.heatGeometry.mode,'screen-ctm');
+console.log('PASS: 6 screen-coordinate alignment and hidden-overlay cache assertions');

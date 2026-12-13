@@ -26,7 +26,7 @@
       if(span<100||r.some((x,i)=>i>0&&(x.left<r[i-1].right-1||x.left-r[i-1].right>Math.max(12,span*.03)||Math.abs(x.top-r[0].top)>4)))continue;
       const parent=container.getBoundingClientRect?.();
       if(parent?.width>0&&(span/parent.width<.85||span/parent.width>1.1))continue;
-      dom={span,fractions:r.map(x=>(x.left-left)/span)};break;
+      dom={left,span,fractions:r.map(x=>(x.left-left)/span)};break;
     }
   }catch(e){diag.geometryError=String(e);}
   diag.dom=dom?{count:dom.fractions.length,starts:dom.fractions.map(f=>Math.round(f*v.duration*100)/100)}:null;
@@ -147,34 +147,47 @@
         const vb=svg.viewBox?.baseVal;if(!vb||vb.width<=0||vb.height<=0)continue;
         const modern=all.filter(o=>o.path.classList?.contains('ytp-modern-heat-map'));
         const selected=modern.length?modern:all;
+        // Use the rendered player coordinate system, not just the SVG viewBox.
+        // CSS transforms, preserveAspectRatio and viewport offsets are included in screen CTM.
+        const rect=svg.getBoundingClientRect?.();
+        const progress=p.querySelector?.('.ytp-progress-bar')?.getBoundingClientRect?.();
+        const validRect=r=>r&&[r.left,r.top,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
+        const axis=validRect(progress)?{left:progress.left,width:progress.width}:dom?{left:dom.left,width:dom.span}:validRect(rect)?{left:rect.left,width:rect.width}:null;
+        const screen=validRect(rect)&&axis&&selected.every(o=>{const m=o.path.getScreenCTM?.();return m&&[m.a,m.b,m.c,m.d,m.e,m.f].every(Number.isFinite);});
         const root=svg.getCTM?.();
         const shapes=selected.map(({path,d})=>{
           const local=path.getCTM?.();
-          const m=root&&local?root.inverse().multiply(local):null;
-          // CTM is unavailable when a player overlay is hidden. Honor explicit SVG
-          // transforms if present instead of silently guessing their coordinates.
+          const m=screen?path.getScreenCTM():root&&local?root.inverse().multiply(local):null;
           if(!m&&(path.hasAttribute?.('transform')||path.parentElement!==svg&&path.parentElement?.closest?.('[transform]')))throw Error('heatmap transform unavailable');
           return {d,m:m?[m.a,m.b,m.c,m.d,m.e,m.f]:[1,0,0,1,0,0],rule:path.getAttribute('fill-rule')==='evenodd'?'evenodd':'nonzero'};
         });
-        const key=JSON.stringify([id,v.duration,vb.x,vb.y,vb.width,vb.height,shapes]);
-        if(window.__touchBarHeatCache?.key===key)return window.__touchBarHeatCache.heat;
-        const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=100;
+        const geometry=screen?{mode:'screen-ctm',left:axis.left,top:rect.top,width:axis.width,height:rect.height,svgLeft:rect.left,svgWidth:rect.width}: {mode:'viewbox-fallback',left:vb.x,top:vb.y,width:vb.width,height:vb.height};
+        // If the overlay is temporarily hidden, retain the last screen-calibrated raster for this video.
+        const identity=JSON.stringify([id,v.duration,selected.map(o=>o.d)]);
+        const cached=window.__touchBarHeatCache;
+        if(!screen&&cached?.identity===identity&&cached.heat.geometry.mode==='screen-ctm')return cached.heat;
+        const key=JSON.stringify([identity,geometry,shapes]);
+        if(cached?.key===key)return cached.heat;
+        const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=100;
         const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)continue;
-        ctx.setTransform(canvas.width/vb.width,0,0,canvas.height/vb.height,-vb.x*canvas.width/vb.width,-vb.y*canvas.height/vb.height);
+        const sx=canvas.width/geometry.width,sy=canvas.height/geometry.height;
+        ctx.setTransform(sx,0,0,sy,-geometry.left*sx,-geometry.top*sy);
+        // Clip to the actual SVG viewport when it is narrower than the progress axis.
+        if(screen){ctx.beginPath();ctx.rect(rect.left,rect.top,rect.width,rect.height);ctx.clip();}
         ctx.fillStyle='#858585';
         for(const shape of shapes){ctx.save();ctx.transform(...shape.m);ctx.fill(new Path2D(shape.d),shape.rule);ctx.restore();}
         const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
         // Reject empty SVG placeholders; verify the original graph covers most of the time axis.
         let columns=0;for(let x=0;x<canvas.width;x++){for(let y=0;y<canvas.height;y++){if(pixels[(y*canvas.width+x)*4+3]>0){columns++;break;}}}
-        if(columns<canvas.width*.85)continue;
+        if(columns<canvas.width*.50)continue;
         const png=canvas.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))continue;
-        const heat={source:'player-svg-raster',image:png.slice(22),count:shapes.length};
-        window.__touchBarHeatCache={key,heat};return heat;
+        const heat={source:'player-svg-raster',image:png.slice(22),count:shapes.length,geometry};
+        window.__touchBarHeatCache={key,identity,heat};return heat;
       }catch(e){diag.heatError=String(e);}
     }
     return null;
   }
   const heat=svgHeat()||{source:'none',image:'',count:0};
-  diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
+  diag.heatGeometry=heat.geometry||null;diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
   return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,seeking:!!v.seeking,rate:v.playbackRate,chapters,source,approximate,heatImage:heat.image,heatSource:heat.source,diagnostics:diag});
 })()

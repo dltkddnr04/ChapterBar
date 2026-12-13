@@ -6,6 +6,7 @@
 #import <dlfcn.h>
 #import <math.h>
 #import <stdlib.h>
+#import <string.h>
 #import "interaction.h"
 
 static NSString *const itemID=@"local.touchbarchapters.timeline";
@@ -60,7 +61,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     if(self.heatImage){
         // The browser rasterizes the actual SVG at its original aspect ratio.
         // Only scale it to fit the timeline: no contour reconstruction.
-        [self.heatImage drawInRect:NSMakeRect(x,17,span,12) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        [self.heatImage drawInRect:NSMakeRect(x,y+5,span,13) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     }
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
     NSString *activeChapter=@""; CGFloat activeCenter=x;
@@ -237,6 +238,24 @@ static void nativeProbe(void){
 }
 - (void)show {
     if(self.presented||CACurrentMediaTime()<self.reopenNotBefore)return;
+    NSArray *args=NSProcessInfo.processInfo.arguments;
+    BOOL legacy=[args containsObject:@"--legacy-modal"], showClose=[args containsObject:@"--show-close-box"];
+    if(!legacy&&!showClose){
+        void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
+        void (*closeBox)(BOOL)=h?dlsym(h,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
+        if(closeBox)closeBox(NO);
+        NSString *link=[args containsObject:@"--keep-tray-link"]&&self.tray?trayID:nil;
+        for(NSString *name in @[@"presentSystemModalTouchBar:placement:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:placement:systemTrayItemIdentifier:"]){
+            SEL sel=NSSelectorFromString(name);if(![NSTouchBar respondsToSelector:sel])continue;
+            NSMethodSignature *sig=[NSTouchBar methodSignatureForSelector:sel];
+            if(sig.numberOfArguments!=5||strcmp(sig.methodReturnType,@encode(void))!=0)continue;
+            const char *placement=[sig getArgumentTypeAtIndex:3];
+            if(strcmp(placement,@encode(long long))!=0&&strcmp(placement,@encode(long))!=0&&strcmp(placement,@encode(unsigned long long))!=0&&strcmp(placement,@encode(unsigned long))!=0)continue;
+            ((void(*)(id,SEL,id,long long,id))objc_msgSend)(NSTouchBar.class,sel,self.bar,0,link);
+            self.presented=YES;NSLog(@"modal present requested: %@ placement=0 trayLink=%@ closeBox=hidden (request only)",name,link?:@"none");if(h)dlclose(h);return;
+        }
+        if(h)dlclose(h);NSLog(@"explicit placement unavailable; falling back to original modal");
+    }
     for(NSString *name in @[@"presentSystemModalTouchBar:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:systemTrayItemIdentifier:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id,id))objc_msgSend)(NSTouchBar.class,s,self.bar,self.tray?trayID:nil);self.presented=YES;NSLog(@"modal present requested: %@",name);return;}}
     NSLog(@"System modal API unavailable");self.enabled=NO;self.status.button.title=@"YT Off";
 }
