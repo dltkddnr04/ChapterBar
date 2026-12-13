@@ -161,7 +161,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     // The time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
     // Reserve a stable width across digit changes (e.g. 9:59 -> 10:00).
-    NSDictionary *clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:8 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
+    NSDictionary *clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
     NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(d),fmt(d)];
     CGFloat timeWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
     double frameNow=CACurrentMediaTime();

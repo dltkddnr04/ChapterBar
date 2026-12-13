@@ -77,10 +77,10 @@ static inline TBOverlayLayout tb_overlay_layout(double x,double span,double cent
     return o;
 }
 // Sequential fade: a side change is only committed at zero opacity.
-#define TB_TIME_FADE_OUT 0.150
-#define TB_TIME_FADE_IN 0.180
-#define TB_TIME_PREFLIGHT 0.250
-#define TB_TIME_WARMUP 0.45
+#define TB_TIME_FADE_OUT 0.250
+#define TB_TIME_FADE_IN 0.250
+#define TB_TIME_PREFLIGHT 0.350
+#define TB_TIME_WARMUP 0.55
 typedef struct { TBTimeSide side,desired; double alpha,last; bool initialized; } TBTimeFade;
 static inline void tb_time_fade_reset(TBTimeFade *f){*f=(TBTimeFade){0};}
 static inline bool tb_time_fade_step(TBTimeFade *f,TBTimeSide desired,double now){
@@ -118,8 +118,8 @@ static inline TBOverlayLayout tb_overlay_during_fade(TBOverlayLayout o,TBTimeFad
     return o;
 }
 // Chapter title exchange: two labels share one opacity and switch roles at zero.
-#define TB_CHAPTER_FADE_OUT 0.150
-#define TB_CHAPTER_FADE_IN 0.180
+#define TB_CHAPTER_FADE_OUT 0.250
+#define TB_CHAPTER_FADE_IN 0.250
 typedef struct { long index; unsigned long titleKey; } TBChapterKey;
 typedef enum { TB_CHAPTER_STABLE=0, TB_CHAPTER_OUT, TB_CHAPTER_IN } TBChapterPhase;
 typedef struct { TBChapterKey shown, other; TBChapterPhase phase; double alpha,last; bool initialized; } TBChapterFade;
