@@ -38,7 +38,7 @@ static inline TBOverlayLayout tb_overlay_layout(double x,double span,double cent
 // Sequential fade: a side change is only committed at zero opacity.
 #define TB_TIME_FADE_OUT 0.150
 #define TB_TIME_FADE_IN 0.180
-#define TB_TIME_PREFLIGHT 0.180
+#define TB_TIME_PREFLIGHT 0.250
 #define TB_TIME_WARMUP 0.45
 typedef struct { TBTimeSide side,desired; double alpha,last; bool initialized; } TBTimeFade;
 static inline void tb_time_fade_reset(TBTimeFade *f){*f=(TBTimeFade){0};}
@@ -58,6 +58,23 @@ static inline bool tb_time_side_fits(TBOverlayLayout o,TBTimeSide side,double x,
     if(side==TB_TIME_HIDDEN||timeWidth<=0||timeWidth>span)return false;
     if(o.titleWidth<=0)return true;
     return side==TB_TIME_RIGHT?x+span-timeWidth>=o.titleX+o.titleWidth+gap:x+timeWidth+gap<=o.titleX;
+}
+// Rendering follows the fade state, not the preferred (future) placement.
+// In particular a collision must never gate an in-progress fade to zero.
+static inline bool tb_time_should_draw(TBTimeFade f){
+    return f.initialized&&f.side!=TB_TIME_HIDDEN&&f.alpha>0;
+}
+static inline bool tb_title_can_share_clock(double span,double titleWidth,double timeWidth,double gap){
+    return titleWidth<=0||titleWidth+timeWidth+gap<=span;
+}
+// Keep the full title and place it as close to the playhead as possible while
+// the old clock fades. If the two cannot fit, the full title retains priority;
+// incoming titles are held at alpha zero by the caller until the clock clears.
+static inline TBOverlayLayout tb_overlay_during_fade(TBOverlayLayout o,TBTimeFade f,double x,double span,double timeWidth,double gap){
+    if(!tb_time_should_draw(f)||o.titleWidth<=0||!tb_title_can_share_clock(span,o.titleWidth,timeWidth,gap))return o;
+    if(f.side==TB_TIME_RIGHT)o.titleX=fmin(o.titleX,x+span-timeWidth-gap-o.titleWidth);
+    else if(f.side==TB_TIME_LEFT)o.titleX=fmax(o.titleX,x+timeWidth+gap);
+    return o;
 }
 // Chapter title exchange: two labels share one opacity and switch roles at zero.
 #define TB_CHAPTER_FADE_OUT 0.150

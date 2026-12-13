@@ -81,7 +81,11 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
     // The time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
-    CGFloat timeWidth=ceil([timeLabel sizeWithAttributes:dim].width)+2;
+    // Reserve a stable width across digit changes (e.g. 9:59 -> 10:00).
+    NSDictionary *clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:8 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
+    NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(d),fmt(d)];
+    CGFloat timeWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
+    double frameNow=CACurrentMediaTime();
     if(self.heatImage){
         // The browser rasterizes the actual SVG at its original aspect ratio.
         // Only scale it to fit the timeline: no contour reconstruction.
@@ -103,7 +107,14 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     long activeLabelIndex=([self.state[@"chapters"] count]>0&&currentChapter!=NSNotFound)?(long)currentChapter:-1;
     TBChapterKey requested={activeLabelIndex,activeChapter.hash};
     TBChapterFade before=_chapterFade;
-    BOOL chapterAnimating=tb_chapter_step(&_chapterFade,requested,CACurrentMediaTime());
+    // For an exceptionally wide incoming title, keep both exchanging titles
+    // at zero until the old clock has actually completed its fade-out.
+    if(_chapterFade.phase==TB_CHAPTER_IN&&_chapterFade.alpha<=1e-9&&tb_time_should_draw(_timeFade)){
+        NSString *incoming=self.shownChapterTitle?:@"";
+        double incomingWidth=incoming.length?ceil([incoming sizeWithAttributes:white].width)+2:0;
+        if(!tb_title_can_share_clock(span,fmin(span,incomingWidth),timeWidth,6))_chapterFade.last=frameNow;
+    }
+    BOOL chapterAnimating=tb_chapter_step(&_chapterFade,requested,frameNow);
     if(!before.initialized){self.shownChapterTitle=activeChapter;self.otherChapterTitle=activeChapter;}
     else if(before.phase==TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_IN){
         NSString *old=self.shownChapterTitle;self.shownChapterTitle=self.otherChapterTitle;self.otherChapterTitle=old;
@@ -122,13 +133,6 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     NSString *visibleTitle=self.shownChapterTitle?:@"";
     CGFloat titleWidth=visibleTitle.length?ceil([visibleTitle sizeWithAttributes:white].width)+2:0;
     TBOverlayLayout overlay=tb_overlay_layout(x,span,activeCenter,titleWidth,timeWidth,6);
-    if(visibleTitle.length&&_chapterFade.alpha>0){
-        // The active label has priority over the time label.
-        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
-        NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;attr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:1 alpha:_chapterFade.alpha];
-        // Draw only the title; do not cover the heatmap with a badge.
-        if(overlay.titleWidth>0)[visibleTitle drawInRect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) withAttributes:attr];
-    }
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
     TBTimeSide desired=overlay.side;
     BOOL warmup=NO;
@@ -151,15 +155,33 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         TBOverlayLayout predicted=tb_overlay_layout(x,span,x+span*ahead/d,titleWidth,timeWidth,6);
         if(predicted.side!=overlay.side)desired=TB_TIME_HIDDEN;
     }
-    BOOL animating=tb_time_fade_step(&_timeFade,desired,CACurrentMediaTime());
+    // During a chapter exchange, preflight the incoming title even on a paused
+    // or manually scrubbed video. The old clock starts fading with the labels.
+    if(_chapterFade.phase==TB_CHAPTER_OUT&&tb_time_should_draw(_timeFade)){
+        NSString *incoming=self.otherChapterTitle?:@"";
+        double incomingWidth=incoming.length?ceil([incoming sizeWithAttributes:white].width)+2:0;
+        TBOverlayLayout nextOverlay=tb_overlay_layout(x,span,activeCenter,incomingWidth,timeWidth,6);
+        if(!tb_time_side_fits(nextOverlay,_timeFade.side,x,span,timeWidth,6))desired=TB_TIME_HIDDEN;
+    }
+    BOOL animating=tb_time_fade_step(&_timeFade,desired,frameNow);
     [self updateTimeFadeTimer:animating||warmup||chapterAnimating||(!paused&&rate!=0)];
-    // A sudden seek can put the title directly over the old label before a
-    // fade has finished. Never draw on top of the higher-priority title.
-    if(_timeFade.alpha>0&&tb_time_side_fits(overlay,_timeFade.side,x,span,timeWidth,6)){
+    // Never discard nonzero clock alpha because its previous side collides.
+    // Draw that side until the fade state reaches zero, then change sides.
+    if(tb_time_should_draw(_timeFade)){
         BOOL right=_timeFade.side==TB_TIME_RIGHT;
         NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
-        NSMutableDictionary *timeAttr=[dim mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:1 alpha:_timeFade.alpha];
+        NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:1 alpha:_timeFade.alpha];
         [timeLabel drawInRect:NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12) withAttributes:timeAttr];
+    }
+    // Keep title full-width, and temporarily constrain only its position while
+    // the clock is still visible. Once alpha is zero, release the constraint.
+    overlay=tb_overlay_during_fade(overlay,_timeFade,x,span,timeWidth,6);
+    if(visibleTitle.length&&_chapterFade.alpha>0){
+        // The active label has priority over the time label.
+        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
+        NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;attr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:1 alpha:_chapterFade.alpha];
+        // Draw only the title; do not cover the heatmap with a badge.
+        if(overlay.titleWidth>0)[visibleTitle drawInRect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) withAttributes:attr];
     }
 }
 - (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
