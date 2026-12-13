@@ -48,4 +48,34 @@ static inline bool tb_time_side_fits(TBOverlayLayout o,TBTimeSide side,double x,
     if(o.titleWidth<=0)return true;
     return side==TB_TIME_RIGHT?x+span-timeWidth>=o.titleX+o.titleWidth+gap:x+timeWidth+gap<=o.titleX;
 }
+// Chapter title exchange: two labels share one opacity and switch roles at zero.
+#define TB_CHAPTER_FADE_OUT 0.150
+#define TB_CHAPTER_FADE_IN 0.180
+typedef struct { long index; unsigned long titleKey; } TBChapterKey;
+typedef enum { TB_CHAPTER_STABLE=0, TB_CHAPTER_OUT, TB_CHAPTER_IN } TBChapterPhase;
+typedef struct { TBChapterKey shown, other; TBChapterPhase phase; double alpha,last; bool initialized; } TBChapterFade;
+static inline bool tb_chapter_equal(TBChapterKey a,TBChapterKey b){return a.index==b.index&&a.titleKey==b.titleKey;}
+static inline void tb_chapter_reset(TBChapterFade *f){*f=(TBChapterFade){0};}
+static inline bool tb_chapter_step(TBChapterFade *f,TBChapterKey desired,double now){
+    if(!f->initialized){*f=(TBChapterFade){desired,desired,TB_CHAPTER_STABLE,1,now,true};return false;}
+    double dt=fmax(0,now-f->last);f->last=now;
+    // Complete the current exchange. Rapid seeks coalesce to the most recent desired key.
+    if(f->phase==TB_CHAPTER_OUT){
+        f->alpha=fmax(0,f->alpha-dt/TB_CHAPTER_FADE_OUT);
+        if(f->alpha<=1e-9){TBChapterKey old=f->shown;f->shown=f->other;f->other=old;f->alpha=0;f->phase=TB_CHAPTER_IN;}
+    }else if(f->phase==TB_CHAPTER_IN){
+        f->alpha=fmin(1,f->alpha+dt/TB_CHAPTER_FADE_IN);
+        if(f->alpha>=1-1e-9){f->alpha=1;f->phase=TB_CHAPTER_STABLE;}
+    }
+    if(f->phase==TB_CHAPTER_STABLE&&!tb_chapter_equal(f->shown,desired)){
+        f->other=desired;f->phase=TB_CHAPTER_OUT;
+    }
+    return f->phase!=TB_CHAPTER_STABLE;
+}
+static inline double tb_chapter_bottom_alpha(TBChapterFade f,long index){
+    if(!f.initialized)return 1;
+    if(index==f.shown.index)return 0;
+    if(f.phase!=TB_CHAPTER_STABLE&&index==f.other.index)return f.alpha;
+    return 1;
+}
 #endif
