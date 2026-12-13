@@ -1,0 +1,121 @@
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#import <AVKit/AVKit.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <dlfcn.h>
+#import <math.h>
+
+static NSString *const itemID=@"local.touchbarchapters.timeline";
+static NSString *const trayID=@"local.touchbarchapters.tray";
+static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"",[[s stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"] stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]; }
+static NSString *evalJS(NSString *js) {
+    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nif (count of windows) is 0 then return \"\"\nreturn do JavaScript %@ in current tab of front window\nend tell",quote(js)];
+    NSDictionary *err=nil; NSAppleEventDescriptor *d=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
+    if(err) NSLog(@"Safari bridge: %@",err); return d.stringValue;
+}
+static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return [NSString stringWithFormat:@"%ld:%02ld",(long)n/60,(long)n%60]; }
+@interface Timeline : NSView
+@property(strong) NSDictionary *state;
+@property(copy) void (^command)(NSString *,double);
+@property double received;
+@property BOOL dragging;
+@property double dragTime;
+@end
+@implementation Timeline
+- (NSSize)intrinsicContentSize { return NSMakeSize(590,30); }
+- (BOOL)acceptsFirstResponder {return YES;}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {return YES;}
+- (void)drawRect:(NSRect)dirty {
+    double w=self.bounds.size.width,h=self.bounds.size.height,d=[self.state[@"duration"] doubleValue];
+    [[NSColor blackColor] setFill]; NSRectFill(self.bounds);
+    NSDictionary *white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
+    NSDictionary *dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
+    if(d<=0){[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
+    BOOL paused=[self.state[@"paused"] boolValue]; double time=self.dragging?self.dragTime:[self.state[@"time"] doubleValue]+(paused?0:MIN(1.5,CACurrentMediaTime()-self.received)*[self.state[@"rate"] doubleValue]);time=MAX(0,MIN(d,time));
+    [(paused?@"▶":@"Ⅱ") drawAtPoint:NSMakePoint(8,8) withAttributes:white];
+    CGFloat x=35,span=MAX(1,w-100), y=4;
+    NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
+    for(NSUInteger i=0;i<cs.count;i++){
+        NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
+        CGFloat left=x+span*a/d, width=MAX(0,span*(b-a)/d-(i+1<cs.count?2:0));if(width<=0)continue;
+        [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
+        double filled=MIN(width,MAX(0,span*(time-a)/d)); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
+        if(width>12){NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;NSMutableDictionary *attr=[(time>=a&&time<b?white:dim) mutableCopy];attr[NSParagraphStyleAttributeName]=style;[c[@"title"] drawInRect:NSMakeRect(left,12,width,h-12) withAttributes:attr];}
+    }
+    [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
+    [[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)] drawInRect:NSMakeRect(w-61,8,61,15) withAttributes:dim];
+}
+- (void)updateDrag:(NSEvent *)e {CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;double d=[self.state[@"duration"] doubleValue];self.dragTime=MAX(0,MIN(1,(x-35)/MAX(1,self.bounds.size.width-100)))*d;self.needsDisplay=YES;}
+- (void)mouseDown:(NSEvent *)e {if([self.state[@"duration"] doubleValue]<=0)return;CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;if(x<30){self.command(@"toggle",0);return;}if(x>self.bounds.size.width-60)return;self.dragging=YES;[self updateDrag:e];}
+- (void)mouseDragged:(NSEvent *)e {if(self.dragging)[self updateDrag:e];}
+- (void)mouseUp:(NSEvent *)e {if(!self.dragging)return;[self updateDrag:e];self.dragging=NO;self.command(@"seek",self.dragTime);}
+@end
+
+// Diagnostic only: do not attach undocumented controllers to a live Safari process.
+static void nativeProbe(void){
+    dlopen("/System/Library/Frameworks/AVKit.framework/AVKit",RTLD_LAZY|RTLD_LOCAL);
+    for(NSString *name in @[@"AVTouchBarScrubber",@"AVTouchBarPlaybackControlsProvider",@"AVValueTiming"]){
+        Class c=NSClassFromString(name);NSLog(@"%@ %@",name,c?@"FOUND":@"MISSING");
+        if(!c)continue;unsigned int count=0;Method *methods=class_copyMethodList(c,&count);
+        for(unsigned int i=0;i<count;i++)NSLog(@"  %s %s",sel_getName(method_getName(methods[i])),method_getTypeEncoding(methods[i]));free(methods);
+        if([name isEqualToString:@"AVTouchBarScrubber"]){@try{NSView *view=[[c alloc] initWithFrame:NSMakeRect(0,0,590,30)];NSLog(@"initWithFrame: %@, controller setter=%d",view,[view respondsToSelector:NSSelectorFromString(@"setPlaybackControlsController:")]);}@catch(NSException *e){NSLog(@"init failed: %@",e);}}
+    }
+}
+@interface Delegate : NSObject <NSApplicationDelegate>
+@property(strong) Timeline *timeline;
+@property(strong) NSTouchBar *bar;
+@property(strong) NSCustomTouchBarItem *tray;
+@property(strong) NSStatusItem *status;
+@property(strong) NSTimer *timer;
+@property(strong) NSString *stateJS;
+@property BOOL presented, polling, enabled, busy;
+@property(strong) dispatch_queue_t queue;
+@end
+@implementation Delegate
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--probe-native"]){nativeProbe();[NSApp terminate:nil];return;}
+    self.queue=dispatch_queue_create("local.touchbarchapters.safari",DISPATCH_QUEUE_SERIAL);
+    self.stateJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"state" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,590,30)];
+    __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t){[weakSelf send:op time:t];};
+    self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];item.view=self.timeline;self.bar.templateItems=[NSSet setWithObject:item];self.bar.defaultItemIdentifiers=@[itemID];
+    self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];self.status.button.title=@"YT Bar";
+    NSMenu *menu=[NSMenu new]; for(NSArray *row in @[@[@"자동 표시 전환",@"toggle:"],@[@"Touch Bar 표시",@"manual:"],@[@"종료",@"quit:"]]){NSMenuItem *m=[[NSMenuItem alloc] initWithTitle:row[0] action:NSSelectorFromString(row[1]) keyEquivalent:@""];m.target=self;[menu addItem:m];}self.status.menu=menu;
+    void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
+    SEL add=NSSelectorFromString(@"addSystemTrayItem:");void (*presence)(NSString *,BOOL)=dfr?dlsym(dfr,"DFRElementSetControlStripPresenceForIdentifier"):NULL;
+    if(presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"YT" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
+    self.timer=[NSTimer scheduledTimerWithTimeInterval:.20 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+}
+- (BOOL)safariFront {return [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Safari"];}
+- (void)show {
+    if(self.presented)return;
+    for(NSString *name in @[@"presentSystemModalTouchBar:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:systemTrayItemIdentifier:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id,id))objc_msgSend)(NSTouchBar.class,s,self.bar,self.tray?trayID:nil);self.presented=YES;return;}}
+    NSLog(@"System modal API unavailable");self.enabled=NO;
+}
+- (void)hide {
+    if(!self.presented)return;for(NSString *name in @[@"dismissSystemModalTouchBar:",@"dismissSystemModalFunctionBar:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id))objc_msgSend)(NSTouchBar.class,s,self.bar);break;}}self.presented=NO;
+}
+- (void)tick:(id)sender {
+    self.timeline.needsDisplay=YES;
+    if(!self.enabled||![self safariFront]){[self hide];return;}
+    if(self.polling||self.busy||!self.stateJS)return;
+    self.polling=YES;NSString *js=self.stateJS;
+    dispatch_async(self.queue,^{@autoreleasepool{NSString *result=evalJS(js);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id obj=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+        dispatch_async(dispatch_get_main_queue(),^{self.polling=NO; if(self.busy)return; if(!self.enabled||![self safariFront]||![obj isKindOfClass:NSDictionary.class]||![obj[@"active"] boolValue]){self.timeline.state=nil;[self hide];return;} self.timeline.state=obj;self.timeline.received=CACurrentMediaTime();[self show];});}});
+}
+- (void)send:(NSString *)op time:(double)t {
+    NSString *videoID=self.timeline.state[@"id"];if(!videoID||self.busy)return;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:@[videoID] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();":[NSString stringWithFormat:@"v.currentTime=%.6f;",t];
+    NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||document.querySelector('#movie_player.ad-showing'))return 'missing';%@return 'ok';})()",json,action];
+    self.busy=YES;dispatch_async(self.queue,^{@autoreleasepool{evalJS(js);dispatch_async(dispatch_get_main_queue(),^{self.busy=NO;});}});
+}
+- (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self hide];self.status.button.title=self.enabled?@"YT Bar":@"YT Off";}
+- (void)manual:(id)sender {self.enabled=YES;[self tick:nil];}
+- (void)quit:(id)sender {[NSApp terminate:nil];}
+- (void)applicationWillTerminate:(NSNotification *)n {
+    [self.timer invalidate];[self hide];if(self.tray){SEL rm=NSSelectorFromString(@"removeSystemTrayItem:");if([NSTouchBarItem respondsToSelector:rm])((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,rm,self.tray);void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);void (*p)(NSString *,BOOL)=h?dlsym(h,"DFRElementSetControlStripPresenceForIdentifier"):NULL;if(p)p(trayID,NO);}
+}
+@end
+int main(int argc,const char *argv[]){@autoreleasepool{NSApplication *app=NSApplication.sharedApplication;[app setActivationPolicy:NSApplicationActivationPolicyAccessory];__attribute__((objc_precise_lifetime)) Delegate *delegate=[Delegate new];app.delegate=delegate;[app run];}return 0;}

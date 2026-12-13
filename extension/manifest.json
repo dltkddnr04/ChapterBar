@@ -1,0 +1,1 @@
+{"manifest_version":3,"name":"Touch Bar Chapter Track Probe","version":"0.1.0","description":"Tests whether Safari displays HTML chapter metadata on its existing Touch Bar.","permissions":[],"action":{"default_popup":"popup.html"},"content_scripts":[{"matches":["https://www.youtube.com/*"],"js":["probe.js"],"run_at":"document_idle"}]}
