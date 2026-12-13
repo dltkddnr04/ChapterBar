@@ -23,6 +23,16 @@ int main(void){
         }
     }
     TBPanelLayout compact=tb_panel_layout(tb_panel_budget(true,false,false));
-    assert(compact.timelineWidth==596 && tb_axis_span(compact.timelineWidth)==589);
-    puts("panel layout: 1201 width cases + 9608 capped cases passed");
+    assert(compact.timelineWidth==596 && tb_axis_span(compact.timelineWidth)==593);
+    for(int w=8;w<=1200;w++){
+        double span=tb_axis_span(w);
+        assert(tb_axis_left()+span==w);
+        for(int i=0;i<=100;i++){
+            double center=tb_axis_left()+span*i/100;
+            double left=tb_playhead_left(center,w);
+            assert(left>=0 && left+7<=w);
+        }
+        assert(tb_playhead_left(w,w)==w-7);
+    }
+    puts("panel layout: 1201 width cases + 9608 capped cases + 120493 playhead cases passed");
 }

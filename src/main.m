@@ -152,7 +152,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     NSString *visibleTitle=self.shownChapterTitle?:@"";
     CGFloat titleWidth=visibleTitle.length?ceil([visibleTitle sizeWithAttributes:white].width)+2:0;
     TBOverlayLayout overlay=tb_overlay_layout(x,span,activeCenter,titleWidth,timeWidth,6);
-    [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
+    [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(tb_playhead_left(x+span*time/d,w),y-1,7,7)] fill];
     TBTimeSide desired=overlay.side;
     BOOL warmup=NO;
     // Anticipate normal playback crossing into a chapter that needs the other
@@ -326,6 +326,37 @@ static CGFloat preferredPanelWidth(BOOL emptyEscapeConfigured) {
     }
     return budget;
 }
+// Only reclaim spacing next to our own zero-width Escape replacement, never
+// change a system Control Strip item or a window's global layout margins.
+static NSView *emptyEscapeInView(NSView *view) {
+    if([view isKindOfClass:EmptyEscapeView.class])return view;
+    for(NSView *child in view.subviews){NSView *found=emptyEscapeInView(child);if(found)return found;}
+    return nil;
+}
+static BOOL compactEscapeSpacing(NSView *panel) {
+    for(NSView *branch=panel;branch.superview;branch=branch.superview){
+        NSView *parent=branch.superview;
+        if(![parent isKindOfClass:NSStackView.class])continue;
+        NSStackView *stack=(NSStackView *)parent;
+        if(stack.orientation!=NSUserInterfaceLayoutOrientationHorizontal)continue;
+        NSArray<NSView *> *arranged=stack.arrangedSubviews;
+        NSUInteger index=[arranged indexOfObjectIdenticalTo:branch];
+        if(index==NSNotFound||index==0)continue;
+        NSView *previous=arranged[index-1];
+        NSView *empty=emptyEscapeInView(previous);
+        if(!empty||NSWidth(previous.bounds)>1||NSWidth(empty.bounds)>1)continue;
+        NSRect a=[stack convertRect:previous.bounds fromView:previous];
+        NSRect b=[stack convertRect:branch.bounds fromView:branch];
+        double gap=NSMinX(b)-NSMaxX(a);
+        if(gap<=0||gap>8.5)continue;
+        [stack setCustomSpacing:0 afterView:previous];
+        [stack setNeedsLayout:YES];[stack layoutSubtreeIfNeeded];
+        double remaining=NSMinX([stack convertRect:branch.bounds fromView:branch])-NSMaxX([stack convertRect:previous.bounds fromView:previous]);
+        NSLog(@"outer margins: local Escape gap %.2f -> %.2f pt",gap,remaining);
+        return YES;
+    }
+    return NO;
+}
 // A single item prevents the system from dropping the rightmost timeline independently.
 @interface PlaybackPanel : NSView
 @property(strong) NSButton *button;
@@ -351,6 +382,13 @@ static CGFloat preferredPanelWidth(BOOL emptyEscapeConfigured) {
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow]; self.needsLayout=YES;
     NSLog(@"panel window: %@",self.window?@"attached":@"detached");
+    if(self.window && closeExperimentRequested() && ![NSProcessInfo.processInfo.arguments containsObject:@"--legacy-outer-margins"]){
+        __weak PlaybackPanel *weakSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            PlaybackPanel *panel=weakSelf;if(!panel.window)return;
+            if(!compactEscapeSpacing(panel))NSLog(@"outer margins: local zero-width Escape spacing not found; retaining system geometry");
+        });
+    }
     if(self.window && [NSProcessInfo.processInfo.arguments containsObject:@"--inspect-close-box"]) {
         __weak PlaybackPanel *weakSelf=self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{

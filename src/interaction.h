@@ -15,7 +15,10 @@ static inline TBPanelLayout tb_panel_layout(double width){
     return (TBPanelLayout){button,left,fmax(0,width-left)};
 }
 static inline double tb_axis_left(void){return 3.0;}
-static inline double tb_axis_span(double width){return fmax(1,width-7.0);}
+// Preserve the button-side inset, but let the timeline reach its trailing edge.
+static inline double tb_axis_span(double width){return fmax(1,width-tb_axis_left());}
+// Keep the 7pt playhead entirely visible even at the new flush right endpoint.
+static inline double tb_playhead_left(double center,double width){return tb_clamp(center-3,0,fmax(0,width-7));}
 // A common geometry for heatmap mask, progress fill and chapter labels.
 // Keep the continuous time axis unchanged; reserve up to 2pt at each
 // internal boundary, but do not erase or overlap very short chapters.
