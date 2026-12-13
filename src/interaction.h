@@ -24,4 +24,28 @@ static inline TBOverlayLayout tb_overlay_layout(double x,double span,double cent
     if(o.side!=TB_TIME_HIDDEN)o.timeWidth=timeWidth;
     return o;
 }
+// Sequential fade: a side change is only committed at zero opacity.
+#define TB_TIME_FADE_OUT 0.150
+#define TB_TIME_FADE_IN 0.180
+#define TB_TIME_PREFLIGHT 0.180
+#define TB_TIME_WARMUP 0.45
+typedef struct { TBTimeSide side,desired; double alpha,last; bool initialized; } TBTimeFade;
+static inline void tb_time_fade_reset(TBTimeFade *f){*f=(TBTimeFade){0};}
+static inline bool tb_time_fade_step(TBTimeFade *f,TBTimeSide desired,double now){
+    if(!f->initialized){*f=(TBTimeFade){desired,desired,desired==TB_TIME_HIDDEN?0:1,now,true};return false;}
+    double dt=fmax(0,now-f->last);f->last=now;
+    // Time before a new request is not part of its animation.
+    if(desired!=f->desired){f->desired=desired;dt=0;}
+    if(f->side!=desired){
+        f->alpha=fmax(0,f->alpha-dt/TB_TIME_FADE_OUT);
+        if(f->alpha<=1e-9){f->alpha=0;f->side=desired;}
+    }else if(desired!=TB_TIME_HIDDEN){f->alpha=fmin(1,f->alpha+dt/TB_TIME_FADE_IN);}
+    else f->alpha=0;
+    return f->side!=desired||(f->side!=TB_TIME_HIDDEN&&f->alpha<1);
+}
+static inline bool tb_time_side_fits(TBOverlayLayout o,TBTimeSide side,double x,double span,double timeWidth,double gap){
+    if(side==TB_TIME_HIDDEN||timeWidth<=0||timeWidth>span)return false;
+    if(o.titleWidth<=0)return true;
+    return side==TB_TIME_RIGHT?x+span-timeWidth>=o.titleX+o.titleWidth+gap:x+timeWidth+gap<=o.titleX;
+}
 #endif

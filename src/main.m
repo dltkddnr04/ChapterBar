@@ -31,11 +31,27 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
 @property(copy) NSString *pendingVideoID;
 @property(strong) id touchIdentity;
 @property(copy) NSString *dragVideoID;
+@property TBTimeFade timeFade;
+@property(strong) NSTimer *timeFadeTimer;
 @end
 @implementation Timeline
+- (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil; }
+- (void)updateTimeFadeTimer:(BOOL)needed {
+    if(!needed||!self.window){[self stopTimeFadeTimer];return;}
+    if(self.timeFadeTimer)return;
+    __weak Timeline *weakSelf=self;
+    self.timeFadeTimer=[NSTimer timerWithTimeInterval:1.0/60.0 repeats:YES block:^(NSTimer *timer){
+        Timeline *view=weakSelf;if(!view||!view.window){[timer invalidate];return;}view.needsDisplay=YES;
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
+}
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);self.needsDisplay=YES;
+}
 - (void)clearPending {self.pendingSeek=NO;self.pendingVideoID=nil;}
 - (void)acceptState:(NSDictionary *)obj {
     double now=CACurrentMediaTime();
+    if(![self.state[@"id"] isEqualToString:obj[@"id"]]){tb_time_fade_reset(&_timeFade);[self stopTimeFadeTimer];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
         else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
@@ -55,10 +71,10 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     [[NSColor blackColor] setFill]; NSRectFill(self.bounds);
     NSDictionary *white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
     NSDictionary *dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
-    if(d<=0){[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
+    if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
     BOOL paused=[self.state[@"paused"] boolValue]; double time=self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:[self.state[@"time"] doubleValue]+(paused?0:MIN(1.5,CACurrentMediaTime()-self.received)*[self.state[@"rate"] doubleValue]);time=MAX(0,MIN(d,time));
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
-    // The top-right time label shares the upper overlay row, not timeline width.
+    // The time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
     CGFloat timeWidth=ceil([timeLabel sizeWithAttributes:dim].width)+2;
     if(self.heatImage){
@@ -67,7 +83,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     }
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
-    NSString *activeChapter=@""; CGFloat activeCenter=x;
+    NSString *activeChapter=@""; CGFloat activeCenter=x; NSUInteger currentChapter=NSNotFound;
     id activeIndex=self.state[@"diagnostics"][@"activeIndex"];
     BOOL hasChapterIndex=[activeIndex isKindOfClass:NSNumber.class] && [self.state[@"chapters"] count]>0;
     for(NSUInteger i=0;i<cs.count;i++){
@@ -76,7 +92,7 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
         double filled=MIN(width,MAX(0,span*(time-a)/d)); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
         BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
-        if(current){activeChapter=c[@"title"]?:@"";activeCenter=left+width/2; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
+        if(current){currentChapter=i;activeChapter=c[@"title"]?:@"";activeCenter=left+width/2; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
         else if(width>8){NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=style;NSString *title=c[@"title"];[title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];}
     }
     CGFloat titleWidth=activeChapter.length?ceil([activeChapter sizeWithAttributes:white].width)+2:0;
@@ -89,10 +105,31 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
         if(overlay.titleWidth>0)[activeChapter drawInRect:NSMakeRect(overlay.titleX,18,overlay.titleWidth,12) withAttributes:attr];
     }
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+span*time/d-3,y-1,7,7)] fill];
-    if(overlay.side!=TB_TIME_HIDDEN){
-        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=overlay.side==TB_TIME_RIGHT?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
-        NSMutableDictionary *timeAttr=[dim mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
-        [timeLabel drawInRect:NSMakeRect(overlay.timeX,18,overlay.timeWidth,12) withAttributes:timeAttr];
+    TBTimeSide desired=overlay.side;
+    BOOL warmup=NO;
+    // Anticipate normal playback crossing into a chapter that needs the other
+    // side. Fade out before the boundary so the new chapter never gets covered.
+    double rate=[self.state[@"rate"] doubleValue];
+    if(!paused&&!self.dragging&&!self.pendingSeek&&rate>0&&currentChapter!=NSNotFound&&currentChapter+1<cs.count){
+        NSUInteger next=currentChapter+1;double a=[cs[next][@"start"] doubleValue],b=next+1<cs.count?[cs[next+1][@"start"] doubleValue]:d;
+        double until=(a-time)/rate;
+        if(until>=0&&until<=TB_TIME_WARMUP){
+            NSString *nextTitle=cs[next][@"title"]?:@"";
+            double nextWidth=nextTitle.length?ceil([nextTitle sizeWithAttributes:white].width)+2:0;
+            double nextBarWidth=fmax(0.5,span*(b-a)/d-(next+1<cs.count?2:0));
+            TBOverlayLayout nextOverlay=tb_overlay_layout(x,span,x+span*a/d+nextBarWidth/2,nextWidth,timeWidth,6);
+            if(nextOverlay.side!=overlay.side){warmup=YES;if(until<=TB_TIME_PREFLIGHT)desired=TB_TIME_HIDDEN;}
+        }
+    }
+    BOOL animating=tb_time_fade_step(&_timeFade,desired,CACurrentMediaTime());
+    [self updateTimeFadeTimer:animating||warmup];
+    // A sudden seek can put the title directly over the old label before a
+    // fade has finished. Never draw on top of the higher-priority title.
+    if(_timeFade.alpha>0&&tb_time_side_fits(overlay,_timeFade.side,x,span,timeWidth,6)){
+        BOOL right=_timeFade.side==TB_TIME_RIGHT;
+        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
+        NSMutableDictionary *timeAttr=[dim mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:1 alpha:_timeFade.alpha];
+        [timeLabel drawInRect:NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12) withAttributes:timeAttr];
     }
 }
 - (void)updateDragX:(CGFloat)x {double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
