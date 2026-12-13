@@ -6,46 +6,70 @@
   const flexy=document.querySelector('ytd-watch-flexy');
   const flexID=flexy?.getAttribute('video-id'); if(flexID&&flexID!==id)return JSON.stringify({active:false});
   const playerID=p.getVideoData?.()?.video_id; if(playerID&&playerID!==id)return JSON.stringify({active:false});
-  const parseTime=s=>{const a=String(s??'').trim().split(':');return a.length>=2&&a.length<=3&&a.every(x=>/^\d+$/.test(x))?a.reduce((n,x)=>n*60+Number(x),0):NaN;};
   const text=o=>typeof o==='string'?o:o?.simpleText||o?.runs?.map(x=>x.text).join('')||o?.content||'';
-  const normalize=arr=>{const map=new Map();for(const x of arr){const title=String(x.title??'').trim();if(Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&title&&!map.has(x.start))map.set(x.start,{start:x.start,title:title.slice(0,160)});}const out=[...map.values()].sort((a,b)=>a.start-b.start);return out.length>=2&&out[0].start===0?out:[];};
-  const fromChapter=x=>({start:Number(x?.timeRangeStartMillis??NaN)/1000,title:text(x?.title)});
-  const fromMacro=x=>({start:Number(x?.onTap?.watchEndpoint?.startTimeSeconds??x?.navigationEndpoint?.watchEndpoint?.startTimeSeconds??parseTime(text(x?.timeDescription))),title:text(x?.title)});
-  let chapters=[],source='none';const diagnostics={playerID:playerID||null,flexID:flexID||null,roots:[],panelItems:0,descriptionLines:0};
-  function accept(items,name){const out=normalize(items);if(out.length&&!chapters.length){chapters=out;source=name;}return out.length;}
-  function scan(root,name){
-    if(!root||typeof root!=='object'||chapters.length)return;
-    const seen=new WeakSet(), stack=[root];let count=0;const lists=[];let macro=[];
-    while(stack.length&&count++<40000){const x=stack.pop();if(!x||typeof x!=='object'||seen.has(x))continue;seen.add(x);
-      if(Array.isArray(x.chapters)){const c=x.chapters.filter(y=>y?.chapterRenderer).map(y=>fromChapter(y.chapterRenderer));if(c.length)lists.push(c);}
-      if(x.macroMarkersListRenderer?.contents){const c=x.macroMarkersListRenderer.contents.filter(y=>y?.macroMarkersListItemRenderer).map(y=>fromMacro(y.macroMarkersListItemRenderer));if(c.length)lists.push(c);}
-      // Inspect renderer data only; do not walk DOM nodes.
-      for(const k of Object.keys(x)){const y=x[k];if(y&&typeof y==='object'&&!y.nodeType)stack.push(y);}
+  const clean=s=>String(s??'').trim().replace(/\s+/g,' ');
+  const norm=arr=>{if(!Array.isArray(arr)||arr.length<2)return [];const out=arr.map(x=>({start:Number(x?.chapterRenderer?.timeRangeStartMillis??NaN)/1000,title:clean(text(x?.chapterRenderer?.title))}));return out.every((x,i)=>Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&x.title&&(i===0?x.start===0:x.start>out[i-1].start))?out:[];};
+  const diag={playerID:playerID||null,flexID:flexID||null,candidates:[],dom:null,activeTitle:null,activeIndex:null};
+  const titleEl=p.querySelector?.('.ytp-chapter-title-content');
+  const activeTitle=clean(titleEl?.textContent);diag.activeTitle=activeTitle||null;
+  // Read only actual player's chapter containers, not panels, recommendations or transcripts.
+  // Geometry is an approximate cross-check; native metadata supplies exact timestamps.
+  let dom=null;
+  try {
+    const containers=[...(p.querySelectorAll?.('.ytp-chapters-container')||[])];
+    for(const container of containers){
+      const es=[...(container.querySelectorAll?.('.ytp-chapter-hover-container')||[])];
+      if(es.length<1)continue;
+      const r=es.map(e=>e.getBoundingClientRect());
+      if(r.some(x=>!Number.isFinite(x.left)||!Number.isFinite(x.right)||x.right<=x.left))continue;
+      const left=r[0].left,span=r[r.length-1].right-left;
+      if(span<100||r.some((x,i)=>i>0&&(x.left<r[i-1].right-1||x.left-r[i-1].right>Math.max(12,span*.03)||Math.abs(x.top-r[0].top)>4)))continue;
+      const parent=container.getBoundingClientRect?.();
+      if(parent?.width>0&&(span/parent.width<.85||span/parent.width>1.1))continue;
+      dom={span,fractions:r.map(x=>(x.left-left)/span)};break;
     }
-    diagnostics.roots.push({name,nodes:count,candidates:lists.length});
-    for(const list of lists)if(accept(list,name))break;
+  }catch(e){diag.geometryError=String(e);}
+  diag.dom=dom?{count:dom.fractions.length,starts:dom.fractions.map(f=>Math.round(f*v.duration*100)/100)}:null;
+  const indexAt=(arr,t)=>{let i=0;while(i+1<arr.length&&arr[i+1].start<=t)i++;return i;};
+  const candidates=[];
+  function collect(root,name){
+    if(!root||typeof root!=='object')return;
+    const overlay=root.playerOverlays?.playerOverlayRenderer;
+    const decorated=overlay?.decoratedPlayerBarRenderer?.decoratedPlayerBarRenderer||overlay?.decoratedPlayerBarRenderer;
+    const bar=decorated?.playerBar;
+    for(const renderer of [bar?.multiMarkersPlayerBarRenderer,bar?.chapterMarkersRenderer]){
+      for(const marker of Array.isArray(renderer?.markersMap)?renderer.markersMap:[]){
+        if(!['DESCRIPTION_CHAPTERS','AUTO_CHAPTERS'].includes(marker?.key))continue;
+        const chapters=norm(marker.value?.chapters);if(chapters.length)candidates.push({chapters,source:`${name}:${marker.key}`,key:marker.key});
+      }
+    }
   }
-  // SPA watch data is preferred to initial HTML data, which may refer to an earlier video.
   try{
-    const wd=flexy?.data;const response=wd?.response||wd?.watchNextResponse;
-    const responseID=wd?.playerResponse?.videoDetails?.videoId||response?.currentVideoEndpoint?.watchEndpoint?.videoId;
-    if(responseID===id||(flexID===id&&!responseID))scan(response,'watch-data');
-    const initial=window.ytInitialData;const initialID=initial?.currentVideoEndpoint?.watchEndpoint?.videoId||window.ytInitialPlayerResponse?.videoDetails?.videoId;
-    if(initialID===id)scan(initial,'player-response');
-  }catch(e){diagnostics.scanError=String(e);}
-  if(!chapters.length){
-    const els=[...document.querySelectorAll('ytd-macro-markers-list-item-renderer')];diagnostics.panelItems=els.length;
-    const out=els.filter(e=>{const panel=e.closest?.('ytd-engagement-panel-section-list-renderer');const target=panel?.getAttribute('target-id');return !target||/chapter|macro-marker/i.test(target);}).map(e=>{
-      const item=e.data?.macroMarkersListItemRenderer||e.data;
-      const parsed=fromMacro(item);
-      return {start:Number.isFinite(parsed.start)?parsed.start:parseTime(e.querySelector('#time')?.textContent??e.querySelector('#time-description')?.textContent),title:parsed.title||e.querySelector('#title')?.textContent};
-    });accept(out,'chapter-panel');
+    const wd=flexy?.data;
+    for(const response of [wd?.response,wd?.watchNextResponse]){
+      const rid=response?.currentVideoEndpoint?.watchEndpoint?.videoId;
+      const wid=wd?.playerResponse?.videoDetails?.videoId;
+      if((rid||wid||flexID)===id&&(!rid||rid===id)&&(!wid||wid===id))collect(response,'watch-data');
+    }
+    const initial=window.ytInitialData;
+    const iid=initial?.currentVideoEndpoint?.watchEndpoint?.videoId;
+    const ipid=window.ytInitialPlayerResponse?.videoDetails?.videoId;
+    // On SPA navigation, never pair initial data with a conflicting ID.
+    if((iid||ipid)===id&&(!iid||iid===id)&&(!ipid||ipid===id))collect(initial,'initial-data');
+  }catch(e){diag.scanError=String(e);}
+  // A visible active label may update slightly before/after currentTime at a boundary.
+  const titleMatches=(arr)=>!activeTitle||[-2,0,2].some(delta=>clean(arr[indexAt(arr,Math.max(0,v.currentTime+delta))]?.title)===activeTitle);
+  const geometryMatches=(arr)=>!dom||(arr.length===dom.fractions.length&&arr.every((x,i)=>Math.abs(x.start/v.duration-dom.fractions[i])<=Math.max(.008,4/dom.span)));
+  candidates.sort((a,b)=>(a.source.startsWith('watch-data')?0:2)+(a.key==='DESCRIPTION_CHAPTERS'?0:1)-((b.source.startsWith('watch-data')?0:2)+(b.key==='DESCRIPTION_CHAPTERS'?0:1)));
+  let chosen=null;
+  for(const c of candidates){const geometryOK=geometryMatches(c.chapters),titleOK=titleMatches(c.chapters);diag.candidates.push({source:c.source,count:c.chapters.length,starts:c.chapters.map(x=>x.start),titles:c.chapters.map(x=>x.title),geometryOK,titleOK});if(!chosen&&geometryOK&&titleOK)chosen=c;}
+  let chapters=chosen?.chapters||[],source=chosen?.source||'none',approximate=false;
+  // If no trustworthy metadata matches, reproduce the visible geometry without inventing titles.
+  // All unknown titles remain blank. Never import unrelated key moments or description timestamps.
+  if(!chosen&&dom&&dom.fractions.length>=2){
+    approximate=true;source='player-dom-approximate';chapters=dom.fractions.map(f=>({start:f*v.duration,title:''}));
+    const i=indexAt(chapters,v.currentTime);if(activeTitle)chapters[i].title=activeTitle;
   }
-  if(!chapters.length){
-    const desc=document.querySelector('ytd-watch-metadata #description-inline-expander, ytd-watch-metadata #description, #description-inline-expander');
-    const raw=desc?.innerText||desc?.textContent||'';const lines=raw.split(/\r?\n/);diagnostics.descriptionLines=lines.length;
-    const out=[];for(const l of lines){const m=l.match(/^\s*(?:\(?)(\d{1,3}:\d{2}(?::\d{2})?)(?:\)?)\s*[-–—:|]?\s+(.+?)\s*$/);if(m)out.push({start:parseTime(m[1]),title:m[2]});}
-    if(!accept(out,'description-text')){const links=[];for(const a of desc?.querySelectorAll('a[href]')||[]){const start=parseTime(a.textContent);if(!Number.isFinite(start))continue;let title='';for(let n=a.nextSibling;n;n=n.nextSibling){if(n.nodeName==='BR')break;title+=n.textContent||'';if(title.includes('\n'))break;}links.push({start,title:title.split('\n')[0].trim().replace(/^[-–—: ]+/,'')});}accept(links,'description-links');}
-  }
-  return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,rate:v.playbackRate,chapters,source,diagnostics});
+  if(chapters.length)diag.activeIndex=indexAt(chapters,v.currentTime);
+  return JSON.stringify({active:true,id,time:v.currentTime,duration:v.duration,paused:v.paused,rate:v.playbackRate,chapters,source,approximate,diagnostics:diag});
 })()

@@ -1,24 +1,36 @@
-const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/strict');
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
 const code=fs.readFileSync(require('node:path').join(__dirname,'../src/state.js'),'utf8');
 const video={duration:300,currentTime:42,paused:false,playbackRate:1};
-const player={classList:{contains:()=>false}};
-const entries=[['0:00','Intro'],['1:15','Second'],['3:00','Third']].map(([time,title])=>({querySelector:s=>({textContent:s==='#time'?time:title})}));
-function run({hostname='www.youtube.com',pathname='/watch',v=video,p=player,els=entries,data={},response={},flexy=null,desc=null}={}){
- return JSON.parse(vm.runInNewContext(code,{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=abc`},window:{ytInitialPlayerResponse:response,ytInitialData:data},document:{querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:s.includes('description')?desc:null,querySelectorAll:()=>els}}));
+const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({chapterRenderer:{timeRangeStartMillis:String(start*1000),title:{simpleText:title}}}))}});
+const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
+const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
+const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null}={}){
+ const span=1000;
+ const container=fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
+ const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),querySelector:()=>({textContent:activeTitle}),querySelectorAll:()=>container?[container]:[]};
+ return JSON.parse(vm.runInNewContext(code,{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=abc`},window:{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data},document:{querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
-assert.equal(run().active,true);assert.equal(run().chapters[1].start,75);assert.equal(run().source,'chapter-panel');
-assert.equal(run({pathname:'/'}).active,false);assert.equal(run({hostname:'example.com'}).active,false);assert.equal(run({v:{...video,duration:Infinity}}).active,false);assert.equal(run({p:{classList:{contains:()=>true}}}).active,false);assert.equal(run({els:[]}).chapters.length,0);assert.equal(run({flexy:{getAttribute:()=> 'other'}}).active,false);
-const chapters=[0,120].map(t=>({chapterRenderer:{timeRangeStartMillis:String(t*1000),title:{simpleText:'chapter '+t}}}));
-const data={playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:[{value:{chapters}}]}}}}}}};
-assert.equal(run({data,response:{videoDetails:{videoId:'abc'}}}).source,'player-response');
-assert.equal(run({data,response:{videoDetails:{videoId:'stale'}}}).source,'chapter-panel');
-console.log('PASS: 10 assertions for active video, chapter parsing, stale navigation, ad/live exclusions and fallback');
-
-const macro={engagementPanels:[{engagementPanelSectionListRenderer:{content:{macroMarkersListRenderer:{contents:[0,90,180].map(t=>({macroMarkersListItemRenderer:{title:{runs:[{text:'Part '+t}]},onTap:{watchEndpoint:{startTimeSeconds:t}}}}))}}}}]};
-assert.equal(run({els:[],data:macro,response:{videoDetails:{videoId:'abc'}}}).chapters[1].start,90);
-assert.equal(run({els:[],data:macro,response:{videoDetails:{videoId:'stale'}}}).chapters.length,0);
-assert.equal(run({els:[],flexy:{getAttribute:()=> 'abc',data:{response:macro,playerResponse:{videoDetails:{videoId:'abc'}}}}}).source,'watch-data');
-assert.equal(run({els:[],desc:{innerText:'0:00 Intro\n1:30 - Middle\n3:00 End'}}).source,'description-text');
-assert.equal(run({els:[],desc:{innerText:'0:00 Intro\n1:30 - Middle\n3:00 End'}}).chapters[1].title,'Middle');
-assert.equal(run({p:{...player,getVideoData:()=>({video_id:'stale'})}}).active,false);
-console.log('PASS: 6 additional assertions for nested chapter data, SPA, description and stale video ID');
+assert.equal(run().active,true);
+assert.equal(run({pathname:'/'}).active,false);
+assert.equal(run({hostname:'example.com'}).active,false);
+assert.equal(run({v:{...video,duration:Infinity}}).active,false);
+assert.equal(run({ad:true}).active,false);
+assert.equal(run({playerID:'other'}).active,false);
+assert.equal(run({flexy:{getAttribute:()=> 'other'}}).active,false);
+assert.equal(run({data:overlay([auto,manual])}).source,'initial-data:DESCRIPTION_CHAPTERS');
+assert.equal(run({data:overlay([auto,manual]),activeTitle:'1부',fractions:[0,.4,.8]}).chapters[1].start,120);
+assert.equal(run({data:overlay([manual,auto]),activeTitle:'열대',fractions:[0,.1,70/300,200/300]}).source,'initial-data:AUTO_CHAPTERS');
+assert.equal(run({data:overlay([manual]),activeTitle:'wrong',fractions:[0,.4,.8]}).source,'player-dom-approximate');
+assert.equal(run({data:overlay([auto]),activeTitle:'1부',fractions:[0,.4,.8]}).chapters.length,3);
+assert.deepEqual(run({data:overlay([auto]),activeTitle:'1부',fractions:[0,.4,.8]}).chapters.map(x=>x.title),['1부','','']);
+assert.equal(run({data:overlay([auto]),activeTitle:'1부',fractions:[0,.4,.8]}).approximate,true);
+assert.equal(run({data:overlay([mark('KEY_MOMENTS',[[0,'wrong'],[10,'wrong']])])}).chapters.length,0);
+assert.equal(run({data:{engagementPanels:[{macroMarkersListRenderer:{contents:[{macroMarkersListItemRenderer:{title:'wrong'}}]}}]}}).chapters.length,0);
+assert.equal(run({data:overlay([manual]),initialID:'old'}).chapters.length,0);
+assert.equal(run({data:overlay([manual],{currentVideoEndpoint:{watchEndpoint:{videoId:'old'}}})}).chapters.length,0);
+assert.equal(run({data:overlay([auto]),flexy:{getAttribute:()=> 'abc',data:{response:overlay([manual]),playerResponse:{videoDetails:{videoId:'abc'}}}}}).source,'watch-data:DESCRIPTION_CHAPTERS');
+assert.equal(run({data:overlay([manual]),v:{...video,currentTime:119.5},activeTitle:'2부',fractions:[0,.4,.8]}).source,'initial-data:DESCRIPTION_CHAPTERS');
+assert.equal(run({data:overlay([manual]),fractions:[0]}).chapters.length,0);
+assert.equal(run({data:overlay([mark('DESCRIPTION_CHAPTERS',[[0,'a'],[0,'b']])])}).chapters.length,0);
+console.log('PASS: 22 assertions for video identity, strict markers, competing chapter sets, geometry, current title, boundary transition, approximate fallback and irrelevant marker exclusion');
