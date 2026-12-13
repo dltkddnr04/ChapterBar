@@ -590,6 +590,10 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 @property(strong) dispatch_queue_t queue;
 @end
 @implementation Delegate
+- (NSString *)versionLabel {
+    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    return version.length?[NSString stringWithFormat:@"ChapterBar v%@",version]:@"ChapterBar";
+}
 - (void)updateStatusMenu {
     // enabled is the user's auto-display preference, not the unreliable cached
     // private modal visibility. Keep explicit recovery available while enabled.
@@ -602,7 +606,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 - (void)updateStatusIcon {
     NSStatusBarButton *button=self.status.button;
-    NSString *label=self.enabled?@"ChapterBar — On":@"ChapterBar — Off";
+    NSString *label=[NSString stringWithFormat:@"%@ — %@",[self versionLabel],self.enabled?@"On":@"Off"];
     button.title=@"";button.imagePosition=NSImageOnly;
     button.image=chapterBarStatusImage(self.enabled);
     button.toolTip=label;button.accessibilityLabel=label;
@@ -674,6 +678,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     NSLog(@"panel budget: %.1f (empty escape=%d)",panel.widthBudget,self.emptyEscapeConfigured);
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];[self updateStatusIcon];
     NSMenu *menu=[NSMenu new];menu.delegate=self;
+    NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
+    versionItem.enabled=NO;[menu addItem:versionItem];[menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
     self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 다시 열기" action:@selector(manual:) keyEquivalent:@""];
