@@ -21,6 +21,20 @@ Example video: [3Blue1Brown — Attention in transformers, step-by-step](https:/
 
 Requires a Mac with a Touch Bar and Safari.
 
+### One-command install and update (recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dltkddnr04/ChapterBar/main/install.sh -o /tmp/chapterbar-install.sh && bash /tmp/chapterbar-install.sh
+```
+
+Downloads the latest official release, verifies SHA-256 and the code signature, stops the old app, replaces it and launches it. Rerun the same command to update. No Homebrew or sudo is required. Installs to `/Applications`, or `~/Applications` for a fresh install when the system folder is not writable.
+
+The app is not notarized. Quarantine removal applies only to ChapterBar and requires explicit consent. Safari developer settings and macOS Automation permission must be approved by the user; the installer guides you. If already configured, use `bash /tmp/chapterbar-install.sh --skip-setup` to skip the guidance.
+
+[Review installer source](install.sh)
+
+### Manual install
+
 > [!IMPORTANT]
 > Complete the initial setup below for the app to work.
 
