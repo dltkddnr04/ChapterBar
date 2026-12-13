@@ -86,18 +86,28 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(d),fmt(d)];
     CGFloat timeWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
     double frameNow=CACurrentMediaTime();
-    if(self.heatImage){
-        // The browser rasterizes the actual SVG at its original aspect ratio.
-        // Only scale it to fit the timeline: no contour reconstruction.
-        [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-    }
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
+    if(self.heatImage){
+        // Keep the calibrated full-video raster on its original time axis.
+        // Clip its visible area to exactly the same segments as the progress bar.
+        NSBezierPath *mask=[NSBezierPath bezierPath];
+        for(NSUInteger i=0;i<cs.count;i++){
+            double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
+            TBSegment seg=tb_segment(x,span,d,a,b,i+1==cs.count);
+            if(seg.width>0)[mask appendBezierPathWithRect:NSMakeRect(seg.left,y+7,seg.width,11)];
+        }
+        [NSGraphicsContext saveGraphicsState];
+        [mask addClip];
+        [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        [NSGraphicsContext restoreGraphicsState];
+    }
     NSString *activeChapter=@""; CGFloat activeCenter=x+span*time/d; NSUInteger currentChapter=NSNotFound;
     id activeIndex=self.state[@"diagnostics"][@"activeIndex"];
     BOOL hasChapterIndex=[activeIndex isKindOfClass:NSNumber.class] && [self.state[@"chapters"] count]>0;
     for(NSUInteger i=0;i<cs.count;i++){
         NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        CGFloat left=x+span*a/d, width=MAX(0,span*(b-a)/d-(i+1<cs.count?2:0));if(width<=0)width=0.5;
+        TBSegment seg=tb_segment(x,span,d,a,b,i+1==cs.count);
+        CGFloat left=seg.left,width=seg.width;
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
         double filled=MIN(width,MAX(0,span*(time-a)/d)); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
         BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
@@ -121,7 +131,8 @@ static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return 
     }else if(before.phase!=TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_OUT){self.otherChapterTitle=activeChapter;}
     for(NSUInteger i=0;i<cs.count;i++){
         double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        CGFloat left=x+span*a/d,width=MAX(0,span*(b-a)/d-(i+1<cs.count?2:0));
+        TBSegment seg=tb_segment(x,span,d,a,b,i+1==cs.count);
+        CGFloat left=seg.left,width=seg.width;
         double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
         if(width<=8||alpha<=0)continue;
         NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";

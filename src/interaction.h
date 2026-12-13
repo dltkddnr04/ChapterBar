@@ -16,6 +16,17 @@ static inline TBPanelLayout tb_panel_layout(double width){
 }
 static inline double tb_axis_left(void){return 3.0;}
 static inline double tb_axis_span(double width){return fmax(1,width-7.0);}
+// A common geometry for heatmap mask, progress fill and chapter labels.
+// Keep the continuous time axis unchanged; reserve up to 2pt at each
+// internal boundary, but do not erase or overlap very short chapters.
+typedef struct { double left,width; } TBSegment;
+static inline TBSegment tb_segment(double x,double span,double duration,double a,double b,bool last){
+    if(duration<=0||span<=0)return (TBSegment){x,0};
+    double lo=tb_clamp(a/duration,0,1),hi=tb_clamp(b/duration,lo,1);
+    double raw=span*(hi-lo);
+    double gap=last?0:fmin(2,fmax(0,raw-0.5));
+    return (TBSegment){x+span*lo,fmax(0,raw-gap)};
+}
 static inline double tb_time(double x,double width,double duration){return tb_clamp((x-tb_axis_left())/tb_axis_span(width),0,1)*duration;}
 static inline bool tb_dragged(double origin,double x,bool already){return already||fabs(x-origin)>=5;}
 static inline double tb_target(double t,bool dragged,const double *starts,unsigned long count){if(dragged||!count)return t;for(unsigned long i=count;i>0;i--)if(t>=starts[i-1])return starts[i-1];return starts[0];}
