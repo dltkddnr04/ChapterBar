@@ -6,7 +6,7 @@
 
 Safari의 YouTube를 위한 macOS Touch Bar 앱. 챕터 탐색, 다시보기 히트맵, 재생 제어를 지원합니다.
 
-![ChapterBar 실제 Touch Bar 화면](assets/touch-bar-preview.webp)
+![ChapterBar 실제 Touch Bar 화면](assets/touch-bar-preview-v0.1.26.webp)
 
 <details>
 <summary>Safari 재생 화면 보기</summary>
