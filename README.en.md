@@ -6,6 +6,17 @@
 
 A native macOS Touch Bar utility for YouTube in Safari, with chapter navigation, replay heatmaps, and playback controls.
 
+![ChapterBar on a real Touch Bar](assets/touch-bar-preview.webp)
+
+<details>
+<summary>View Safari playback</summary>
+
+![YouTube in Safari at 19:23](assets/safari-preview.webp)
+
+Example video: [3Blue1Brown — Attention in transformers, step-by-step](https://www.youtube.com/watch?v=eMlx5fFNoYc) (19:23).
+
+</details>
+
 ## Install
 
 Requires a Mac with a Touch Bar and Safari.
