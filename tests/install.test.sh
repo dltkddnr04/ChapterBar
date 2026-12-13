@@ -5,6 +5,7 @@ source ./install.sh
 [[ "$(release_tag "$repo/releases/tag/v0.1.29")" == v0.1.29 ]]
 ! release_tag 'https://example.com/releases/tag/v0.1.29'
 ! release_tag "$repo/releases/tag/not-a-version"
+! release_tag "$repo/releases/tag/nested/v0.1.29"
 ! release_tag "$repo/releases/tag/v0.1.29?bad=1"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

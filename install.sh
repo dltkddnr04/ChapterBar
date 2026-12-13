@@ -8,7 +8,7 @@ die(){ say "Error / 오류: $*" >&2; exit 1; }
 release_tag(){
     local tag
     [[ "$1" == "$repo/releases/tag/"* ]] || return 1
-    tag=$(basename "$1")
+    tag=${1#"$repo/releases/tag/"}
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
     printf '%s\n' "$tag"
 }
@@ -36,13 +36,13 @@ main(){
     [[ "$(uname -s)" == Darwin ]] || die "macOS required."
     [[ "$(id -u)" != 0 ]] || die "Run as your normal user, not with sudo."
     local tag url version bundle dest
-    old_moved=0; finished=0
+    finished=0
     work=$(mktemp -d)
     stage=; backup=; app=
     cleanup(){
         local rc=$?
         trap - EXIT
-        if [[ "$finished" == 0 && "$old_moved" == 1 && ! -e "$app" && -e "$backup" ]]; then
+        if [[ "$finished" == 0 && -n "$backup" && ! -e "$app" && -e "$backup" ]]; then
             mv "$backup" "$app" || say "Restore manually / 수동 복구: $backup -> $app" >&2
         fi
         if [[ -n "$stage" && -d "$stage" ]]; then
@@ -56,7 +56,7 @@ main(){
         rm -rf "$work"
         exit "$rc"
     }
-    # EXIT trap must run while main's local variables still exist.
+    # Cleanup state is global so error exits can restore the previous bundle.
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -119,7 +119,7 @@ main(){
         done
         if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then die "ChapterBar is still running. Quit it and rerun."; fi
     fi
-    if [[ -e "$app" ]]; then mv "$app" "$backup"; old_moved=1; fi
+    if [[ -e "$app" ]]; then mv "$app" "$backup"; fi
     mv "$stage/ChapterBar.app" "$app"
     if ! codesign --verify --deep --strict "$app"; then
         mv "$app" "$stage/failed.app"
