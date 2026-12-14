@@ -1,9 +1,10 @@
 // Installed once in the selected main-world document by Apple Events.
 ((command) => {
-  if(window.__chapterBarLivePageV3)return;
+  if(window.__chapterBarLivePageV4)return;
+  if(window.__chapterBarLivePageV3&&!window.__chapterBarLivePageV3.dispose)return;
   if(window.__chapterBarLivePageV2&&!window.__chapterBarLivePageV2.dispose)return;
   window.__chapterBarLivePageV2?.dispose?.();
-  const doc=window.__chapterBarLivePageV3={last:null,lastMeta:null,video:null,dirty:true,raf:0,lastFrame:0,lastSync:0,waiting:false};
+  const doc=window.__chapterBarLivePageV4={last:null,lastMeta:null,video:null,dirty:true,raf:0,lastFrame:0,lastSync:0,waiting:false};
   const token=()=>window.__chapterBarDocumentToken;
   const post=(m)=>{if(token())window.postMessage({chapterbar:'toExtension',message:{...m,documentToken:token()}},location.origin);};
   const focused=()=>document.visibilityState==='visible'&&document.hasFocus();
@@ -15,7 +16,7 @@
     if((playerID&&playerID!==id)||(flexID&&flexID!==id))return null;
     const b=window.__chapterBarBrowserScrubV1;
     if(doc.video!==v){doc.video=v;doc.waiting=false;}
-    const position=b?.id===id&&b.video===v&&b.position?b.position():{scrubbing:false,scrubSettling:false,scrubTime:null};
+    const position=b?.id===id&&b.video===v&&b.position?b.position():{scrubbing:false,scrubSettling:false,scrubTime:null,scrubSource:'media-clock'};
     if(position.scrubTime!==null)position.scrubTime=Math.max(0,Math.min(v.duration,position.scrubTime));
     return {id,active:true,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,rate:v.playbackRate,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!doc.waiting&&!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),fullscreenTarget:fullScreen()};
   }
@@ -26,8 +27,8 @@
     if(!previous||previous.id!==s.id||previous.duration!==s.duration||previous.fullscreenTarget!==s.fullscreenTarget||!doc.lastMeta){
       doc.dirty=true;metadata(true);return;
     }
-    const changed=force||!previous||['paused','rate','seeking','scrubbing','scrubSettling','scrubTime','advancing'].some(k=>s[k]!==previous[k]);
-    if(changed||now-doc.lastSync>=1000){
+    const changed=force||!previous||['paused','rate','seeking','scrubbing','scrubSettling','scrubTime','scrubSource','advancing'].some(k=>s[k]!==previous[k]);
+    if(changed||now-doc.lastSync>=250){
       post({type:'state',...s});doc.last=s;doc.lastSync=now;
     }
   }
@@ -44,36 +45,37 @@
       doc.dirty=false;
     }catch{}
   }
-  const mediaEvents=['play','pause','ratechange','seeking','seeked','durationchange','loadedmetadata','ended','emptied','waiting','stalled','playing','canplay'];
+  const mediaEvents=['play','pause','ratechange','seeking','seeked','durationchange','loadedmetadata','ended','emptied','waiting','stalled','playing','timeupdate'];
   function onMedia(e){
     if(e.target!==document.querySelector('video.html5-main-video'))return;
     if(['durationchange','loadedmetadata','emptied'].includes(e.type))doc.dirty=true;
     if(doc.video!==e.target){doc.video=e.target;doc.waiting=false;}
     if(e.type==='waiting'||e.type==='stalled')doc.waiting=true;
-    if(e.type==='playing'||e.type==='canplay')doc.waiting=false;
+    if(e.type==='playing')doc.waiting=false;
+    // Coalesce intermediate media and pointer events into one frame.
+    if(e.type==='timeupdate'){emit();return;}
     emit(true);
     scheduleFrame();
   }
   for(const name of mediaEvents)document.addEventListener(name,onMedia,true);
   function frame(now){
     doc.raf=0;
-    if(now-doc.lastFrame>=1000/60-0.5){emit();doc.lastFrame=now;}
+    // RequestAnimationFrame already paces the browser's visual updates.
+    if(now-doc.lastFrame>=1000/60-1){emit();doc.lastFrame=now;}
     scheduleFrame();
   }
   function scheduleFrame(){const b=window.__chapterBarBrowserScrubV1;if((b?.active||b?.settle)&&!doc.raf)doc.raf=requestAnimationFrame(frame);}
   function pointer(){
-    // Tracker is installed before these listeners. Let it consume the event.
-    queueMicrotask(()=>{
-      emit();
-      scheduleFrame();
-    });
+    // Native player handlers must finish before reading their preview clock.
+    // Only one animation callback may publish intermediate coordinates.
+    if(!doc.raf)doc.raf=requestAnimationFrame(frame);
   }
   for(const name of ['pointerdown','pointermove','pointerup','pointercancel','mousedown','mousemove','mouseup'])window.addEventListener(name,pointer,true);
   for(const name of ['fullscreenchange','webkitfullscreenchange','visibilitychange','yt-navigate-finish'])document.addEventListener(name,()=>{doc.dirty=true;emit(true);},true);
   for(const name of ['focus','blur','pagehide'])window.addEventListener(name,()=>emit(true),true);
-  // Keep normal playback anchored once per second. Metadata fallback is only
+  // Keep normal playback anchored four times per second. Metadata fallback is only
   // a recovery path for undocumented YouTube DOM changes.
-  setInterval(()=>{emit();if(doc.dirty)metadata();},1000);
+  setInterval(()=>{emit();if(doc.dirty)metadata();},250);
   setInterval(()=>metadata(),5000);
   window.addEventListener('message',e=>{
     if(e.source!==window||e.origin!==location.origin||e.data?.chapterbar!=='toPage')return;

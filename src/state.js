@@ -16,12 +16,12 @@
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
   // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&browser.version!==3){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
+  if(browser&&browser.version!==4){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={version:3,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    browser={version:4,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
     const b=browser;
     const clock=()=>Date.now();
-    const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;};
+    const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
     const current=()=>{
       if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return null;
       const id=new URL(location.href).searchParams.get('v'),player=document.querySelector('#movie_player'),video=document.querySelector('video.html5-main-video');
@@ -56,10 +56,39 @@
       if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0||!Number.isFinite(e.clientX))return false;
       b.time=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*b.video.duration;return true;
     };
+    // The pointer's x-coordinate is only a fallback: chapter gaps and
+    // YouTube fine-scrubbing can use a different mapping from the visible bar.
+    const slider=()=>{
+      const bar=validBar(b.bar)?b.bar:b.player?.querySelector?.('.ytp-progress-bar');
+      const min=bar?.getAttribute?.('aria-valuemin'),max=bar?.getAttribute?.('aria-valuemax'),now=bar?.getAttribute?.('aria-valuenow');
+      if(min==null||max==null||now==null||min===''||max===''||now==='')return null;
+      const a=Number(min),z=Number(max),t=Number(now);
+      if(![a,z,t].every(Number.isFinite)||a!==0||Math.abs(z-b.video.duration)>Math.max(1,b.video.duration*.001)||t<a||t>z)return null;
+      return Math.max(0,Math.min(b.video.duration,t));
+    };
+    const tooltip=()=>{
+      const el=b.player?.querySelector?.('.ytp-tooltip.ytp-preview .ytp-tooltip-text, .ytp-tooltip.ytp-preview .ytp-tooltip-progress-bar-pill-time-stamp');
+      if(!el||!el.getClientRects?.().length)return null;
+      // Only parse a standalone clock, never a title, count, or localized prose.
+      const str=String(el.textContent||'').trim();
+      if(!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(str))return null;
+      const parts=str.split(':').map(Number);if(parts.slice(1).some(x=>x>=60))return null;
+      const t=parts.reduce((a,x)=>a*60+x,0);
+      return t>=0&&t<=b.video.duration+.5?Math.min(t,b.video.duration):null;
+    };
+    const preview=()=>{
+      const actual=b.video.currentTime,value=slider(),tip=tooltip();
+      // Prefer YouTube's own preview clock. An ARIA slider still reporting the
+      // pre-drag position is not evidence of a new scrub target.
+      if(tip!==null)return {time:tip,source:'preview-clock'};
+      if(value!==null&&(b.initialSlider===null||Math.abs(value-b.initialSlider)>.01||Math.abs(value-b.time)<=1))return {time:value,source:'player-slider'};
+      if(Number.isFinite(actual)&&(b.video.seeking||Math.abs(actual-b.initialMedia)>.5))return {time:actual,source:'media-clock'};
+      return {time:b.time,source:'pointer-fallback'};
+    };
     const kind=e=>e.type?.startsWith('pointer')?'pointer':'mouse';
     const matches=e=>b.active&&b.kind===kind(e)&&(b.kind==='mouse'||e.pointerId===b.pointer);
     const begin=(e,bar)=>{
-      b.settle=null;b.bar=bar;if(!sample(e)){stop();return;}
+      b.settle=null;b.preview=null;b.bar=bar;b.initialMedia=b.video.currentTime;b.initialSlider=slider();if(!sample(e)){stop();return;}
       const native=window.__chapterBarNativeScrubV1;
       if(native)native.release(true);
       b.kind=kind(e);b.pointer=b.kind==='pointer'?e.pointerId:0;b.active=true;
@@ -88,24 +117,32 @@
     const up=e=>{
       if(e.isTrusted!==true||!matches(e))return;
       if(e.type==='pointercancel'){stop();return;}
-      sample(e);
-      const target=b.time,at=clock();
+      // Do not resample mouse-up: the player may already have changed its
+      // geometry or switched out of fine scrubbing. Never pin that estimate.
+      const last=b.preview||preview(),actual=b.video.currentTime,at=clock();
       stop();
-      // The pointer release precedes the player's media seek. Keep the exact
-      // release position until seeked or a confirmed settled media sample.
-      b.settle={target,at,seeked:false};
+      b.settle={last,actual,at,seeked:false};
     };
     const seeked=e=>{if(b.settle&&e.target===b.video)b.settle.seeked=true;};
     b.position=()=>{
-      if(b.active)return {scrubbing:true,scrubSettling:false,scrubTime:b.time};
+      if(b.active){
+        b.preview=preview();
+        return {scrubbing:true,scrubSettling:false,scrubTime:b.preview.time,scrubSource:b.preview.source};
+      }
       const s=b.settle;
       if(s){
         const age=clock()-s.at,video=b.video;
-        if(!video||age>=1500||(age>=80&&!video.seeking&&(s.seeked||Math.abs(video.currentTime-s.target)<=.25))){
-          b.settle=null;
-        }else return {scrubbing:false,scrubSettling:true,scrubTime:s.target};
+        // Switch to the real media clock as soon as the seek starts, and
+        // disable extrapolation while it settles. Never retain a guessed
+        // release coordinate for a long timeout.
+        if(!video||age>=350||s.seeked&&!video.seeking){b.settle=null;}
+        else {
+          const actual=video.currentTime;
+          const actualKnown=video.seeking||Math.abs(actual-s.actual)>.15||Math.abs(actual-s.last.time)<=.25;
+          return {scrubbing:false,scrubSettling:true,scrubTime:actualKnown||age>=120?actual:s.last.time,scrubSource:actualKnown||age>=120?'media-clock':'last-preview'};
+        }
       }
-      return {scrubbing:false,scrubSettling:false,scrubTime:null};
+      return {scrubbing:false,scrubSettling:false,scrubTime:null,scrubSource:'media-clock'};
     };
     const fullscreen=()=>{b.fullscreenAt=clock();bind(current());if(b.active)b.bar=null;};
     // Blur can interrupt the down/up sequence during fullscreen transition.
@@ -121,7 +158,7 @@
     window.__chapterBarBrowserScrubV1=b;
   }
   if(browser)browser.bind({id,player:p,video:v});
-  const position=browser?.position?.()||{scrubbing:false,scrubSettling:false,scrubTime:null};
+  const position=browser?.position?.()||{scrubbing:false,scrubSettling:false,scrubTime:null,scrubSource:'media-clock'};
   if(position.scrubTime!==null)position.scrubTime=Math.max(0,Math.min(v.duration,position.scrubTime));
   // Fast path: preserve verified chapter metadata and raster identity; update
   // only the live fields. Full scans still run periodically and on identity changes.

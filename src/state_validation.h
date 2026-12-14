@@ -18,6 +18,7 @@ static inline BOOL tb_valid_state(id payload) {
     if(s[@"scrubbing"]&&!tb_finite_number(s[@"scrubbing"]))return NO;
     if(s[@"scrubSettling"]&&!tb_finite_number(s[@"scrubSettling"]))return NO;
     if(s[@"advancing"]&&!tb_finite_number(s[@"advancing"]))return NO;
+    if(s[@"scrubSource"]&&![s[@"scrubSource"] isKindOfClass:NSString.class])return NO;
     if(([s[@"scrubbing"] boolValue]||[s[@"scrubSettling"] boolValue])&&(!tb_finite_number(s[@"scrubTime"])||[s[@"scrubTime"] doubleValue]<0||[s[@"scrubTime"] doubleValue]>d))return NO;
     if(![s[@"chapters"] isKindOfClass:NSArray.class]||![s[@"diagnostics"] isKindOfClass:NSDictionary.class])return NO;
     double previous=-1;

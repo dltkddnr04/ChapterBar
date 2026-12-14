@@ -234,6 +234,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         self.heatImage=data?[[NSImage alloc] initWithData:data]:nil;
         self.heatImageKey=self.heatImage&&token.length?token:nil;
     }
+    NSString *oldSource=self.state[@"scrubSource"],*newSource=obj[@"scrubSource"];
+    if(([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue])&&![oldSource isEqual:newSource])NSLog(@"scrub source=%@ preview=%@ actual=%@",newSource,obj[@"scrubTime"],obj[@"time"]);
     self.state=obj;self.received=now;self.needsDisplay=YES;
 }
 - (NSSize)intrinsicContentSize { return NSMakeSize(555,30); }
@@ -248,7 +250,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
     BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
     BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
-    double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],CACurrentMediaTime()-self.received,paused,seeking);time=tb_clamp(time,0,d);
+    double elapsed=CACurrentMediaTime()-self.received;
+    // A delayed or missing live update must not extrapolate far ahead of the media clock.
+    if(self.state[@"advancing"])elapsed=fmin(elapsed,.25);
+    double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking);time=tb_clamp(time,0,d);
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
     // The time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
@@ -967,7 +972,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSMutableDictionary *state=[type isEqual:@"snapshot"]?[message mutableCopy]:[self.timeline.state mutableCopy];
     if([type isEqual:@"state"]){
         if(![message[@"id"] isEqual:state[@"id"]]||![message[@"duration"] isEqual:state[@"duration"]])return;
-        for(NSString *key in @[@"time",@"paused",@"rate",@"seeking",@"scrubbing",@"scrubSettling",@"scrubTime",@"advancing",@"fullscreenTarget"])if(message[key])state[key]=message[key];else if([key isEqual:@"scrubSettling"]||[key isEqual:@"advancing"])[state removeObjectForKey:key];
+        for(NSString *key in @[@"time",@"paused",@"rate",@"seeking",@"scrubbing",@"scrubSettling",@"scrubTime",@"scrubSource",@"advancing",@"fullscreenTarget"])if(message[key])state[key]=message[key];else if([key isEqual:@"scrubSettling"]||[key isEqual:@"advancing"])[state removeObjectForKey:key];
     }
     if(!tb_valid_state(state)||![state[@"documentToken"] isEqual:self.liveDocument])return;
     self.lastLiveState=CACurrentMediaTime();self.targetUncertain=NO;

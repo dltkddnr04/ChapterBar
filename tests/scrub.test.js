@@ -6,16 +6,16 @@ function eventTarget(obj={}){
   return Object.assign(obj,{addEventListener(k,fn){if(!events.has(k))events.set(k,new Set());events.get(k).add(fn);},removeEventListener(k,fn){events.get(k)?.delete(fn);},emit(k,e={}){for(const fn of [...(events.get(k)||[])])fn({...e,type:k});}});
 }
 function setup(paused=false){
-  const seeks=[],events=[],timers=new Map();let n=0,held=false,scans=0,now=10000;
+  const seeks=[],events=[],timers=new Map();let n=0,held=false,scans=0,now=10000,sliderValue=null,tipValue=null;
   const v={duration:300,currentTime:42,paused,ended:false,playbackRate:1,pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();}};
   const window=eventTarget({PointerEvent:function(){}});
-  let bar={getBoundingClientRect:()=>({left:100,top:50,width:600,height:10,right:700}),contains:x=>x===bar,dispatchEvent(e){
+  let bar={getBoundingClientRect:()=>({left:100,top:50,width:600,height:10,right:700}),contains:x=>x===bar,getAttribute:k=>sliderValue===null?null:({'aria-valuemin':'0','aria-valuemax':'300','aria-valuenow':String(sliderValue)}[k]??null),dispatchEvent(e){
     events.push(e);window.emit(e.type,{...e,target:{closest:()=>bar}});
     if(e.type==='mousedown'){held=true;v.pause();}
     if(e.type==='mouseup'&&held){held=false;v.currentTime=(e.clientX-100)/2;}
     return true;
   }};
-  let p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:s=>s==='.ytp-progress-bar'?bar:null,querySelectorAll:()=>{scans++;return [];}};
+  let p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:s=>s==='.ytp-progress-bar'?bar:s.startsWith('.ytp-tooltip')&&tipValue!==null?{textContent:tipValue,getClientRects:()=>[{}]}:null,querySelectorAll:()=>{scans++;return [];}};
   const document=eventTarget({visibilityState:'visible',elementFromPoint:()=>bar,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:null});
   const location={hostname:'www.youtube.com',pathname:'/watch',href:'https://www.youtube.com/watch?v=abc'};
   class MouseEvent{constructor(type,init){Object.assign(this,init,{type,isTrusted:false});}}
@@ -24,7 +24,7 @@ function setup(paused=false){
   const poll=(fast=false)=>JSON.parse(vm.runInContext(state.replace('/*CHAPTERBAR_FAST*/ false',String(fast)),ctx));
   const send=(op,t=0,g='g')=>execute(op,'abc',t,g);
   const event=(x,extra={})=>({button:0,buttons:1,isPrimary:true,isTrusted:true,pointerId:1,pointerType:'mouse',clientX:x,target:{closest:()=>bar},...extra});
-  return {v,get p(){return p;},window,document,location,send,poll,event,seeks,events,timers,scans:()=>scans,advance(ms){now+=ms;},replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
+  return {v,get p(){return p;},window,document,location,send,poll,event,seeks,events,timers,scans:()=>scans,setSlider(t){sliderValue=t;},setTip(t){tipValue=t;},advance(ms){now+=ms;},replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
 }
 let a=setup();a.poll();
 assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.v.paused,true);
@@ -71,11 +71,18 @@ a.window.emit('pointercancel',a.event(400));assert.equal(a.poll().scrubbing,fals
 // Release while YouTube still exposes the old media time.
 a=setup();a.poll();a.window.emit('pointerdown',a.event(200));
 a.window.emit('pointermove',a.event(500));a.window.emit('pointerup',a.event(600));
-let released=a.poll(true);assert.equal(released.scrubbing,false);assert.equal(released.scrubSettling,true);assert.equal(released.scrubTime,250);assert.equal(released.time,42);
-a.advance(100);a.v.seeking=true;assert.equal(a.poll(true).scrubSettling,true);
+let released=a.poll(true);assert.equal(released.scrubbing,false);assert.equal(released.scrubSettling,true);assert.equal(released.scrubTime,200);assert.equal(released.time,42);
+a.advance(100);a.v.seeking=true;a.v.currentTime=230;assert.equal(a.poll(true).scrubSettling,true);assert.equal(a.poll(true).scrubTime,230);
 a.v.currentTime=250;a.v.seeking=false;a.document.emit('seeked',{target:a.v});assert.equal(a.poll(true).scrubSettling,false);
-a=setup();a.poll();a.window.emit('pointerdown',a.event(400));a.window.emit('pointerup',a.event(400));a.advance(1600);
+a=setup();a.poll();a.window.emit('pointerdown',a.event(400));a.window.emit('pointerup',a.event(400));a.advance(400);
 assert.equal(a.poll(true).scrubSettling,false);
 a=setup();a.poll();a.window.emit('pointerdown',a.event(400));a.window.emit('pointercancel',a.event(400));assert.equal(a.poll(true).scrubSettling,false);
 a.v.readyState=2;assert.equal(a.poll(true).advancing,false);a.v.readyState=4;assert.equal(a.poll(true).advancing,true);
-console.log('PASS: native gesture, full screen, release hold, buffering and authoritative seek completion');
+// The actual YouTube preview can differ significantly from pointer geometry.
+a=setup();a.setSlider(42);a.poll();a.window.emit('pointerdown',a.event(600));
+a.setSlider(110);assert.equal(a.poll(true).scrubTime,110);assert.equal(a.poll(true).scrubSource,'player-slider');
+a.setTip('1:30');a.window.emit('pointermove',a.event(650));assert.equal(a.poll(true).scrubTime,90);
+a.window.emit('pointerup',a.event(700));assert.equal(a.poll(true).scrubTime,90);
+a.advance(130);a.v.currentTime=91;a.v.seeking=true;assert.equal(a.poll(true).scrubTime,91);
+a.v.seeking=false;a.document.emit('seeked',{target:a.v});assert.equal(a.poll(true).scrubSettling,false);
+console.log('PASS: actual preview clock, slider, no mouse-up overshoot, bounded settling and authoritative seek');
