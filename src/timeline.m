@@ -52,8 +52,14 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @end
 @implementation Timeline
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
-- (void)setFrameSize:(NSSize)size{[super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
+- (void)setFrameSize:(NSSize)size{if(!NSEqualSizes(size,self.frame.size)&&self.displayMode!=CB_MODE_TIMELINE&&(self.dragging||self.carouselTracking))[self cancelInput];[super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty{} // parent is only the input surface
+- (void)setDisplayMode:(CBDisplayMode)mode {
+    mode=cb_display_mode(mode);if(_displayMode==mode)return;
+    [self cancelInput];[self stopTimeFadeTimer];_displayMode=mode;
+    [self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];
+    self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+}
 
 - (instancetype)initWithFrame:(NSRect)frame {
     if((self=[super initWithFrame:frame])){
@@ -95,13 +101,13 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    [super viewDidMoveToWindow];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
-    [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
+    [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
     self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
@@ -110,7 +116,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     double now=CACurrentMediaTime();
     NSDictionary *oldState=self.state;NSImage *oldHeat=self.heatImage;
     if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
-    else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];}
+    else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];[self resetModeLayout];}
+    else if(self.displayMode==CB_MODE_CAROUSEL&&self.carouselTracking&&![self.state[@"chapters"] isEqual:obj[@"chapters"]]){[self cancelInput];[self resetModeLayout];}
     if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]){[self clearPending];}
@@ -151,6 +158,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 }
 - (void)drawStatic {
     [[NSColor blackColor] setFill];NSRectFill(self.bounds);
+    if(self.displayMode!=CB_MODE_TIMELINE)return;
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue],x=tb_axis_left(),span=tb_axis_span(w),y=11;
     if(w<8||d<=0)return;
     [self prepareGeometry];
@@ -169,7 +177,15 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     CGFloat width=ceil([title sizeWithAttributes:attributes].width)+2;
     [self.titleWidths setObject:@(width) forKey:title];return width;
 }
+- (double)displayTimeAt:(double)now {
+    double d=[self.state[@"duration"] doubleValue];
+    BOOL external=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
+    BOOL paused=[self.state[@"paused"] boolValue],seeking=[self.state[@"seeking"] boolValue]||external||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
+    double elapsed=now-self.received;if(self.state[@"advancing"])elapsed=fmin(elapsed,.25);
+    return tb_clamp(external?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
+}
 - (void)drawDynamic {
+    if(self.displayMode!=CB_MODE_TIMELINE){[self drawAlternateMode];return;}
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
     [[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
     static NSDictionary *white,*dim,*clock;static NSParagraphStyle *bottomStyle;static dispatch_once_t once;

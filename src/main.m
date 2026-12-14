@@ -85,6 +85,12 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.modeMenuItem.title=self.enabled?@"순정 Touch Bar로 돌아가기":@"ChapterBar 활성화";
     self.modeMenuItem.action=self.enabled?@selector(returnToSystem:):@selector(toggle:);
     self.reopenMenuItem.hidden=!self.enabled;
+    for(NSMenuItem *item in self.displayModeMenu.itemArray)item.state=item.tag==self.timeline.displayMode?NSControlStateValueOn:NSControlStateValueOff;
+}
+- (void)chooseDisplayMode:(NSMenuItem *)sender {
+    self.timeline.displayMode=cb_display_mode(sender.tag);
+    [NSUserDefaults.standardUserDefaults setInteger:self.timeline.displayMode forKey:@"displayModeV1"];
+    [self updateStatusMenu];
 }
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     if(menu==self.status.menu){[self.timeline expireTouchLearning];[self updateStatusMenu];}
@@ -109,6 +115,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.combinedJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"combined" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     if(!self.stateJS.length||!self.scrubJS.length||!self.combinedJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
     self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    self.timeline.displayMode=cb_display_mode([NSUserDefaults.standardUserDefaults integerForKey:@"displayModeV1"]);
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t,NSString *gesture){[weakSelf send:op time:t gesture:gesture];};
     self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];
@@ -175,6 +182,14 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
     self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];
     NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];
+    NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:@"표시 모드" action:NULL keyEquivalent:@""];
+    self.displayModeMenu=[[NSMenu alloc] initWithTitle:@"표시 모드"];
+    NSArray *modeNames=@[@"타임라인",@"와이드",@"챕터 캐러셀"];
+    for(NSInteger i=0;i<(NSInteger)modeNames.count;i++){
+        NSMenuItem *choice=[[NSMenuItem alloc] initWithTitle:modeNames[i] action:@selector(chooseDisplayMode:) keyEquivalent:@""];
+        choice.target=self;choice.tag=i;[self.displayModeMenu addItem:choice];
+    }
+    display.submenu=self.displayModeMenu;[menu addItem:display];
     NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:@"터치 학습 초기화" action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[menu addItem:resetTouch];[menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];

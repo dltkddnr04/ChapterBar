@@ -1,0 +1,33 @@
+#include "../src/display_modes.h"
+#include <assert.h>
+#include <stdio.h>
+int main(void){
+    assert(cb_display_mode(-1)==CB_MODE_TIMELINE&&cb_display_mode(3)==CB_MODE_TIMELINE);
+    assert(cb_display_mode(1)==CB_MODE_WIDE&&cb_display_mode(2)==CB_MODE_CAROUSEL);
+    for(int w=0;w<=700;w+=7)for(int clock=0;clock<=200;clock+=13)for(int title=0;title<=800;title+=17){
+        CBWideLayout l=cb_wide_layout(w,clock,cb_wide_title_target(w,clock,title));
+        assert(l.titleWidth>=0&&l.trackWidth>=0&&l.clockWidth>=0);
+        assert(l.trackX+l.trackWidth<=l.clockX+1e-8);
+        assert(l.titleWidth<=l.trackX+1e-8);
+        assert(l.clockX+l.clockWidth<=w+1e-8);
+        if(cb_wide_available(w,clock)>=56)assert(l.trackWidth>=50-1e-8);
+    }
+    for(int v=0;v<700;v+=3)for(int l=0;l<1000;l+=7)for(int c=0;c<=l;c+=19){
+        double x=cb_carousel_center(v,l,c);
+        if(l<=v)assert(fabs(x-(v-l)*.5)<1e-8);
+        else assert(x<=0&&x>=v-l);
+    }
+    assert(cb_carousel_center(200,500,20)==0);
+    assert(cb_carousel_center(200,500,480)==-300);
+    assert(cb_carousel_center(200,500,250)==-150);
+    CBModeMotion m={0};cb_motion_target(&m,100,0,.38,false);
+    cb_motion_target(&m,200,1,.38,false);
+    assert(cb_motion_value(m,1)==100&&cb_motion_active(m,1.1));
+    double at=cb_motion_value(m,1.2);cb_motion_target(&m,40,1.2,.38,false);
+    assert(fabs(cb_motion_value(m,1.2)-at)<1e-8&&cb_motion_value(m,2)==40);
+    assert(!cb_motion_active(m,2));
+    CBCardGeometry cards[]={{0,40},{46,54},{106,30}};
+    assert(cb_card_at(cards,3,39)==0&&cb_card_at(cards,3,43)==-1&&cb_card_at(cards,3,46)==1);
+    assert(cb_card_progress(12,10,20)==.2&&cb_card_progress(30,10,20)==1&&cb_card_progress(0,10,20)==0);
+    puts("PASS: display mode defaults, wide minimum track, bounded carousel, continuous retarget and card hit testing");return 0;
+}

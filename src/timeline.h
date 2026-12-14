@@ -3,7 +3,18 @@
 #import <Cocoa/Cocoa.h>
 #import "adaptive_touch.h"
 #import "request_state.h"
+#import "display_modes.h"
 @interface Timeline : NSView
+@property CBDisplayMode displayMode;
+@property CBModeMotion wideMotion,carouselMotion;
+@property NSRect modeTrackRect,modeInputRect,carouselViewport;
+@property(copy) NSArray *carouselChapters;
+@property(copy) NSData *carouselGeometry;
+@property double carouselLength,carouselCachedWidth,carouselOffset,carouselOriginX,carouselOriginOffset,carouselBrowseUntil;
+@property NSInteger carouselActive;
+@property BOOL carouselTracking,carouselMoved;
+@property(copy) NSString *carouselVideoID,*carouselDocumentToken;
+@property(strong) NSCache<NSString *,NSNumber *> *modeTitleWidths;
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
 @property(copy) NSString *heatImageKey;
@@ -38,9 +49,24 @@
 - (void)stopTimeFadeTimer;
 - (void)drawStatic;
 - (void)drawDynamic;
+- (void)updateTimeFadeTimer:(BOOL)needed;
+- (double)displayTimeAt:(double)now;
+- (void)setDisplayMode:(CBDisplayMode)displayMode;
 @property(strong) NSView *staticView,*dynamicView;
 @end
+@interface Timeline (DisplayModes)
+- (void)resetModeLayout;
+- (void)drawAlternateMode;
+- (void)updateAlternateLayoutAt:(double)now time:(double)time;
+- (BOOL)beginCarouselAt:(CGFloat)x;
+- (void)moveCarouselTo:(CGFloat)x;
+- (void)endCarouselAt:(CGFloat)x;
+- (void)cancelCarouselInput;
+@end
 @interface Timeline (Input)
+- (void)beginX:(CGFloat)x;
+- (void)updateDragX:(CGFloat)x;
+- (void)endX:(CGFloat)x at:(double)timestamp;
 - (void)sendScrubPreview;
 - (void)persistTouchModel;
 - (void)resetTouchLearning;

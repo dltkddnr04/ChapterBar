@@ -14,6 +14,7 @@
 @property NSUInteger commandEpoch, presentationEpoch;
 @property(strong) NSCustomTouchBarItem *tray;
 @property(strong) NSStatusItem *status;
+@property(strong) NSMenu *displayModeMenu;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
 @property BOOL updating;
 @property(copy) NSString *playbackRequest;

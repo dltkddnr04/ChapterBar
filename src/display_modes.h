@@ -1,0 +1,56 @@
+#ifndef CB_DISPLAY_MODES_H
+#define CB_DISPLAY_MODES_H
+#include <stdbool.h>
+#include <math.h>
+#include <stddef.h>
+typedef enum { CB_MODE_TIMELINE=0, CB_MODE_WIDE=1, CB_MODE_CAROUSEL=2 } CBDisplayMode;
+static inline CBDisplayMode cb_display_mode(long value){return value>=0&&value<=2?(CBDisplayMode)value:CB_MODE_TIMELINE;}
+static inline double cb_mode_clamp(double v,double lo,double hi){return fmax(lo,fmin(hi,v));}
+typedef struct { double titleX,titleWidth,trackX,trackWidth,clockX,clockWidth; } CBWideLayout;
+static inline double cb_wide_available(double width,double clockWidth){
+    return fmax(0,width-fmin(width,fmax(0,clockWidth))-6);
+}
+static inline double cb_wide_title_target(double width,double clockWidth,double natural){
+    double available=cb_wide_available(width,clockWidth);
+    double cap=fmax(0,fmin(available*.55,available-56));
+    return cb_mode_clamp(natural,0,cap);
+}
+static inline CBWideLayout cb_wide_layout(double width,double clockWidth,double titleWidth){
+    width=fmax(0,width);clockWidth=cb_mode_clamp(clockWidth,0,width);
+    double available=cb_wide_available(width,clockWidth);
+    titleWidth=cb_mode_clamp(titleWidth,0,cb_wide_title_target(width,clockWidth,available));
+    double gap=titleWidth>0?fmin(6,titleWidth):0;
+    return (CBWideLayout){0,titleWidth,titleWidth+gap,fmax(0,available-titleWidth-gap),width-clockWidth,clockWidth};
+}
+static inline double cb_carousel_offset(double viewport,double length,double ideal){
+    viewport=fmax(0,viewport);length=fmax(0,length);
+    return length<=viewport?(viewport-length)*.5:cb_mode_clamp(ideal,viewport-length,0);
+}
+static inline double cb_carousel_center(double viewport,double length,double cardCenter){
+    return cb_carousel_offset(viewport,length,viewport*.5-cardCenter);
+}
+typedef struct { double from,to,start,duration; bool valid; } CBModeMotion;
+static inline double cb_motion_value(CBModeMotion m,double now){
+    if(!m.valid)return 0;
+    double u=m.duration>0?cb_mode_clamp((now-m.start)/m.duration,0,1):1;
+    double ease=u*u*(3-2*u);
+    return m.from+(m.to-m.from)*ease;
+}
+static inline bool cb_motion_active(CBModeMotion m,double now){
+    return m.valid&&fabs(m.to-m.from)>.01&&now<m.start+m.duration;
+}
+static inline void cb_motion_target(CBModeMotion *m,double target,double now,double duration,bool instant){
+    if(!m->valid||instant){*m=(CBModeMotion){target,target,now,0,true};return;}
+    if(fabs(m->to-target)<=.01)return;
+    double value=cb_motion_value(*m,now);
+    *m=(CBModeMotion){value,target,now,duration,true};
+}
+typedef struct {double left,width;} CBCardGeometry;
+static inline long cb_card_at(const CBCardGeometry *cards,size_t n,double position){
+    for(size_t i=0;i<n;i++)if(position>=cards[i].left&&position<cards[i].left+cards[i].width)return (long)i;
+    return -1;
+}
+static inline double cb_card_progress(double time,double start,double end){
+    return end>start?cb_mode_clamp((time-start)/(end-start),0,1):0;
+}
+#endif
