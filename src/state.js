@@ -12,41 +12,94 @@
     delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__touchBarHeatCache;delete window.__chapterBarStateSnapshot;
     window.__touchBarVideoSession={id,duration:v.duration};
   }
-  // Track actual pointer capture on the progress bar; hover alone never owns playback.
+  // A document-scoped tracker survives fullscreen player/bar replacement.
+  // Install both pointer and mouse capture: Safari fullscreen can deliver a
+  // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&(browser.id!==id||browser.player!==p||browser.video!==v)){
-    browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;
-  }
+  if(browser&&browser.version!==2){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={id,player:p,video:v,active:false,time:0,pointer:null,bar:null};
-    const b=browser, usePointer=typeof window.PointerEvent==='function';
-    const downName=usePointer?'pointerdown':'mousedown',moveName=usePointer?'pointermove':'mousemove',upName=usePointer?'pointerup':'mouseup';
-    const stop=()=>{b.active=false;b.pointer=null;b.bar=null;};
-    const sample=e=>{
-      const r=b.bar?.getBoundingClientRect?.();
-      if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0||!Number.isFinite(e.clientX))return false;
-      b.time=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*v.duration;return true;
+    browser={version:2,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    const b=browser;
+    const clock=()=>Date.now();
+    const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;};
+    const current=()=>{
+      if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return null;
+      const id=new URL(location.href).searchParams.get('v'),player=document.querySelector('#movie_player'),video=document.querySelector('video.html5-main-video');
+      if(!id||!player||!video||player.classList.contains('ad-showing')||!Number.isFinite(video.duration)||video.duration<=0)return null;
+      const playerID=player.getVideoData?.()?.video_id,flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');
+      if((playerID&&playerID!==id)||(flexID&&flexID!==id))return null;
+      return {id,player,video};
     };
-    const down=e=>{
-      if(e.isTrusted===false||e.button!==0||e.isPrimary===false||b.active)return;
-      const bar=e.target?.closest?.('.ytp-progress-bar');
-      if(!bar||!p.contains(bar)||document.querySelector('#movie_player')!==p||document.querySelector('video.html5-main-video')!==v||p.classList.contains('ad-showing')||new URL(location.href).searchParams.get('v')!==id)return;
+    const bind=target=>{
+      if(!target){stop();return false;}
+      if(b.id!==target.id||b.video!==target.video)stop();
+      if(b.player!==target.player&&b.active)b.bar=null;
+      Object.assign(b,target);return true;
+    };
+    const validBar=bar=>bar&&b.player?.contains(bar);
+    const barAt=e=>{
+      const candidates=[e.target,...(e.composedPath?.()||[])];
+      for(const el of candidates){
+        const bar=el?.closest?.('.ytp-progress-bar');
+        if(validBar(bar))return bar;
+      }
+      if(Number.isFinite(e.clientX)&&Number.isFinite(e.clientY)){
+        const bar=document.elementFromPoint?.(e.clientX,e.clientY)?.closest?.('.ytp-progress-bar');
+        if(validBar(bar))return bar;
+      }
+      return null;
+    };
+    const sample=e=>{
+      if(!validBar(b.bar))b.bar=barAt(e)||b.player?.querySelector?.('.ytp-progress-bar');
+      if(!validBar(b.bar))return false;
+      const r=b.bar.getBoundingClientRect?.();
+      if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0||!Number.isFinite(e.clientX))return false;
+      b.time=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*b.video.duration;return true;
+    };
+    const kind=e=>e.type?.startsWith('pointer')?'pointer':'mouse';
+    const matches=e=>b.active&&b.kind===kind(e)&&(b.kind==='mouse'||e.pointerId===b.pointer);
+    const begin=(e,bar)=>{
       b.bar=bar;if(!sample(e)){stop();return;}
       const native=window.__chapterBarNativeScrubV1;
       if(native)native.release(true);
-      b.pointer=usePointer?e.pointerId:0;b.active=true;
+      b.kind=kind(e);b.pointer=b.kind==='pointer'?e.pointerId:0;b.active=true;
     };
-    const matches=e=>e.isTrusted!==false&&b.active&&(!usePointer||e.pointerId===b.pointer);
-    const move=e=>{if(!matches(e))return;if(e.buttons===0&&e.pointerType!=='touch'){stop();return;}sample(e);};
-    const up=e=>{if(matches(e))stop();};
-    const visibility=()=>{if(document.visibilityState==='hidden')stop();};
-    window.addEventListener(downName,down,true);window.addEventListener(moveName,move,true);window.addEventListener(upName,up,true);
-    if(usePointer)window.addEventListener('pointercancel',up,true);
-    window.addEventListener('blur',stop,true);window.addEventListener('pagehide',stop,true);
-    document.addEventListener('visibilitychange',visibility,true);
-    b.dispose=()=>{stop();window.removeEventListener(downName,down,true);window.removeEventListener(moveName,move,true);window.removeEventListener(upName,up,true);if(usePointer)window.removeEventListener('pointercancel',up,true);window.removeEventListener('blur',stop,true);window.removeEventListener('pagehide',stop,true);document.removeEventListener('visibilitychange',visibility,true);};
+    const down=e=>{
+      if(e.isTrusted!==true||e.button!==0||e.isPrimary===false||!bind(current())||b.active)return;
+      const bar=barAt(e);if(bar)begin(e,bar);
+    };
+    const move=e=>{
+      if(e.isTrusted!==true||e.isPrimary===false||!bind(current()))return;
+      if(b.active){
+        if(!matches(e))return;
+        if(e.buttons===0&&e.pointerType!=='touch'){stop();return;}
+        sample(e);return;
+      }
+      // A fullscreen transition can swallow the first down. Recover only from
+      // a held primary button and positive progress-bar/scrubbing evidence.
+      if(!(e.buttons&1))return;
+      const bar=barAt(e);
+      const playerScrubbing=b.player.classList.contains('ytp-scrubbing');
+      if(playerScrubbing||(bar&&clock()-b.fullscreenAt<2000)){
+        const targetBar=bar||b.player.querySelector?.('.ytp-progress-bar');
+        if(validBar(targetBar))begin(e,targetBar);
+      }
+    };
+    const up=e=>{if(e.isTrusted===true&&matches(e))stop();};
+    const fullscreen=()=>{b.fullscreenAt=clock();bind(current());if(b.active)b.bar=null;};
+    // Blur can interrupt the down/up sequence during fullscreen transition.
+    // Clear ownership and let the next held move recover it.
+    const blur=()=>{stop();};
+    const visibility=()=>{if(document.visibilityState==='hidden')stop();else b.fullscreenAt=clock();};
+    const handlers=[['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',up],['mousedown',down],['mousemove',move],['mouseup',up],['blur',blur],['pagehide',stop]];
+    for(const [name,fn] of handlers)window.addEventListener(name,fn,true);
+    const docHandlers=[['visibilitychange',visibility],['fullscreenchange',fullscreen],['webkitfullscreenchange',fullscreen],['webkitbeginfullscreen',fullscreen],['webkitendfullscreen',fullscreen]];
+    for(const [name,fn] of docHandlers)document.addEventListener(name,fn,true);
+    b.bind=bind;
+    b.dispose=()=>{stop();for(const [name,fn] of handlers)window.removeEventListener(name,fn,true);for(const [name,fn] of docHandlers)document.removeEventListener(name,fn,true);};
     window.__chapterBarBrowserScrubV1=b;
   }
+  if(browser)browser.bind({id,player:p,video:v});
   const scrubbing=!!browser?.active;
   const scrubTime=scrubbing?Math.max(0,Math.min(v.duration,browser.time)):null;
   // Fast path: preserve verified chapter metadata and raster identity; update

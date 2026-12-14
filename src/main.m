@@ -644,7 +644,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS,*scrubJS;
-@property double lastPollAt,lastFullPollAt,scrubPollLatency;
+@property double lastPollAt,lastFullPollAt,scrubPollLatency,targetUncertainSince;
+@property BOOL targetUncertain;
 @property BOOL presented, polling, enabled, busy;
 @property BOOL emptyEscapeConfigured;
 @property double reopenNotBefore, bridgeRetryAt;
@@ -875,7 +876,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
 - (void)invalidatePresentation {
-    self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.scrubPollLatency=0;
+    self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.scrubPollLatency=0;self.targetUncertain=NO;self.targetUncertainSince=0;
     [self.timeline clearState];self.lastStateKey=nil;
     [self hide];[self updatePlaybackButton];
 }
@@ -906,7 +907,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
     BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue];
-    if(pollNow-self.lastPollAt<(browserScrub?tb_scrub_poll_interval(self.scrubPollLatency):.20))return;
+    if(pollNow-self.lastPollAt<(self.targetUncertain?.05:browserScrub?tb_scrub_poll_interval(self.scrubPollLatency):.20))return;
     BOOL fast=browserScrub&&pollNow-self.lastFullPollAt<.50;
     self.lastPollAt=pollNow;if(!fast)self.lastFullPollAt=pollNow;
     NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
@@ -926,7 +927,23 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                 self.scrubPollLatency=self.scrubPollLatency>0?.75*self.scrubPollLatency+.25*latency:latency;
             }
             [self recordBridgeResult:failed];
-            if(!self.enabled||![self safariFront]||!tb_valid_state(obj)){[self invalidatePresentation];return;}
+            if(!self.enabled||![self safariFront]){[self invalidatePresentation];return;}
+            // During fullscreen Space changes Safari may briefly return no
+            // focused document. Retain the last display for a bounded grace
+            // period, but block all commands until identity is verified again.
+            if(!failed&&!result.length&&self.timeline.state){
+                if(!self.targetUncertain){
+                    self.targetUncertain=YES;self.targetUncertainSince=CACurrentMediaTime();
+                    self.presentationEpoch++;self.pendingCommand=nil;
+                    [self.timeline cancelInput];[self.timeline clearPending];
+                    [self updatePlaybackButton];
+                }
+                if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
+            }
+            if(!tb_valid_state(obj)){[self invalidatePresentation];return;}
+            BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
+            if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;self.scrubPollLatency=0;}
+            self.targetUncertain=NO;self.targetUncertainSince=0;
             NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
             if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
             if(![self.timeline.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]||![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]])NSLog(@"FULLSCREEN target mode=%@ video=%@",[obj[@"fullscreenTarget"] boolValue]?@"focused-fullscreen":@"selected-tab",obj[@"id"]);
@@ -937,7 +954,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 - (void)togglePlayback:(id)sender {[self send:@"toggle" time:0 gesture:nil];}
 - (void)updatePlaybackButton {
     BOOL active=[self.timeline.state[@"active"] boolValue], paused=[self.timeline.state[@"paused"] boolValue];
-    self.playButton.enabled=active&&!self.busy&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
+    self.playButton.enabled=active&&!self.targetUncertain&&!self.busy&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
     if(!active)return;
     NSImage *image=paused?self.playIcon:self.pauseIcon;
     // Both normal and alternate images agree; the native button's internal
@@ -954,7 +971,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
-    if(self.setupWizard.isRunning)return;
+    if(self.setupWizard.isRunning||self.targetUncertain)return;
     NSString *videoID=self.timeline.state[@"id"],*documentToken=self.timeline.state[@"documentToken"];if(!videoID||!documentToken.length||!self.enabled||![self safariFront]||!isfinite(t))return;
     BOOL preview=[op isEqualToString:@"scrubPreview"], ending=[op isEqualToString:@"scrubEnd"], cancel=[op isEqualToString:@"scrubCancel"];
     BOOL seek=[op isEqualToString:@"seek"]||ending;
@@ -974,7 +991,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
             __block BOOL allowed=NO;
             dispatch_sync(dispatch_get_main_queue(),^{
                 allowed=tb_command_allowed(epoch,self.commandEpoch,presentation,self.presentationEpoch,
-                    self.enabled,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
+                    self.enabled&&!self.targetUncertain,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
                     CACurrentMediaTime()>=self.bridgeRetryAt);
             });
             BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed,documentToken):nil;

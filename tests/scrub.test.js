@@ -3,19 +3,19 @@ const cmd=fs.readFileSync(require('node:path').join(__dirname,'../src/scrub.js')
 const state=fs.readFileSync(require('node:path').join(__dirname,'../src/state.js'),'utf8');
 function eventTarget(obj={}){
   const events=new Map();
-  return Object.assign(obj,{addEventListener(k,fn){if(!events.has(k))events.set(k,new Set());events.get(k).add(fn);},removeEventListener(k,fn){events.get(k)?.delete(fn);},emit(k,e={}){for(const fn of [...(events.get(k)||[])])fn(e);}});
+  return Object.assign(obj,{addEventListener(k,fn){if(!events.has(k))events.set(k,new Set());events.get(k).add(fn);},removeEventListener(k,fn){events.get(k)?.delete(fn);},emit(k,e={}){for(const fn of [...(events.get(k)||[])])fn({...e,type:k});}});
 }
 function setup(paused=false){
   const seeks=[],events=[],timers=new Map();let n=0,held=false,scans=0;
   const v={duration:300,currentTime:42,paused,ended:false,playbackRate:1,pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();}};
   const window=eventTarget({PointerEvent:function(){}});
-  const bar={getBoundingClientRect:()=>({left:100,top:50,width:600,height:10,right:700}),contains:x=>x===bar,dispatchEvent(e){
+  let bar={getBoundingClientRect:()=>({left:100,top:50,width:600,height:10,right:700}),contains:x=>x===bar,dispatchEvent(e){
     events.push(e);window.emit(e.type,{...e,target:{closest:()=>bar}});
     if(e.type==='mousedown'){held=true;v.pause();}
     if(e.type==='mouseup'&&held){held=false;v.currentTime=(e.clientX-100)/2;}
     return true;
   }};
-  const p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:s=>s==='.ytp-progress-bar'?bar:null,querySelectorAll:()=>{scans++;return [];}};
+  let p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:s=>s==='.ytp-progress-bar'?bar:null,querySelectorAll:()=>{scans++;return [];}};
   const document=eventTarget({visibilityState:'visible',elementFromPoint:()=>bar,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:null});
   const location={hostname:'www.youtube.com',pathname:'/watch',href:'https://www.youtube.com/watch?v=abc'};
   class MouseEvent{constructor(type,init){Object.assign(this,init,{type,isTrusted:false});}}
@@ -24,7 +24,7 @@ function setup(paused=false){
   const poll=(fast=false)=>JSON.parse(vm.runInContext(state.replace('/*CHAPTERBAR_FAST*/ false',String(fast)),ctx));
   const send=(op,t=0,g='g')=>execute(op,'abc',t,g);
   const event=(x,extra={})=>({button:0,buttons:1,isPrimary:true,isTrusted:true,pointerId:1,pointerType:'mouse',clientX:x,target:{closest:()=>bar},...extra});
-  return {v,p,window,document,location,send,poll,event,seeks,events,timers,scans:()=>scans,expire(){for(const fn of [...timers.values()])fn();}};
+  return {v,get p(){return p;},window,document,location,send,poll,event,seeks,events,timers,scans:()=>scans,replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
 }
 let a=setup();a.poll();
 assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.v.paused,true);
@@ -49,4 +49,23 @@ a.window.emit('blur');assert.equal(a.poll().scrubbing,false);
 a=setup();a.send('scrubEnd',90);assert.equal(a.v.currentTime,90);assert.deepEqual(a.seeks,[]);
 a.send('seek',120,'');assert.deepEqual(a.seeks,[120]);
 a=setup();a.p.querySelector=()=>null;assert.equal(a.send('scrubPreview',20),'scrub-ui-unavailable');assert.deepEqual(a.seeks,[]);
-console.log('PASS: native progress-bar mouse gesture, no repeated seeks, fast polling, hover rejection, ownership and cleanup');
+// Fullscreen regression: capture the first gesture before the next native poll,
+// even if YouTube replaced the progress bar and player.
+a=setup();a.poll();a.replacePlayer();a.document.emit('fullscreenchange');
+a.window.emit('pointerdown',a.event(450));assert.equal(a.poll().scrubbing,true);assert.equal(a.poll().scrubTime,150);
+a.window.emit('pointerup',a.event(450));assert.equal(a.poll().scrubbing,false);
+// Safari may deliver only mouse events on the first fullscreen gesture.
+a=setup();a.poll();a.document.emit('webkitfullscreenchange');
+a.window.emit('mousedown',a.event(400));assert.equal(a.poll().scrubTime,150);
+a.window.emit('mousemove',a.event(500));assert.equal(a.poll(true).scrubTime,200);
+a.window.emit('mouseup',a.event(500));assert.equal(a.poll().scrubbing,false);
+// Lost down: recover a held move, but never an unpressed hover.
+a=setup();a.poll();a.document.emit('fullscreenchange');
+a.window.emit('pointermove',a.event(500,{buttons:0}));assert.equal(a.poll().scrubbing,false);
+a.window.emit('pointermove',a.event(500));assert.equal(a.poll().scrubbing,true);assert.equal(a.poll().scrubTime,200);
+a.window.emit('pointermove',a.event(500,{buttons:0}));assert.equal(a.poll().scrubbing,false);
+// A first down retargeted to the fullscreen root is recovered through its composed path.
+a=setup();a.poll();a.document.emit('fullscreenchange');const e=a.event(400);
+a.window.emit('pointerdown',{...e,target:{},composedPath:()=>[e.target]});assert.equal(a.poll().scrubTime,150);
+a.window.emit('pointercancel',a.event(400));assert.equal(a.poll().scrubbing,false);
+console.log('PASS: native progress-bar gesture, fast polling, ownership, cleanup and first fullscreen drag');
