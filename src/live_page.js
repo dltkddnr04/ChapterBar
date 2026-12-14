@@ -1,7 +1,9 @@
 // Installed once in the selected main-world document by Apple Events.
 ((command) => {
-  if(window.__chapterBarLivePageV2)return;
-  const doc=window.__chapterBarLivePageV2={last:null,lastMeta:null,video:null,dirty:true,raf:0,lastFrame:0,lastSync:0};
+  if(window.__chapterBarLivePageV3)return;
+  if(window.__chapterBarLivePageV2&&!window.__chapterBarLivePageV2.dispose)return;
+  window.__chapterBarLivePageV2?.dispose?.();
+  const doc=window.__chapterBarLivePageV3={last:null,lastMeta:null,video:null,dirty:true,raf:0,lastFrame:0,lastSync:0,waiting:false};
   const token=()=>window.__chapterBarDocumentToken;
   const post=(m)=>{if(token())window.postMessage({chapterbar:'toExtension',message:{...m,documentToken:token()}},location.origin);};
   const focused=()=>document.visibilityState==='visible'&&document.hasFocus();
@@ -12,8 +14,10 @@
     const playerID=p.getVideoData?.()?.video_id,flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');
     if((playerID&&playerID!==id)||(flexID&&flexID!==id))return null;
     const b=window.__chapterBarBrowserScrubV1;
-    const scrubbing=!!(b?.active&&b.id===id&&b.video===v);
-    return {id,active:true,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,rate:v.playbackRate,paused:!!(v.paused||v.ended),seeking:!!v.seeking,scrubbing,scrubTime:scrubbing?Math.max(0,Math.min(v.duration,b.time)):null,fullscreenTarget:fullScreen()};
+    if(doc.video!==v){doc.video=v;doc.waiting=false;}
+    const position=b?.id===id&&b.video===v&&b.position?b.position():{scrubbing:false,scrubSettling:false,scrubTime:null};
+    if(position.scrubTime!==null)position.scrubTime=Math.max(0,Math.min(v.duration,position.scrubTime));
+    return {id,active:true,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,rate:v.playbackRate,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!doc.waiting&&!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),fullscreenTarget:fullScreen()};
   }
   function emit(force=false){
     const s=read();
@@ -22,14 +26,14 @@
     if(!previous||previous.id!==s.id||previous.duration!==s.duration||previous.fullscreenTarget!==s.fullscreenTarget||!doc.lastMeta){
       doc.dirty=true;metadata(true);return;
     }
-    const changed=force||!previous||['paused','rate','seeking','scrubbing','scrubTime'].some(k=>s[k]!==previous[k]);
+    const changed=force||!previous||['paused','rate','seeking','scrubbing','scrubSettling','scrubTime','advancing'].some(k=>s[k]!==previous[k]);
     if(changed||now-doc.lastSync>=1000){
       post({type:'state',...s});doc.last=s;doc.lastSync=now;
     }
   }
   function metadata(force=false){
     const s=read();if(!s){emit();return;}
-    if(s.scrubbing&&!force)return;
+    if((s.scrubbing||s.scrubSettling)&&!force)return;
     try{
       const full=JSON.parse(window.__chapterBarStateReaderV3('',false));
       if(!full.active||full.id!==s.id)return;
@@ -40,23 +44,28 @@
       doc.dirty=false;
     }catch{}
   }
-  const mediaEvents=['play','pause','ratechange','seeking','seeked','durationchange','loadedmetadata','ended','emptied'];
+  const mediaEvents=['play','pause','ratechange','seeking','seeked','durationchange','loadedmetadata','ended','emptied','waiting','stalled','playing','canplay'];
   function onMedia(e){
     if(e.target!==document.querySelector('video.html5-main-video'))return;
     if(['durationchange','loadedmetadata','emptied'].includes(e.type))doc.dirty=true;
+    if(doc.video!==e.target){doc.video=e.target;doc.waiting=false;}
+    if(e.type==='waiting'||e.type==='stalled')doc.waiting=true;
+    if(e.type==='playing'||e.type==='canplay')doc.waiting=false;
     emit(true);
+    scheduleFrame();
   }
   for(const name of mediaEvents)document.addEventListener(name,onMedia,true);
   function frame(now){
     doc.raf=0;
     if(now-doc.lastFrame>=1000/60-0.5){emit();doc.lastFrame=now;}
-    if(window.__chapterBarBrowserScrubV1?.active)doc.raf=requestAnimationFrame(frame);
+    scheduleFrame();
   }
+  function scheduleFrame(){const b=window.__chapterBarBrowserScrubV1;if((b?.active||b?.settle)&&!doc.raf)doc.raf=requestAnimationFrame(frame);}
   function pointer(){
     // Tracker is installed before these listeners. Let it consume the event.
     queueMicrotask(()=>{
       emit();
-      if(window.__chapterBarBrowserScrubV1?.active&&!doc.raf)doc.raf=requestAnimationFrame(frame);
+      scheduleFrame();
     });
   }
   for(const name of ['pointerdown','pointermove','pointerup','pointercancel','mousedown','mousemove','mouseup'])window.addEventListener(name,pointer,true);

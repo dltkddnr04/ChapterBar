@@ -221,10 +221,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     double now=CACurrentMediaTime();
     if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
     else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];}
-    if([obj[@"scrubbing"] boolValue]){[self cancelInput];[self clearPending];}
+    if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
-        else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
+        else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,0,0,YES)){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
     }
     NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";
     NSString *encoded=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:nil;
@@ -246,8 +246,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     NSDictionary *dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
     if(w<8){[self stopTimeFadeTimer];return;}
     if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
-    BOOL externalScrub=[self.state[@"scrubbing"] boolValue];
-    BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub; double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],CACurrentMediaTime()-self.received,paused,seeking);time=tb_clamp(time,0,d);
+    BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
+    BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
+    double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],CACurrentMediaTime()-self.received,paused,seeking);time=tb_clamp(time,0,d);
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
     // The time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
@@ -966,7 +967,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSMutableDictionary *state=[type isEqual:@"snapshot"]?[message mutableCopy]:[self.timeline.state mutableCopy];
     if([type isEqual:@"state"]){
         if(![message[@"id"] isEqual:state[@"id"]]||![message[@"duration"] isEqual:state[@"duration"]])return;
-        for(NSString *key in @[@"time",@"paused",@"rate",@"seeking",@"scrubbing",@"scrubTime",@"fullscreenTarget"])if(message[key])state[key]=message[key];
+        for(NSString *key in @[@"time",@"paused",@"rate",@"seeking",@"scrubbing",@"scrubSettling",@"scrubTime",@"advancing",@"fullscreenTarget"])if(message[key])state[key]=message[key];else if([key isEqual:@"scrubSettling"]||[key isEqual:@"advancing"])[state removeObjectForKey:key];
     }
     if(!tb_valid_state(state)||![state[@"documentToken"] isEqual:self.liveDocument])return;
     self.lastLiveState=CACurrentMediaTime();self.targetUncertain=NO;
@@ -986,7 +987,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     [self configureLive];
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
-    BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue];
+    BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
     if(pollNow-self.lastPollAt<(self.targetUncertain?.05:browserScrub?tb_scrub_poll_interval(self.scrubPollLatency):self.timeline.state?1.0/30.0:.20))return;
     BOOL fast=self.timeline.state&&!self.targetUncertain&&pollNow-self.lastFullPollAt<(browserScrub||self.timeline.dragging?.50:.20);
     NSString *routeDocument=fast?self.timeline.state[@"documentToken"]:nil;

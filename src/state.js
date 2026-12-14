@@ -16,12 +16,12 @@
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
   // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&browser.version!==2){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
+  if(browser&&browser.version!==3){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={version:2,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    browser={version:3,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
     const b=browser;
     const clock=()=>Date.now();
-    const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;};
+    const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;};
     const current=()=>{
       if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return null;
       const id=new URL(location.href).searchParams.get('v'),player=document.querySelector('#movie_player'),video=document.querySelector('video.html5-main-video');
@@ -59,7 +59,7 @@
     const kind=e=>e.type?.startsWith('pointer')?'pointer':'mouse';
     const matches=e=>b.active&&b.kind===kind(e)&&(b.kind==='mouse'||e.pointerId===b.pointer);
     const begin=(e,bar)=>{
-      b.bar=bar;if(!sample(e)){stop();return;}
+      b.settle=null;b.bar=bar;if(!sample(e)){stop();return;}
       const native=window.__chapterBarNativeScrubV1;
       if(native)native.release(true);
       b.kind=kind(e);b.pointer=b.kind==='pointer'?e.pointerId:0;b.active=true;
@@ -85,7 +85,28 @@
         if(validBar(targetBar))begin(e,targetBar);
       }
     };
-    const up=e=>{if(e.isTrusted===true&&matches(e))stop();};
+    const up=e=>{
+      if(e.isTrusted!==true||!matches(e))return;
+      if(e.type==='pointercancel'){stop();return;}
+      sample(e);
+      const target=b.time,at=clock();
+      stop();
+      // The pointer release precedes the player's media seek. Keep the exact
+      // release position until seeked or a confirmed settled media sample.
+      b.settle={target,at,seeked:false};
+    };
+    const seeked=e=>{if(b.settle&&e.target===b.video)b.settle.seeked=true;};
+    b.position=()=>{
+      if(b.active)return {scrubbing:true,scrubSettling:false,scrubTime:b.time};
+      const s=b.settle;
+      if(s){
+        const age=clock()-s.at,video=b.video;
+        if(!video||age>=1500||(age>=80&&!video.seeking&&(s.seeked||Math.abs(video.currentTime-s.target)<=.25))){
+          b.settle=null;
+        }else return {scrubbing:false,scrubSettling:true,scrubTime:s.target};
+      }
+      return {scrubbing:false,scrubSettling:false,scrubTime:null};
+    };
     const fullscreen=()=>{b.fullscreenAt=clock();bind(current());if(b.active)b.bar=null;};
     // Blur can interrupt the down/up sequence during fullscreen transition.
     // Clear ownership and let the next held move recover it.
@@ -93,18 +114,18 @@
     const visibility=()=>{if(document.visibilityState==='hidden')stop();else b.fullscreenAt=clock();};
     const handlers=[['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',up],['mousedown',down],['mousemove',move],['mouseup',up],['blur',blur],['pagehide',stop]];
     for(const [name,fn] of handlers)window.addEventListener(name,fn,true);
-    const docHandlers=[['visibilitychange',visibility],['fullscreenchange',fullscreen],['webkitfullscreenchange',fullscreen],['webkitbeginfullscreen',fullscreen],['webkitendfullscreen',fullscreen]];
+    const docHandlers=[['seeked',seeked],['visibilitychange',visibility],['fullscreenchange',fullscreen],['webkitfullscreenchange',fullscreen],['webkitbeginfullscreen',fullscreen],['webkitendfullscreen',fullscreen]];
     for(const [name,fn] of docHandlers)document.addEventListener(name,fn,true);
     b.bind=bind;
     b.dispose=()=>{stop();for(const [name,fn] of handlers)window.removeEventListener(name,fn,true);for(const [name,fn] of docHandlers)document.removeEventListener(name,fn,true);};
     window.__chapterBarBrowserScrubV1=b;
   }
   if(browser)browser.bind({id,player:p,video:v});
-  const scrubbing=!!browser?.active;
-  const scrubTime=scrubbing?Math.max(0,Math.min(v.duration,browser.time)):null;
+  const position=browser?.position?.()||{scrubbing:false,scrubSettling:false,scrubTime:null};
+  if(position.scrubTime!==null)position.scrubTime=Math.max(0,Math.min(v.duration,position.scrubTime));
   // Fast path: preserve verified chapter metadata and raster identity; update
   // only the live fields. Full scans still run periodically and on identity changes.
-  const live={time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,scrubbing,scrubTime,rate:v.playbackRate};
+  const live={time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
   const snapshot=window.__chapterBarStateSnapshot;
   if(fast&&snapshot?.id===id&&snapshot.duration===v.duration){
     const result={...snapshot,...live};
