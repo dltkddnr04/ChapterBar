@@ -55,9 +55,21 @@ static id CBDecodeReply(NSString *text){
     [self.timeline acceptState:obj];self.targetState=cb_target_transition(self.targetState,CB_TARGET_ACCEPT);[self updatePlaybackButton];[self show];
 }
 - (void)frontApplicationChanged:(NSNotification *)note {
+    NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
+    BOOL safariActivated=[activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
-        if(![self safariFront])[self invalidatePresentation];
-        else {[self resetBridgeBackoff];[self tick:nil];}
+        if(![self safariFront]){[self invalidatePresentation];return;}
+        if(!self.enabled||self.setupWizard.isRunning)return;
+        if(safariActivated){
+            // Even if activation notifications are delivered after a rapid
+            // switch back, discard the old modal and stale in-flight sample.
+            BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
+            [self invalidatePresentation];
+            if(!hadTarget)[self dismissModal];
+            self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.12);
+            NSLog(@"Safari activated: re-arm Touch Bar presentation");
+        }
+        [self resetBridgeBackoff];[self tick:nil];
     });
 }
 - (void)resetBridgeBackoff {self.bridgeFailures=0;self.bridgeRetryAt=0;}

@@ -11,12 +11,14 @@ static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expecte
         NSData *data=[NSJSONSerialization dataWithJSONObject:@[expectedDocument] options:0 error:nil];
         NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if(!json)return @"'stale'";
-        return [NSString stringWithFormat:@"%@if(!focused||window.__chapterBarDocumentToken!==%@ [0])return 'stale';return (%@);})()",prefix,json,js];
+        return [NSString stringWithFormat:@"%@if((fs&&!focused)||window.__chapterBarDocumentToken!==%@ [0])return 'stale';return (%@);})()",prefix,json,js];
     }
-    return [NSString stringWithFormat:@"%@const raw=(%@);if(raw==='__chapterbar_route_miss__')return raw;const state=JSON.parse(raw);if(state.active){if(!window.__chapterBarDocumentToken)window.__chapterBarDocumentToken=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);state.documentToken=window.__chapterBarDocumentToken;state.fullscreenTarget=fs;}return JSON.stringify(state);})()",prefix,js];
+    return [NSString stringWithFormat:@"%@const raw=(%@);if(raw==='__chapterbar_route_miss__')return raw;const state=JSON.parse(raw);if(state.active){if(!window.__chapterBarDocumentToken)window.__chapterBarDocumentToken=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);state.documentToken=window.__chapterBarDocumentToken;state.fullscreenTarget=fs;state.pageFocused=focused;}return JSON.stringify(state);})()",prefix,js];
 }
 // All bridge calls execute on the same serial queue. Cache only the route;
-// every direct request still checks the document token and current focus.
+// every direct request checks the document token and visibility. Fullscreen
+// routes additionally require document focus; ordinary routes address only
+// Safari's current tab of its front window, not keyboard focus.
 static NSInteger cbFullscreenWindow=0,cbFullscreenTab=0;
 static double cbLastEmptyDiscovery=0;
 NSString *const cbRouteMiss=@"__chapterbar_route_miss__";
@@ -26,7 +28,7 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];if(!json)return cbRouteMiss;
     // The miss sentinel is emitted before the command executes. Never retry
     // an ambiguous Apple Event failure that may have performed a side effect.
-    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||!document.hasFocus()||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==11||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument)];
+    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||(fs&&!document.hasFocus())||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==11||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument)];
     // The ordinary-window raw route is exactly the F4-tested specifier.
     // Do not replay ambiguous errors; only the explicit pre-execution miss
     // sentinel can trigger the legacy route discovery.
@@ -58,12 +60,19 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
     }
     NSString *js=bootstrap();
     if(!js.length){if(failed)*failed=YES;return nil;}
+    NSString *ordinaryCandidate=nil;
     if(!expectedDocument){
-        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||document.visibilityState!=='visible'||!document.hasFocus()||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil)];
+        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||document.visibilityState!=='visible'||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil)];
         NSString *error=nil,*result=CBRaw(ordinary,&error,2.0);
         if(!error&&result.length&&![result isEqualToString:cbRouteMiss]){
             NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id payload=data.length<=4*1024*1024?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-            if([payload isKindOfClass:NSDictionary.class]&&[payload[@"active"] isEqual:@YES]){cbFullscreenWindow=0;cbFullscreenTab=0;cbLastEmptyDiscovery=0;if(failed)*failed=NO;return result;}
+            if([payload isKindOfClass:NSDictionary.class]&&[payload[@"active"] isEqual:@YES]){
+                if([payload[@"pageFocused"] boolValue]){cbFullscreenWindow=0;cbFullscreenTab=0;cbLastEmptyDiscovery=0;if(failed)*failed=NO;return result;}
+                // Safari chrome (or a just-activated window) can own keyboard
+                // focus. A visible selected watch tab is still a valid target.
+                // First give a genuinely focused fullscreen Space precedence.
+                ordinaryCandidate=result;
+            }
         }
         // No selected video: scan for a focused fullscreen tab at most once
         // per second while no previous target is cached. Ordinary tab probes
@@ -71,7 +80,7 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
         if(error&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
         if(!routeDocument.length&&!error){
             double now=NSProcessInfo.processInfo.systemUptime;
-            if(now-cbLastEmptyDiscovery<.8){if(failed)*failed=NO;return @"";}
+            if(now-cbLastEmptyDiscovery<.8){if(failed)*failed=NO;return ordinaryCandidate?:@"";}
             cbLastEmptyDiscovery=now;
         }
     }

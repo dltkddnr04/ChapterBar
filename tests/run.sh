@@ -10,6 +10,7 @@ node --check src/scrub.js
 node tests/scrub.test.js
 node --check src/combined.js
 node tests/combined.test.js
+node tests/safari-focus.test.js
 bash -n build.sh
 bash -n install.sh
 bash tests/install.test.sh

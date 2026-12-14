@@ -44,8 +44,14 @@ static inline double tb_scheduler_interval(TBSessionPhase phase,bool paused,bool
     return 1.0/60.0;
 }
 static inline bool tb_session_can_send(TBSessionPhase phase){return phase==TB_SESSION_IDLE||phase==TB_SESSION_INTERACTIVE;}
+// Retry slowly after the initial activation window, without permanently
+// suppressing recovery after two missed requests or spinning the modal API.
+#define TB_PRESENTATION_RETRY_LIMIT 6u
+static inline double tb_presentation_retry_delay(unsigned attempts){
+    return .65*(1u<<(attempts>4?3:attempts>1?attempts-1:0));
+}
 static inline bool tb_presentation_retry(bool requested,bool attached,bool busy,double elapsed,unsigned attempts){
-    return requested&&!attached&&!busy&&elapsed>=.65&&attempts<2;
+    return requested&&!attached&&!busy&&attempts<TB_PRESENTATION_RETRY_LIMIT&&elapsed>=tb_presentation_retry_delay(attempts);
 }
 // Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
 static inline double tb_bridge_backoff(unsigned int failures){
