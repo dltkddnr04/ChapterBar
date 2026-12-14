@@ -64,8 +64,8 @@ static inline double cb_carousel_card_width(double viewport,double natural){
 }
 // Reveal the title in reading order at a constant point velocity.
 // Hold the first and last positions, then jump directly back to the start.
-#define CB_MARQUEE_SPEED 28.0
-#define CB_MARQUEE_DWELL 1.2
+#define CB_MARQUEE_SPEED 10.0
+#define CB_MARQUEE_DWELL 3.0
 typedef struct {double offset,last,holdUntil;bool atEnd,valid;} CBMarquee;
 static inline double cb_marquee_step(CBMarquee *m,double natural,double width,double now){
     double overflow=fmax(0,natural-width);

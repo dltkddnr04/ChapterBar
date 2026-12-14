@@ -21,27 +21,28 @@ int main(void){
     assert(cb_carousel_card_width(400,20)==42);
     assert(cb_carousel_card_width(400,100)==116);
     for(int w=0;w<=700;w++)assert(cb_carousel_card_width(w,10000)>=0&&cb_carousel_card_width(w,10000)<=w);
+    assert(CB_MARQUEE_SPEED==10.0&&CB_MARQUEE_DWELL==3.0);
     CBMarquee shortText={0},longText={0};
     assert(cb_marquee_step(&shortText,20,100,0)==0&&!shortText.valid);
-    assert(cb_marquee_step(&shortText,156,100,0)==0);
-    assert(cb_marquee_step(&longText,212,100,0)==0);
-    for(int i=1;i<=4;i++){
-        double now=i*.4;
-        double a=cb_marquee_step(&shortText,156,100,now),b=cb_marquee_step(&longText,212,100,now);
+    assert(cb_marquee_step(&shortText,150,100,0)==0);
+    assert(cb_marquee_step(&longText,200,100,0)==0);
+    for(int i=1;i<=32;i++){
+        double now=i*.25;
+        double a=cb_marquee_step(&shortText,150,100,now);
+        double b=cb_marquee_step(&longText,200,100,now);
         assert(fabs(a-b)<1e-8);
+        assert(fabs(a-fmax(0,now-3.0)*10.0)<1e-8);
     }
-    assert(fabs(shortText.offset-11.2)<1e-8);
-    for(int i=5;i<=8;i++)cb_marquee_step(&shortText,156,100,i*.4);
-    assert(fabs(shortText.offset-56)<1e-8&&shortText.atEnd);
-    for(int i=9;i<=10;i++)assert(fabs(cb_marquee_step(&shortText,156,100,i*.4)-56)<1e-8);
-    // End dwell expires at 4.4s: reset in one frame, no reverse motion.
-    assert(cb_marquee_step(&shortText,156,100,4.4)==0&&!shortText.atEnd);
-    for(int i=12;i<=14;i++)assert(cb_marquee_step(&shortText,156,100,i*.4)<1e-8);
-    assert(fabs(cb_marquee_step(&shortText,156,100,6.0)-11.2)<1e-8);
-    assert(cb_marquee_step(&shortText,156,200,6.1)==0&&!shortText.valid);
+    assert(fabs(shortText.offset-50)<1e-8&&shortText.atEnd);
+    for(int i=33;i<44;i++)assert(fabs(cb_marquee_step(&shortText,150,100,i*.25)-50)<1e-8);
+    // End dwell expires at 11s: reset in one frame, no reverse motion.
+    assert(cb_marquee_step(&shortText,150,100,11)==0&&!shortText.atEnd);
+    for(int i=45;i<=56;i++)assert(cb_marquee_step(&shortText,150,100,i*.25)<1e-8);
+    assert(fabs(cb_marquee_step(&shortText,150,100,14.25)-2.5)<1e-8);
+    assert(cb_marquee_step(&shortText,150,200,14.5)==0&&!shortText.valid);
     // Different overflow lengths still produce the same point velocity.
     CBMarquee loop={0};double prev=0;int jumps=0;
-    for(int i=0;i<=1200;i++){
+    for(int i=0;i<=3600;i++){
         double now=i/60.0,x=cb_marquee_step(&loop,176,100,now);
         if(x<prev-1e-8){assert(x==0&&fabs(prev-76)<1e-8);jumps++;}
         else assert(x-prev<=CB_MARQUEE_SPEED/60.0+1e-8);
