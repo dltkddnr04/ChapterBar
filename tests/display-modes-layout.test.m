@@ -20,6 +20,24 @@ int main(void){@autoreleasepool{
     NSRect captured=v.modeInputRect;
     [v updateAlternateLayoutAt:4 time:101];assert(NSEqualRects(captured,v.modeTrackRect));
     [v endX:mid at:v.inputBeganAt+1];assert(seeks==1&&target>100&&target<200);
+    // Timeline and wide both send preview and commit for a continuous drag.
+    for(int mode=CB_MODE_TIMELINE;mode<=CB_MODE_WIDE;mode++){
+        Timeline *drag=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+        [drag acceptState:state(chapters,1)];drag.displayMode=(CBDisplayMode)mode;
+        [drag updateAlternateLayoutAt:1 time:1];
+        NSRect track=mode==CB_MODE_WIDE?drag.modeTrackRect:drag.bounds;
+        __block int previewCount=0,commitCount=0;__block NSString *previewGesture=nil;
+        drag.command=^(NSString *op,double t,NSString *g){
+            if([op isEqual:@"scrubPreview"]){previewCount++;previewGesture=g;assert(t>0&&t<300);}
+            if([op isEqual:@"scrubEnd"]){commitCount++;assert([g isEqual:previewGesture]);assert(t>0&&t<300);}
+        };
+        [drag beginX:NSMinX(track)+NSWidth(track)*.2];
+        [drag updateDragX:NSMinX(track)+NSWidth(track)*.5];[drag sendScrubPreview];
+        assert(drag.dragging&&drag.moved&&previewCount==1);
+        [drag acceptState:state(chapters,2)];assert(drag.dragging);
+        [drag endX:NSMinX(track)+NSWidth(track)*.75 at:drag.inputBeganAt+1];
+        assert(commitCount==1&&!drag.dragging);
+    }
     v.displayMode=CB_MODE_CAROUSEL;assert(v.state!=nil);
     NSArray *few=@[ch(0,@"One"),ch(10,@"Two"),ch(100,@"Three")];
     [v acceptState:state(few,1)];[v updateAlternateLayoutAt:5 time:1];

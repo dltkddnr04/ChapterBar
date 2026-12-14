@@ -23,10 +23,21 @@
     const bounded=bounds!==null;
     if(bounded&&(!Array.isArray(bounds)||bounds.length!==2||!bounds.every(Number.isFinite)||bounds[0]<0||bounds[1]<bounds[0]||bounds[1]>v.duration))return 'invalid';
     if(bounded)t=Math.max(bounds[0],Math.min(bounds[1],t));
+    else t=Math.max(0,Math.min(v.duration,t));
+    // A hidden/replaced bar is not a reason to lose the user's final seek.
+    // Never use media writes for preview; only a verified release can commit.
+    const commitDirect=()=>{
+      if(!same()||(browser?.active&&browser.id===id))return 'stale';
+      try{v.currentTime=t;}catch{return 'error';}
+      const near=Math.abs(v.currentTime-t)<=.75;
+      window.__chapterBarCommandEvidence={op,gesture,target:t,delivered:true,observed:near||!!v.seeking,confirmed:near&&!v.seeking,fallback:true};
+      return 'ok';
+    };
+    const unavailable=()=>ending?commitDirect():'scrub-ui-unavailable';
     if(s&&s.gesture!==gesture){if(ending)return 'stale';s.release('cancel');s=null;}
     if(!s){
       const bar=p.querySelector('.ytp-progress-bar');
-      if(!bar||!p.contains(bar)||typeof MouseEvent!=='function')return 'scrub-ui-unavailable';
+      if(!bar||!p.contains(bar)||typeof MouseEvent!=='function')return unavailable();
       s={version:2,id,video:v,player:p,bar,gesture,initialTime:v.currentTime,wasPlaying:!v.paused&&!v.ended,timer:null,lastTarget:null,point:null,down:false};
       const session=s;
       s.emit=(type,position,buttons,over=false)=>{
@@ -71,7 +82,7 @@
       window.addEventListener('blur',s.lost,true);
       document.addEventListener('visibilitychange',s.visibility,true);
       // Prime hover at the requested point so YouTube reveals its own controls.
-      if(!s.emit('mouseover',t,0,true)||!s.emit('mousemove',t,0)||!s.emit('mousedown',t,1)){s.release('cancel');return 'scrub-ui-unavailable';}
+      if(!s.emit('mouseover',t,0,true)||!s.emit('mousemove',t,0)||!s.emit('mousedown',t,1)){s.release('cancel');return unavailable();}
       s.down=true;
       s.lastTarget=t;
     }
@@ -81,7 +92,7 @@
     // No seekTo/currentTime writes during preview. Only YouTube's gesture handlers
     // may update its preview, thumbnail, progress bar, or media position.
     if(s.lastTarget!==t){
-      if(!s.emit('mousemove',t,1)){s.release('cancel');return 'scrub-ui-unavailable';}
+      if(!s.emit('mousemove',t,1)){s.release('cancel');return unavailable();}
       s.lastTarget=t;
     }else if(ending===false&&s.down&&s.point===t){
       // The first held move lets handlers enter drag mode even without displacement.
@@ -101,10 +112,11 @@
       // A chapter-local commit must preserve its exact bounded target even
       // when that pointer rounds into an adjacent chapter. Only the final
       // commit uses the media clock; previews remain native UI gestures.
-      if(delivered&&bounded&&same()){
-        try{v.currentTime=t;}catch{return 'error';}
-      }
       const after=evidence();
+      // Dispatch success is not proof of a seek: synthetic mouse-up can be
+      // ignored or the progress UI can disappear during a native gesture.
+      // A pending real media seek is allowed to settle for unbounded scrubs.
+      if(bounded||!delivered||(!after.media&&!after.seeking))return commitDirect();
       window.__chapterBarCommandEvidence={op,gesture,target:t,delivered,observed:after.media||after.slider||after.seeking,confirmed:delivered&&after.media&&!v.seeking};
       return delivered?'ok':'scrub-ui-unavailable';
     }

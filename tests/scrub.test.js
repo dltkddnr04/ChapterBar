@@ -103,11 +103,27 @@ assert.equal(ignored.send('scrubPreview',200),'ok');
 assert.equal(ignored.window.__chapterBarCommandEvidence.observed,false);
 assert.equal(ignored.send('scrubEnd',200),'ok');
 assert.equal(ignored.window.__chapterBarCommandEvidence.delivered,true);
-assert.equal(ignored.window.__chapterBarCommandEvidence.confirmed,false);
-assert.equal(ignored.v.currentTime,42);
+assert.equal(ignored.window.__chapterBarCommandEvidence.confirmed,true);
+assert.equal(ignored.window.__chapterBarCommandEvidence.fallback,true);
+assert.equal(ignored.v.currentTime,200);
 let verified=setup(true);verified.poll();verified.send('scrubPreview',200);verified.send('scrubEnd',200);
 assert.equal(verified.window.__chapterBarCommandEvidence.confirmed,true);
-console.log('PASS: ignored synthetic events do not masquerade as confirmed seek');
+console.log('PASS: ignored synthetic events recover on release with real media-clock evidence');
+// Both timeline modes use the same unbounded protocol. A missing progress
+// bar must never seek while previewing, but release still commits.
+let missing=setup(true);missing.p.querySelector=()=>null;
+assert.equal(missing.send('scrubPreview',200),'scrub-ui-unavailable');
+assert.equal(missing.v.currentTime,42);
+assert.equal(missing.send('scrubEnd',200),'ok');
+assert.equal(missing.v.currentTime,200);
+assert.equal(missing.window.__chapterBarCommandEvidence.fallback,true);
+let lost=setup();lost.send('scrubPreview',90);lost.p.contains=()=>false;
+assert.equal(lost.send('scrubEnd',120),'ok');assert.equal(lost.v.currentTime,120);assert.equal(lost.v.paused,false);
+let owner=setup(true);owner.poll();owner.window.emit('pointerdown',owner.event(400));
+assert.equal(owner.send('scrubEnd',200),'browser-owned');assert.equal(owner.v.currentTime,42);
+let stale=setup(true);stale.location.href='https://www.youtube.com/watch?v=other';
+assert.equal(stale.send('scrubEnd',200),'stale');assert.equal(stale.v.currentTime,42);
+console.log('PASS: missing/replaced UI fallback, no preview media writes and no stale/browser-owned commits');
 
 (async()=>{
   let x=setup();x.poll();x.send('scrubPreview',150);x.replacePlayer();x.poll();assert.equal(x.window.__chapterBarNativeScrubV1,undefined);assert.equal(x.timers.size,0);
