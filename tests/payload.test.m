@@ -2,17 +2,20 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){@autoreleasepool{
-    NSDictionary *valid=@{@"active":@YES,@"id":@"abc",@"duration":@100,@"time":@20,@"rate":@1,@"paused":@NO,@"seeking":@NO,@"chapters":@[@{@"start":@0,@"title":@"Intro"},@{@"start":@40,@"title":@"Next"}],@"diagnostics":@{@"activeIndex":@0}};
+    NSDictionary *valid=@{@"active":@YES,@"id":@"abc",@"documentToken":@"doc",@"fullscreenTarget":@NO,@"presentationRevision":@0,@"duration":@100,@"time":@20,@"rate":@1,@"paused":@NO,@"seeking":@NO,@"chapters":@[@{@"start":@0,@"title":@"Intro"},@{@"start":@40,@"title":@"Next"}],@"diagnostics":@{@"activeIndex":@0}};
     assert(tb_valid_state(valid));
     NSMutableDictionary *state=[valid mutableCopy];
     state[@"chapters"]=@[];state[@"diagnostics"]=@{@"activeIndex":NSNull.null};assert(tb_valid_state(state));
     assert(!tb_valid_state(NSNull.null));assert(!tb_valid_state(@[]));
-    for(NSString *k in @[@"active",@"id",@"duration",@"time",@"rate",@"paused",@"seeking",@"chapters",@"diagnostics"]){state=[valid mutableCopy];state[k]=NSNull.null;assert(!tb_valid_state(state));}
+    for(NSString *k in @[@"active",@"id",@"documentToken",@"fullscreenTarget",@"presentationRevision",@"duration",@"time",@"rate",@"paused",@"seeking",@"chapters",@"diagnostics"]){state=[valid mutableCopy];state[k]=NSNull.null;assert(!tb_valid_state(state));}
     for(id chapters in @[@[@"wrong"],@[@{@"start":@1,@"title":@"wrong"}],@[@{@"start":@0,@"title":NSNull.null}],@[@{@"start":@0,@"title":@"a"},@{@"start":@0,@"title":@"b"}],@[@{@"start":@0,@"title":@"a"},@{@"start":@100,@"title":@"b"}]]){state=[valid mutableCopy];state[@"chapters"]=chapters;assert(!tb_valid_state(state));}
     state=[valid mutableCopy];state[@"scrubbing"]=@YES;state[@"scrubTime"]=@70;assert(tb_valid_state(state));
     state[@"scrubTime"]=@101;assert(!tb_valid_state(state));state[@"scrubTime"]=NSNull.null;assert(!tb_valid_state(state));
     state=[valid mutableCopy];state[@"scrubSettling"]=@YES;state[@"scrubTime"]=@70;assert(tb_valid_state(state));state[@"scrubTime"]=@101;assert(!tb_valid_state(state));
     state=[valid mutableCopy];state[@"time"]=@101;assert(!tb_valid_state(state));
     state=[valid mutableCopy];state[@"duration"]=@(NAN);assert(!tb_valid_state(state));
+    state=[valid mutableCopy];state[@"documentToken"]=@123;assert(!tb_valid_state(state));
+    state=[valid mutableCopy];state[@"heatImage"]=[@"" stringByPaddingToLength:2*1024*1024+1 withString:@"a" startingAtIndex:0];assert(!tb_valid_state(state));
+    state=[valid mutableCopy];state[@"presentationRevision"]=@(-1);assert(!tb_valid_state(state));
     puts("PASS: Foundation JSON validation assertions");
 }return 0;}

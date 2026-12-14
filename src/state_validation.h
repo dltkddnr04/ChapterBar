@@ -11,7 +11,12 @@ static inline BOOL tb_valid_state(id payload) {
     if(![payload isKindOfClass:NSDictionary.class])return NO;
     NSDictionary *s=payload;
     if(!tb_finite_number(s[@"active"])||![s[@"active"] boolValue])return NO;
-    if(![s[@"id"] isKindOfClass:NSString.class]||![s[@"id"] length])return NO;
+    if(![s[@"id"] isKindOfClass:NSString.class]||![s[@"id"] length]||[s[@"id"] length]>128)return NO;
+    if(![s[@"documentToken"] isKindOfClass:NSString.class]||![s[@"documentToken"] length]||[s[@"documentToken"] length]>128)return NO;
+    if(!tb_finite_number(s[@"fullscreenTarget"])||!tb_finite_number(s[@"presentationRevision"]))return NO;
+    if([s[@"presentationRevision"] doubleValue]<0||[s[@"presentationRevision"] doubleValue]>9007199254740991.0)return NO;
+    for(NSString *k in @[@"heatToken",@"source",@"heatSource"])if(s[k]&&(![s[k] isKindOfClass:NSString.class]||[s[k] length]>256))return NO;
+    if(s[@"heatImage"]&&(![s[@"heatImage"] isKindOfClass:NSString.class]||[s[@"heatImage"] length]>2*1024*1024))return NO;
     for(NSString *k in @[@"duration",@"time",@"rate",@"paused",@"seeking"])if(!tb_finite_number(s[k]))return NO;
     double d=[s[@"duration"] doubleValue],t=[s[@"time"] doubleValue];
     if(d<=0||d>1e12||t<0||t>d)return NO;
@@ -21,9 +26,11 @@ static inline BOOL tb_valid_state(id payload) {
     if(s[@"scrubSource"]&&![s[@"scrubSource"] isKindOfClass:NSString.class])return NO;
     if(([s[@"scrubbing"] boolValue]||[s[@"scrubSettling"] boolValue])&&(!tb_finite_number(s[@"scrubTime"])||[s[@"scrubTime"] doubleValue]<0||[s[@"scrubTime"] doubleValue]>d))return NO;
     if(![s[@"chapters"] isKindOfClass:NSArray.class]||![s[@"diagnostics"] isKindOfClass:NSDictionary.class])return NO;
+    if([s[@"chapters"] count]>2048)return NO;
     double previous=-1;
     for(id c in s[@"chapters"]){
         if(![c isKindOfClass:NSDictionary.class]||!tb_finite_number(c[@"start"])||![c[@"title"] isKindOfClass:NSString.class])return NO;
+        if([c[@"title"] length]>2048)return NO;
         double start=[c[@"start"] doubleValue];
         if(start<0||start>=d||start<=previous||(previous<0&&start!=0))return NO;
         previous=start;
