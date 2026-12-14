@@ -15,8 +15,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>51</string>
-<key>CFBundleShortVersionString</key><string>0.1.50</string>
+<key>CFBundleVersion</key><string>52</string>
+<key>CFBundleShortVersionString</key><string>0.1.51</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Read and control the active YouTube video in Safari.</string>
 </dict></plist>
