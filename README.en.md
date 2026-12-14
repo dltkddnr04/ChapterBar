@@ -120,3 +120,7 @@ Uses private macOS APIs. Compatibility may vary by macOS version.
 ### Mode E: combined request
 
 Compare A and E with the same video and Touch Bar scrubbing for at least five seconds. E returns state with every command, and reports combined RTT and total transaction frequency separately. Browser-side interaction still requires detection polling.
+
+### Automatic benchmark (F1–F4)
+
+Pause a loaded YouTube video (>=10 seconds) in an ordinary Safari window, select automatic benchmark in the Lab menu, and keep Safari foreground. Runs the same 120 coordinates per mode without background polling, then copies the full report. Failed raw/compiled probes are explicitly unavailable, not substituted. Restoration of the original paused position is best effort; physical Touch Bar latency is not measured.

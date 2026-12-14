@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 if [[ $(uname -s) != Darwin ]]; then echo 'macOS with Xcode Command Line Tools required' >&2; exit 1; fi
 app="$PWD/build/ChapterBarTransportLab.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp src/state.js src/scrub.js src/live_page.js src/combined.js "$app/Contents/Resources/"
+cp src/state.js src/scrub.js src/live_page.js src/combined.js src/benchmark_page.js "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -27,7 +27,7 @@ xcrun swift tools/render-icon.swift assets/chapterbar-heatmap.svg "$tmp/ChapterB
 iconutil -c icns "$tmp/ChapterBar.iconset" -o "$app/Contents/Resources/ChapterBar.icns"
 test -s "$app/Contents/Resources/ChapterBar.icns"
 for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do
-  xcrun clang -target "$target" -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework Network -framework SafariServices src/main.m src/setup_wizard.m src/live_bridge.m -o "$tmp/$target"
+  xcrun clang -target "$target" -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework Network -framework SafariServices src/main.m src/setup_wizard.m src/live_bridge.m src/transport_benchmark.m -o "$tmp/$target"
 done
 xcrun lipo -create "$tmp/x86_64-apple-macos10.15" "$tmp/arm64-apple-macos11.0" -output "$app/Contents/MacOS/ChapterBarTransportLab"
 # The optional Safari web extension is bundled and signed before the host.

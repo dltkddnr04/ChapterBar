@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const calls=[],listeners=new Map(),video={paused:true,duration:100,currentTime:9,pause(){this.paused=true;}},player={classList:{contains:()=>false},seekTo(t){video.currentTime=t;}};
+const window={__chapterBarDocumentToken:'doc',addEventListener(k,f){listeners.set(k,f);},removeEventListener(k){listeners.delete(k);}};
+const document={visibilityState:'visible',hasFocus:()=>true,querySelector:s=>s==='video.html5-main-video'?video:player};
+const ctx={window,document,location:{hostname:'www.youtube.com',pathname:'/watch',href:'https://www.youtube.com/watch?v=abc'},URL,performance:{now:()=>1}};
+const install=vm.runInNewContext(fs.readFileSync(__dirname+'/../src/benchmark_page.js','utf8'),ctx);
+const command=(...args)=>{calls.push(args);return 'ok';},read=()=>JSON.stringify({active:true,id:'abc',time:video.currentTime});
+assert.equal(JSON.parse(install(command,read,'doc','abc','nonce','')).ok,true);
+const run=(...args)=>JSON.parse(window.__cbTransportBench.run(...args));
+assert.equal(run('probe',0,'').probe,'nonce');
+assert.equal(run('command',30,'g').result,'ok');assert.equal(calls.length,1);
+assert.equal(run('state',30,'g').state.id,'abc');assert.equal(calls.length,1);
+assert.equal(run('combined',60,'g').state.id,'abc');assert.equal(calls.length,2);
+assert.equal(run('end',0,'').ok,true);assert.equal(calls.at(-1)[0],'scrubCancel');assert.equal(video.currentTime,9);
+assert.equal(run('finish',0,'').ok,true);assert.equal(run('command',10,'g').ok,false);
+video.paused=false;assert.equal(JSON.parse(install(command,read,'doc','abc','new','')).ok,false);
+console.log('PASS: guarded benchmark endpoint, split and combined requests, gesture cleanup and paused-video requirement');

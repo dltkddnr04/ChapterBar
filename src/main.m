@@ -13,6 +13,7 @@
 #import "setup_wizard.h"
 #import "live_bridge.h"
 #import "transport_metrics.h"
+#import "transport_benchmark.h"
 #import <sys/resource.h>
 #import <SafariServices/SafariServices.h>
 
@@ -692,6 +693,10 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property NSUInteger liveRequest;
 @property(copy) NSString *liveDocument;
 @property NSInteger transportMode;
+@property BOOL benchmarkRunning,benchmarkCancelled;
+@property(copy) NSString *benchmarkReport,*benchmarkProgress;
+@property(strong) NSMenuItem *benchmarkMenu,*benchmarkCopy;
+@property(strong) NSString *benchmarkPageJS;
 @property(strong) NSMenuItem *transportStatus,*transportStats;
 @property(strong) NSArray<NSMenuItem *> *transportChoices;
 @property(strong) NSDictionary *localTemplate;
@@ -754,6 +759,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSPasteboard *pb=NSPasteboard.generalPasteboard;[pb clearContents];[pb setString:[self metricsReport] forType:NSPasteboardTypeString];
 }
 - (void)selectTransport:(NSMenuItem *)sender {
+    if(self.benchmarkRunning)return;
     NSInteger next=sender.tag;if(next<0||next>4||next==self.transportMode)return;
     NSDictionary *previous=self.timeline.state;
     [self.timeline cancelInput];[self invalidatePresentation];
@@ -765,6 +771,36 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         self.localAnchor=[previous[@"time"] doubleValue];self.localAnchorAt=CACurrentMediaTime();self.localPaused=NO;self.lastLocalSample=0;
     }
     [self resetMetrics];[self resetBridgeBackoff];[self updateStatusMenu];[self tick:nil];
+}
+- (void)copyBenchmark:(id)sender {
+    if(!self.benchmarkReport.length)return;
+    NSPasteboard *pb=NSPasteboard.generalPasteboard;[pb clearContents];[pb setString:self.benchmarkReport forType:NSPasteboardTypeString];
+}
+- (void)startBenchmark:(id)sender {
+    if(self.benchmarkRunning){self.benchmarkCancelled=YES;self.benchmarkMenu.title=@"자동 벤치마크 중단 중…";return;}
+    NSDictionary *s=self.timeline.state;
+    if(![self safariFront]||!tb_valid_state(s)||[s[@"fullscreenTarget"] boolValue]||![s[@"paused"] boolValue]||[s[@"duration"] doubleValue]<10||self.transportMode==3||self.targetUncertain||self.timeline.dragging||self.busy){
+        [self updateNotice:@"자동 벤치마크" detail:@"Safari 일반 창에서 10초 이상의 YouTube 영상을 일시정지하고 Touch Bar가 표시된 상태로 다시 시작하세요."];return;
+    }
+    NSString *video=s[@"id"],*token=s[@"documentToken"],*known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
+    if(!token.length||!self.benchmarkPageJS.length)return;
+    self.benchmarkRunning=YES;self.benchmarkCancelled=NO;self.benchmarkReport=nil;self.benchmarkProgress=@"준비 중";
+    self.presentationEpoch++;self.pendingCommand=nil;[self.timeline cancelInput];[self.liveBridge stop];
+    self.benchmarkMenu.title=@"자동 벤치마크 중단";
+    // Let the status menu close before checking focus in the page.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        dispatch_async(self.queue,^{@autoreleasepool{
+            NSString *result=CBRunTransportBenchmark(self.stateJS,self.scrubJS,self.benchmarkPageJS,video,token,known,^BOOL{
+                __block BOOL run=NO;dispatch_sync(dispatch_get_main_queue(),^{run=self.benchmarkRunning&&!self.benchmarkCancelled&&[self safariFront];});return run;
+            },^(NSString *step){dispatch_async(dispatch_get_main_queue(),^{self.benchmarkProgress=step;self.benchmarkMenu.title=[@"중단 · " stringByAppendingString:step];});});
+            dispatch_async(dispatch_get_main_queue(),^{
+                self.benchmarkRunning=NO;self.benchmarkProgress=nil;self.benchmarkReport=result;
+                self.benchmarkMenu.title=@"자동 벤치마크 시작";[self resetBridgeBackoff];self.lastPollAt=0;self.lastFullPollAt=0;
+                if(self.transportMode==2)[self.liveBridge start];
+                [self copyBenchmark:nil];[self tick:nil];[self updateNotice:@"자동 벤치마크 완료" detail:@"결과가 클립보드에 복사됐습니다. 실패/중단 항목도 포함되어 있습니다."];
+            });
+        }});
+    });
 }
 - (void)localTick {
     double now=CACurrentMediaTime(),d=[self.localTemplate[@"duration"] doubleValue];if(d<=0)d=300;
@@ -868,6 +904,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.livePageJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"live_page" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.combinedJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"combined" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    self.benchmarkPageJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"benchmark_page" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.liveBridge=[CBLiveBridge new];
     __weak Delegate *bridgeSelf=self;
     self.liveBridge.onMessage=^(NSDictionary *message){[bridgeSelf acceptLive:message];};
@@ -952,6 +989,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     for(NSUInteger i=0;i<names.count;i++){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:names[i] action:@selector(selectTransport:) keyEquivalent:@""];item.target=self;item.tag=i;[choices addItem:item];[choiceItems addObject:item];}
     transport.submenu=choices;self.transportChoices=choiceItems;[menu addItem:transport];
     self.transportStats=[[NSMenuItem alloc] initWithTitle:@"통신 성능 측정값 복사 (최근 5초)" action:@selector(copyTransportStats:) keyEquivalent:@""];self.transportStats.target=self;[menu addItem:self.transportStats];
+    self.benchmarkMenu=[[NSMenuItem alloc] initWithTitle:@"자동 벤치마크 시작" action:@selector(startBenchmark:) keyEquivalent:@""];self.benchmarkMenu.target=self;[menu addItem:self.benchmarkMenu];
+    self.benchmarkCopy=[[NSMenuItem alloc] initWithTitle:@"자동 벤치마크 결과 복사" action:@selector(copyBenchmark:) keyEquivalent:@""];self.benchmarkCopy.target=self;[menu addItem:self.benchmarkCopy];
     NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:@"터치 학습 초기화" action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[menu addItem:resetTouch];[menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
@@ -1029,6 +1068,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
     BOOL switchedAway=activated&&![activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
+        if(self.benchmarkRunning){if(switchedAway||![self safariFront])self.benchmarkCancelled=YES;return;}
         if(switchedAway||![self safariFront])[self invalidatePresentation];
         else {[self resetBridgeBackoff];[self tick:nil];}
     });
@@ -1054,7 +1094,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
 }
 - (void)acceptLive:(NSDictionary *)message {
-    if(self.transportMode!=2||!self.enabled||self.setupWizard.isRunning||![self safariFront]||![message[@"documentToken"] isEqual:self.liveDocument]||![self.liveDocument isEqual:self.timeline.state[@"documentToken"]])return;
+    if(self.benchmarkRunning||self.transportMode!=2||!self.enabled||self.setupWizard.isRunning||![self safariFront]||![message[@"documentToken"] isEqual:self.liveDocument]||![self.liveDocument isEqual:self.timeline.state[@"documentToken"]])return;
     NSString *type=message[@"type"];
     if([type isEqual:@"pong"]){if(self.pingStart>0&&[message[@"request"] isEqual:@(self.pingID)]){double now=CACurrentMediaTime();cb_metric_add(&_wsRTTMetric,now,(now-self.pingStart)*1000);self.pingStart=0;}return;}
     if([type isEqual:@"inactive"]){self.lastLiveState=0;self.lastPollAt=0;return;}
@@ -1077,6 +1117,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     [self.timeline acceptState:state];[self updatePlaybackButton];[self show];
 }
 - (void)tick:(id)sender {
+    if(self.benchmarkRunning)return;
     if(self.setupWizard.isRunning)return;
     if(!self.enabled||![self safariFront]){
         if(self.timeline.state||self.presented)[self invalidatePresentation];
@@ -1176,6 +1217,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
+    if(self.benchmarkRunning)return;
     if(self.setupWizard.isRunning||self.targetUncertain)return;
     if(self.transportMode==3){
         if([op isEqual:@"seek"]||[op isEqual:@"scrubEnd"]){self.localAnchor=t;self.localAnchorAt=CACurrentMediaTime();self.lastLocalSample=0;[self localTick];}
