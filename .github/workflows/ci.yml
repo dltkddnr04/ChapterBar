@@ -111,7 +111,7 @@ jobs:
   retire-experiments:
     name: Archive and retire completed experiment branches
     needs: [build, release]
-    if: github.ref == 'refs/heads/main' && needs.build.outputs.version == '0.3.0'
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.version == '0.3.1'
     runs-on: ubuntu-latest
     permissions:
       contents: write

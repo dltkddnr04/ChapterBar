@@ -966,7 +966,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
     NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
     // Install the command function once, in the same document as the reader.
-    js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarCommandV1=(%@);return (%@);})()",self.scrubJS,js];
+    js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarCommandV1=(%@);window.__chapterBarCombinedV1=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
     // Full metadata refresh uses the cached raw route too. A missing reader
     // falls back to full discovery without executing a side effect.
     NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"window.__chapterBarStateReaderV3(%@ [0],%@)",tokenJSON?:@"[\"\"]",fast?@"true":@"false"]:nil;
@@ -1048,10 +1048,11 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSData *meta=[NSJSONSerialization dataWithJSONObject:@[known,documentToken] options:0 error:nil];
     NSString *params=[[NSString alloc] initWithData:meta encoding:NSUTF8StringEncoding];if(!params)return;
     BOOL full=CACurrentMediaTime()-self.lastFullPollAt>=2.0;
-    // Compact resident command, followed by state in the same JavaScript call.
-    // If the function is missing, install it before executing exactly once.
-    NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV1!=='function')window.__chapterBarCommandV1=(%@);return (%@)(window.__chapterBarCommandV1,window.__chapterBarStateReaderV3,%@,%@[0],%@,%@[1],%@);})()",self.scrubJS,self.combinedJS,json,params,fullscreenPredicate,params,full?@"false":@"true"];
-    NSString *js=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarStateReaderV3!=='function')(%@);return (%@);})()",self.stateJS,direct];
+    // Keep steady-state messages short, just as in the measured F4 path.
+    NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV1(window.__chapterBarCommandV1,window.__chapterBarStateReaderV3,%@,%@[0],%@,%@[1],%@)",json,params,fullscreenPredicate,params,full?@"false":@"true"];
+    NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV1!=='function'||typeof window.__chapterBarCombinedV1!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
+    // Only a proven pre-execution route miss reaches this bootstrapping path.
+    NSString *js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarCommandV1=(%@);window.__chapterBarCombinedV1=(%@);if(typeof window.__chapterBarStateReaderV3!=='function')(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];
     // Keep at most one running Apple Event and one replaceable latest seek.
     // Check the epoch immediately before dispatching the event, not merely on reply.
     dispatch_block_t start=^{
