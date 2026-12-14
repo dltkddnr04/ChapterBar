@@ -550,21 +550,39 @@ static void nativeProbe(void){
         if([name isEqualToString:@"AVTouchBarScrubber"]){@try{NSView *view=[[c alloc] initWithFrame:NSMakeRect(0,0,590,30)];NSLog(@"initWithFrame: %@, controller setter=%d",view,[view respondsToSelector:NSSelectorFromString(@"setPlaybackControlsController:")]);}@catch(NSException *e){NSLog(@"init failed: %@",e);}}
     }
 }
-// ChapterBar's three-segment Touch Bar motif, rendered as a native template.
+// Monochrome area heatmap, two chapters and enlarged playhead.
+// Use a wider gap and vertical separation for legibility in the menu bar.
 static NSImage *chapterBarStatusImage(BOOL enabled){
-    NSImage *image=[NSImage imageWithSize:NSMakeSize(20,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
-        [[NSColor blackColor] setStroke];
-        [[NSColor blackColor] setFill];
-        NSBezierPath *frame=[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,5,18,8) xRadius:2.5 yRadius:2.5];
-        frame.lineWidth=1;[frame stroke];
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(27,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
+        [NSGraphicsContext saveGraphicsState];
+        NSAffineTransform *transform=[NSAffineTransform transform];
+        NSAffineTransformStruct matrix={.m11=.75,.m12=0,.m21=0,.m22=-.75,.tX=0,.tY=18};
+        transform.transformStruct=matrix;[transform concat];
+        CGFloat alpha=enabled?1:.35;
+        [[NSColor colorWithWhite:0 alpha:alpha] setFill];
+        NSBezierPath *heat=[NSBezierPath bezierPath];
+        [heat moveToPoint:NSMakePoint(1,11)];
+        [heat curveToPoint:NSMakePoint(8,5) controlPoint1:NSMakePoint(4,11) controlPoint2:NSMakePoint(4,5)];
+        [heat curveToPoint:NSMakePoint(13,5) controlPoint1:NSMakePoint(12,5) controlPoint2:NSMakePoint(11,8)];
+        [heat curveToPoint:NSMakePoint(18,2) controlPoint1:NSMakePoint(15,2) controlPoint2:NSMakePoint(16,0)];
+        [heat curveToPoint:NSMakePoint(23.6667,8) controlPoint1:NSMakePoint(20,4) controlPoint2:NSMakePoint(21,8)];
+        [heat curveToPoint:NSMakePoint(30,3) controlPoint1:NSMakePoint(26.3334,8) controlPoint2:NSMakePoint(28,2)];
+        [heat curveToPoint:NSMakePoint(35,10) controlPoint1:NSMakePoint(32,4) controlPoint2:NSMakePoint(33,9)];
+        [heat lineToPoint:NSMakePoint(35,12)];[heat lineToPoint:NSMakePoint(1,12)];[heat closePath];
+        [NSGraphicsContext saveGraphicsState];
+        NSBezierPath *mask=[NSBezierPath bezierPath];
+        [mask appendBezierPathWithRect:NSMakeRect(1,0,20.5,12)];
+        [mask appendBezierPathWithRect:NSMakeRect(25.8334,0,9.1666,12)];
+        [mask addClip];[heat fill];[NSGraphicsContext restoreGraphicsState];
+        [[NSColor colorWithWhite:0 alpha:alpha*.45] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,18,20.5,2.5) xRadius:1.25 yRadius:1.25] fill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(25.8334,18,9.1666,2.5) xRadius:1.25 yRadius:1.25] fill];
         if(enabled){
-            NSRect segments[]={NSMakeRect(3,7,4,4),NSMakeRect(8,7,5,4),NSMakeRect(14,7,3,4)};
-            for(NSUInteger i=0;i<3;i++)[[NSBezierPath bezierPathWithRoundedRect:segments[i] xRadius:.7 yRadius:.7] fill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6,4,1.5,10) xRadius:.75 yRadius:.75] fill];
-        }else{
-            NSBezierPath *off=[NSBezierPath bezierPath];off.lineWidth=1.6;off.lineCapStyle=NSLineCapStyleRound;
-            [off moveToPoint:NSMakePoint(5,14.5)];[off lineToPoint:NSMakePoint(15,3.5)];[off stroke];
+            [[NSColor blackColor] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,18,11.3333,2.5) xRadius:1.25 yRadius:1.25] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(8.8333,15.75,7,7)] fill];
         }
+        [NSGraphicsContext restoreGraphicsState];
         return YES;
     }];
     image.template=YES;
@@ -762,7 +780,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     [panel setFrameSize:NSMakeSize(panel.widthBudget,30)];
     [panel layoutSubtreeIfNeeded];
     NSLog(@"panel budget: %.1f (empty escape=%d)",panel.widthBudget,self.emptyEscapeConfigured);
-    self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];[self updateStatusIcon];
+    self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];[self updateStatusIcon];
     NSMenu *menu=[NSMenu new];menu.delegate=self;
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
     versionItem.enabled=NO;[menu addItem:versionItem];
