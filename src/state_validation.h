@@ -5,30 +5,34 @@
 static inline BOOL tb_finite_number(id value) {
     return [value isKindOfClass:NSNumber.class] && isfinite([value doubleValue]);
 }
+static inline BOOL tb_boolean_number(id value) {
+    return tb_finite_number(value)&&([value doubleValue]==0||[value doubleValue]==1);
+}
 // The bridge is an untrusted JSON boundary. Reject invalid shape before using
 // numeric selectors or indexed subscripting in the AppKit drawing code.
 static inline BOOL tb_valid_state(id payload) {
     if(![payload isKindOfClass:NSDictionary.class])return NO;
     NSDictionary *s=payload;
-    if(!tb_finite_number(s[@"active"])||![s[@"active"] boolValue])return NO;
+    if(!tb_boolean_number(s[@"active"])||![s[@"active"] boolValue])return NO;
     if(![s[@"id"] isKindOfClass:NSString.class]||![s[@"id"] length]||[s[@"id"] length]>128)return NO;
     if(![s[@"documentToken"] isKindOfClass:NSString.class]||![s[@"documentToken"] length]||[s[@"documentToken"] length]>128)return NO;
-    if(!tb_finite_number(s[@"fullscreenTarget"])||!tb_finite_number(s[@"presentationRevision"]))return NO;
-    if([s[@"presentationRevision"] doubleValue]<0||[s[@"presentationRevision"] doubleValue]>9007199254740991.0)return NO;
+    if(!tb_boolean_number(s[@"fullscreenTarget"])||!tb_finite_number(s[@"presentationRevision"]))return NO;
+    if([s[@"presentationRevision"] doubleValue]<0||[s[@"presentationRevision"] doubleValue]>9007199254740991.0||floor([s[@"presentationRevision"] doubleValue])!=[s[@"presentationRevision"] doubleValue])return NO;
     for(NSString *k in @[@"heatToken",@"metadataToken",@"source",@"heatSource"])if(s[k]&&(![s[k] isKindOfClass:NSString.class]||[s[k] length]>256))return NO;
     if(s[@"heatImage"]&&(![s[@"heatImage"] isKindOfClass:NSString.class]||[s[@"heatImage"] length]>2*1024*1024))return NO;
     for(NSString *k in @[@"duration",@"time",@"rate",@"paused",@"seeking"])if(!tb_finite_number(s[k]))return NO;
     double d=[s[@"duration"] doubleValue],t=[s[@"time"] doubleValue];
-    if(d<=0||d>1e12||t<0||t>d)return NO;
-    if(s[@"scrubbing"]&&!tb_finite_number(s[@"scrubbing"]))return NO;
-    if(s[@"scrubSettling"]&&!tb_finite_number(s[@"scrubSettling"]))return NO;
-    if(s[@"advancing"]&&!tb_finite_number(s[@"advancing"]))return NO;
+    if(d<=0||d>1e12||t<0||t>d||fabs([s[@"rate"] doubleValue])>64)return NO;
+    if(!tb_boolean_number(s[@"paused"])||!tb_boolean_number(s[@"seeking"]))return NO;
+    if(s[@"scrubbing"]&&!tb_boolean_number(s[@"scrubbing"]))return NO;
+    if(s[@"scrubSettling"]&&!tb_boolean_number(s[@"scrubSettling"]))return NO;
+    if(s[@"advancing"]&&!tb_boolean_number(s[@"advancing"]))return NO;
     if(s[@"scrubSource"]&&![s[@"scrubSource"] isKindOfClass:NSString.class])return NO;
     if(([s[@"scrubbing"] boolValue]||[s[@"scrubSettling"] boolValue])&&(!tb_finite_number(s[@"scrubTime"])||[s[@"scrubTime"] doubleValue]<0||[s[@"scrubTime"] doubleValue]>d))return NO;
     id playback=s[@"playback"];
     if(playback&&playback!=NSNull.null){
         if(![playback isKindOfClass:NSDictionary.class]||![playback[@"request"] isKindOfClass:NSString.class]||[playback[@"request"] length]>128||
-            !tb_finite_number(playback[@"desiredPaused"])||![ @[@"pending",@"delivered",@"rejected"] containsObject:playback[@"status"]?:NSNull.null])return NO;
+            !tb_boolean_number(playback[@"desiredPaused"])||![ @[@"pending",@"delivered",@"rejected"] containsObject:playback[@"status"]?:NSNull.null])return NO;
     }
     if(![s[@"chapters"] isKindOfClass:NSArray.class]||![s[@"diagnostics"] isKindOfClass:NSDictionary.class])return NO;
     if([s[@"chapters"] count]>2048)return NO;

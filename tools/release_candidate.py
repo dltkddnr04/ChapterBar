@@ -12,7 +12,7 @@ import zipfile
 ASSET = "ChapterBar-macOS-universal.zip"
 SUMS = "SHA256SUMS.txt"
 MANIFEST = "BUILD-MANIFEST.json"
-ARTIFACT = "chapterbar-verified-v2"
+ARTIFACT = "chapterbar-verified-v3"
 FILES = {ASSET, SUMS, MANIFEST}
 MAX_ARCHIVE = 100 * 1024 * 1024
 
@@ -39,12 +39,12 @@ def write_manifest(directory, version):
         raise ValueError("built bundle version differs from source")
     h = digest(d / ASSET)
     (d / SUMS).write_text(f"{h}  {ASSET}\n")
-    m = dict(schema=2, repository=os.environ["GITHUB_REPOSITORY"],
+    m = dict(schema=3, repository=os.environ["GITHUB_REPOSITORY"],
              commit=git("rev-parse", "HEAD"), tree=git("rev-parse", "HEAD^{tree}"),
-             run_id=int(os.environ["GITHUB_RUN_ID"]), version=version, sha256=h)
+             run_id=int(os.environ["GITHUB_RUN_ID"]), run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]), version=version, sha256=h)
     (d / MANIFEST).write_text(json.dumps(m, sort_keys=True) + "\n")
 
-def verify(directory, repository, commit, tree, version, run_id):
+def verify(directory, repository, commit, tree, version, run_id, max_attempt):
     d = Path(directory)
     if not d.is_dir() or {p.name for p in d.iterdir()} != FILES:
         raise ValueError("unexpected artifact files")
@@ -55,9 +55,11 @@ def verify(directory, repository, commit, tree, version, run_id):
     if (d / MANIFEST).stat().st_size > 4096 or (d / SUMS).stat().st_size > 1024:
         raise ValueError("oversized metadata")
     m = json.loads((d / MANIFEST).read_text())
+    if not isinstance(m, dict) or type(m.get("run_attempt")) is not int or not 1 <= m["run_attempt"] <= int(max_attempt):
+        raise ValueError("invalid origin run attempt")
     actual = digest(d / ASSET)
-    expected = dict(schema=2, repository=repository, commit=commit, tree=tree,
-                    run_id=int(run_id), version=version, sha256=actual)
+    expected = dict(schema=3, repository=repository, commit=commit, tree=tree,
+                    run_id=int(run_id), run_attempt=m['run_attempt'], version=version, sha256=actual)
     if m != expected:
         raise ValueError("candidate provenance or digest mismatch")
     if (d / SUMS).read_text() != f"{actual}  {ASSET}\n":
@@ -85,14 +87,14 @@ def matching_tree(commit, current, tree):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
             and git("rev-parse", commit + "^{tree}") == tree)
 
-def verify_current(directory, origin_commit, origin_run):
+def verify_current(directory, origin_commit, origin_run, max_attempt):
     if not re.fullmatch(r"[0-9a-f]{40}", origin_commit):
         raise ValueError("invalid source commit")
     current = git("rev-parse", "HEAD")
     tree = git("rev-parse", "HEAD^{tree}")
     if not matching_tree(origin_commit, current, tree):
         raise ValueError("candidate must be an ancestor with an identical source tree")
-    return verify(directory, os.environ["GITHUB_REPOSITORY"], origin_commit, tree, source_version(), origin_run)
+    return verify(directory, os.environ["GITHUB_REPOSITORY"], origin_commit, tree, source_version(), origin_run, max_attempt)
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
@@ -104,8 +106,9 @@ if __name__ == "__main__":
     v.add_argument("directory")
     v.add_argument("commit")
     v.add_argument("run_id", type=int)
+    v.add_argument("max_attempt", type=int)
     a = p.parse_args()
     if a.mode == "write":
         write_manifest(a.directory, a.version)
     else:
-        print(verify_current(a.directory, a.commit, a.run_id)["version"])
+        print(verify_current(a.directory, a.commit, a.run_id, a.max_attempt)["version"])

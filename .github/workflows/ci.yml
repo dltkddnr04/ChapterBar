@@ -22,6 +22,7 @@ jobs:
       reuse: ${{ steps.plan.outputs.reuse }}
       commit: ${{ steps.plan.outputs.commit }}
       run_id: ${{ steps.plan.outputs.run_id }}
+      run_attempt: ${{ steps.plan.outputs.run_attempt }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -36,10 +37,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: steps.plan.outputs.reuse == 'true'
         with:
-          name: chapterbar-verified-v2
+          name: chapterbar-verified-v3
           path: promoted/
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   verify:
     name: Validate (${{ matrix.runner }})
@@ -90,10 +92,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: matrix.runner == 'macos-15'
         with:
-          name: chapterbar-verified-v2
+          name: chapterbar-verified-v3
           path: dist/
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
 
   release:
     name: Publish verified artifact
@@ -118,17 +121,18 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: chapterbar-verified-v2
+          name: chapterbar-verified-v3
           path: dist
       - name: Verify candidate and publish new version
         env:
           GH_TOKEN: ${{ github.token }}
           ORIGIN_COMMIT: ${{ needs.plan.outputs.commit || github.sha }}
           ORIGIN_RUN: ${{ needs.plan.outputs.run_id || github.run_id }}
+          ORIGIN_ATTEMPT: ${{ needs.plan.outputs.run_attempt || github.run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
-          VERSION=$(python3 tools/release_candidate.py verify-current dist "$ORIGIN_COMMIT" "$ORIGIN_RUN")
+          VERSION=$(python3 tools/release_candidate.py verify-current dist "$ORIGIN_COMMIT" "$ORIGIN_RUN" "$ORIGIN_ATTEMPT")
           tag="v$VERSION"
           if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then
             echo "Tag must match app version: $tag" >&2
@@ -137,6 +141,12 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "$tag already has a release; leaving it unchanged."
             exit 0
+          fi
+          if ! gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > /tmp/chapterbar-published-tags; then
+            echo "Cannot establish published version floor" >&2; exit 1
+          fi
+          if ! python3 tools/release_order.py "$VERSION" /tmp/chapterbar-published-tags; then
+            echo "Refusing to publish a delayed older version: $tag" >&2; exit 1
           fi
           refs=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" "refs/tags/$tag^{}")
           if [[ -n "$refs" ]]; then
@@ -148,4 +158,4 @@ jobs:
           fi
           (cd dist && sha256sum -c SHA256SUMS.txt)
           gh release create "$tag" dist/ChapterBar-macOS-universal.zip dist/SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ChapterBar $tag" --generate-notes
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ChapterBar $tag" --generate-notes --latest

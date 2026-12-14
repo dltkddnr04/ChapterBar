@@ -11,22 +11,24 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from release_candidate import ASSET, SUMS, MANIFEST, unpack_outer, verify, matching_tree
 from promote_candidate import eligible
+from release_order import can_publish
 
 REPO = "owner/ChapterBar"
 COMMIT = "a" * 40
 TREE = "b" * 40
 RUN = 12
+ATTEMPT = 2
 VERSION = "0.3.5"
 
 class PromotionTest(unittest.TestCase):
     def test_run_trust(self):
-        run = dict(event="push", status="completed", conclusion="success", workflow_id=5,
+        run = dict(event="push", status="completed", conclusion="success", workflow_id=5, run_attempt=ATTEMPT,
                    path=".github/workflows/ci.yml", head_branch="fix/example", head_sha=COMMIT,
                    head_repository={"full_name": REPO}, repository={"full_name": REPO})
         self.assertTrue(eligible(run, REPO, 5))
         for key, value in [
             ("event", "pull_request"), ("status", "in_progress"), ("conclusion", "failure"),
-            ("workflow_id", 6), ("path", ".github/workflows/other.yml"), ("head_branch", "main"),
+            ("workflow_id", 6), ("run_attempt", 0), ("path", ".github/workflows/other.yml"), ("head_branch", "main"),
             ("head_sha", "bad"), ("head_repository", {"full_name": "fork/ChapterBar"}),
             ("repository", {"full_name": "other/ChapterBar"}), ("head_repository", None),
         ]:
@@ -34,6 +36,13 @@ class PromotionTest(unittest.TestCase):
             bad[key] = value
             with self.subTest(key=key):
                 self.assertFalse(eligible(bad, REPO, 5))
+
+    def test_release_order(self):
+        self.assertTrue(can_publish("0.3.6", ["v0.3.5", "v0.2.9"]))
+        self.assertFalse(can_publish("0.3.4", ["v0.3.5"]))
+        self.assertFalse(can_publish("0.3.5", ["v0.3.5"]))
+        self.assertTrue(can_publish("0.10.0", ["v0.9.9"]))
+        self.assertTrue(can_publish("0.3.6", ["v0.4.0-beta"]))
 
     def test_source_tree(self):
         with patch("release_candidate.subprocess.run") as run, patch("release_candidate.git") as git:
@@ -51,7 +60,7 @@ class PromotionTest(unittest.TestCase):
             z.writestr("ChapterBar.app/Contents/Info.plist", "fixture")
         h = hashlib.sha256((d / ASSET).read_bytes()).hexdigest()
         (d / SUMS).write_text(f"{h}  {ASSET}\n")
-        m = dict(schema=2, repository=REPO, commit=COMMIT, tree=TREE, run_id=RUN, version=VERSION, sha256=h)
+        m = dict(schema=3, repository=REPO, commit=COMMIT, tree=TREE, run_id=RUN, run_attempt=ATTEMPT, version=VERSION, sha256=h)
         (d / MANIFEST).write_text(json.dumps(m))
         return m
 
@@ -59,16 +68,17 @@ class PromotionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             m = self.fixture(d)
-            self.assertEqual(verify(d, REPO, COMMIT, TREE, VERSION, RUN), m)
-            for key, bad in [("commit", "c"*40), ("tree", "d"*40), ("run_id", 13),
+            self.assertEqual(verify(d, REPO, COMMIT, TREE, VERSION, RUN, ATTEMPT), m)
+            self.assertEqual(verify(d, REPO, COMMIT, TREE, VERSION, RUN, ATTEMPT+1), m)
+            for key, bad in [("commit", "c"*40), ("tree", "d"*40), ("run_id", 13), ("run_attempt", 3), ("run_attempt", 0), ("run_attempt", True),
                              ("version", "0.3.6"), ("repository", "fork/repo"), ("sha256", "0"*64)]:
                 (d / MANIFEST).write_text(json.dumps({**m, key: bad}))
                 with self.subTest(key=key), self.assertRaises(ValueError):
-                    verify(d, REPO, COMMIT, TREE, VERSION, RUN)
+                    verify(d, REPO, COMMIT, TREE, VERSION, RUN, ATTEMPT)
             (d / MANIFEST).write_text(json.dumps(m))
             (d / ASSET).write_bytes(b"tampered")
             with self.assertRaises(ValueError):
-                verify(d, REPO, COMMIT, TREE, VERSION, RUN)
+                verify(d, REPO, COMMIT, TREE, VERSION, RUN, ATTEMPT)
 
     def test_outer_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,7 +92,7 @@ class PromotionTest(unittest.TestCase):
                     z.write(p, p.name)
             digest = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
             unpack_outer(archive, out, digest)
-            verify(out, REPO, COMMIT, TREE, VERSION, RUN)
+            verify(out, REPO, COMMIT, TREE, VERSION, RUN, ATTEMPT)
             with self.assertRaises(ValueError):
                 unpack_outer(archive, out, "sha256:" + "0"*64)
             with self.assertRaises(ValueError):
