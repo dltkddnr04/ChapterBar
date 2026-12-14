@@ -34,7 +34,7 @@ Requires a Mac with a Touch Bar and Safari.
 
 Downloads the latest official release, verifies SHA-256 and the code signature, stops the old app, replaces it and launches it. Rerun the same command to update. No Homebrew or sudo is required. Installs to `/Applications`, or `~/Applications` for a fresh install when the system folder is not writable.
 
-The app is not notarized. Quarantine removal applies only to ChapterBar and requires explicit consent. Safari developer settings and macOS Automation permission must be approved by the user; the installer guides you. If already configured, use `bash "$installer" --skip-setup` to skip the guidance.
+The app is not notarized. Quarantine removal applies only to ChapterBar and requires explicit consent. Safari developer settings and macOS Automation permission must be approved by the user; the in-app Safari setup wizard guides you on fresh installation. Reopen it from **Safari 연결 설정…** in the menu bar. The wizard never changes Safari preferences.
 
 [Review installer source](install.sh)
 

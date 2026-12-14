@@ -128,31 +128,30 @@ main(){
     finished=1
     say "Installed: $app ($tag)"
     say "[5/6] Safari setup / Safari 초기 설정"
+    local wizard=0
+    # Older releases still need the original guidance.
     if [[ "$setup" == 1 ]]; then
-        say "Safari requires two settings. Existing permissions are preserved."
-        say "1. Safari > Settings > Advanced > Show features for web developers"
-        say "   Safari > 설정 > 고급 > 웹 개발자용 기능 보기"
-        say "2. Safari > Settings > Developer > Automation > Allow JavaScript from Apple Events"
-        say "   Safari > 설정 > 개발자 > 자동화 > Apple Events의 JavaScript 허용"
-        say "   Older Safari: Develop menu."
-        if ask "Open Safari to check these settings? / Safari 설정을 확인할까요?"; then
-            open -a Safari || say "Open Safari manually."
-            printf '%s' "Press Return after enabling both settings / 설정 완료 후 Enter: " >/dev/tty
-            read -r _ </dev/tty || true
+        local major minor patch
+        IFS=. read -r major minor patch <<< "$version"
+        if (( 10#$major > 0 || 10#$minor > 1 || (10#$minor == 1 && 10#$patch >= 38) )); then
+            if [[ ! -e "$backup" ]]; then wizard=1; fi
+            say "Safari 연결 설정은 ChapterBar 메뉴에서도 열 수 있습니다."
+        else
+            say "Safari > Settings > Advanced > Show features for web developers"
+            say "Safari > Settings > Developer > Automation > Allow JavaScript from Apple Events"
+            if ask "Open Safari? / Safari를 열까요?"; then open -a Safari || true; fi
         fi
-    else
-        say "Setup guidance skipped. Safari settings must already be enabled."
     fi
     say "[6/6] Launch / 실행"
-    if ! open "$app"; then
+    launch_app(){
+        if [[ "$wizard" == 1 ]]; then open "$app" --args --setup; else open "$app"; fi
+    }
+    if ! launch_app; then
         say "Installed successfully, but macOS could not launch the app."
         say "Check System Settings > Privacy & Security; never override a malware warning."
         exit 1
     fi
-    say "Open a YouTube video in Safari and choose Allow if macOS asks whether ChapterBar may control Safari."
-    say "Safari에서 YouTube를 열고 ChapterBar의 Safari 제어 권한 요청에 허용을 선택하세요."
-    say "If denied: System Settings > Privacy & Security > Automation > ChapterBar > Safari."
-    say "Update / 업데이트: run this same installer again."
+    say "Installed / 설치 완료: $tag"
     exit 0
 }
 if [[ "$0" == "$BASH_SOURCE" ]]; then main "$@"; fi

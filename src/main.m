@@ -9,6 +9,7 @@
 #import <string.h>
 #import "interaction.h"
 #import "state_validation.h"
+#import "setup_wizard.h"
 
 static NSString *const itemID=@"local.touchbarchapters.timeline";
 static NSString *const emptyEscapeID=@"local.touchbarchapters.experimental.empty-escape";
@@ -547,6 +548,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property(strong) NSStatusItem *status;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
 @property BOOL updating;
+@property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS;
 @property BOOL presented, polling, enabled, busy;
@@ -589,7 +591,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         }
         [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"ChapterBar v%@ 업데이트",output];
-        alert.informativeText=[NSString stringWithFormat:@"현재 v%@ → v%@. 공식 GitHub 릴리스를 다운로드하고 SHA-256 및 코드 무결성을 검증한 후 앱을 교체하고 다시 실행합니다.\n\nChapterBar는 Apple 공증을 받지 않았습니다. 신뢰하는 경우에만 진행하세요. 앱의 격리 속성만 제거하며 Safari 권한은 다시 요청될 수 있습니다.",current,output];
+        alert.informativeText=[NSString stringWithFormat:@"v%@ → v%@\n검증 후 자동 재시작합니다.\n미공증 앱입니다. 신뢰하면 ChapterBar의 격리 속성만 제거합니다.",current,output];
         [alert addButtonWithTitle:@"업데이트"];[alert addButtonWithTitle:@"취소"];
         if([alert runModal]!=NSAlertFirstButtonReturn){[self setUpdateBusy:NO title:nil];return;}
         [self setUpdateBusy:YES title:@"다운로드 및 검증 중…"];
@@ -615,6 +617,10 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
             [NSApp terminate:nil];
         });
     });
+}
+- (void)showSetup:(id)sender {
+    if(!self.setupWizard)self.setupWizard=[[CBSetupWizard alloc] initWithQueue:self.queue];
+    [self invalidatePresentation];[self.setupWizard show];
 }
 - (void)updateStatusMenu {
     // enabled is the user's auto-display preference, not the unreliable cached
@@ -703,7 +709,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
     versionItem.enabled=NO;[menu addItem:versionItem];
     self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
-    self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];[menu addItem:NSMenuItem.separatorItem];
+    self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];
+    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];[menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
     self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 다시 열기" action:@selector(manual:) keyEquivalent:@""];
@@ -723,6 +730,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.timer=[NSTimer timerWithTimeInterval:.20 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
 }
 - (BOOL)safariFront {return [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Safari"];}
 - (void)restoreTray {
@@ -789,6 +797,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.bridgeRetryAt=CACurrentMediaTime()+tb_bridge_backoff(self.bridgeFailures);
 }
 - (void)tick:(id)sender {
+    if(self.setupWizard.isRunning)return;
     if(!self.enabled||![self safariFront]){
         if(self.timeline.state||self.presented)[self invalidatePresentation];
         return;
@@ -836,6 +845,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
 }
 - (void)send:(NSString *)op time:(double)t {
+    if(self.setupWizard.isRunning)return;
     NSString *videoID=self.timeline.state[@"id"],*documentToken=self.timeline.state[@"documentToken"];if(!videoID||!documentToken.length||!self.enabled||![self safariFront]||!isfinite(t))return;
     BOOL seek=[op isEqualToString:@"seek"];if(self.busy&&!seek)return;
     if(seek)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
