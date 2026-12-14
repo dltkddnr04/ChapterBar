@@ -16,6 +16,9 @@
 @property(strong) NSStatusItem *status;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
 @property BOOL updating;
+@property(copy) NSString *playbackRequest;
+@property BOOL playbackDesiredPaused,playbackDelivered;
+@property double playbackDeadline;
 @property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS,*scrubJS,*combinedJS;

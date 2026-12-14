@@ -34,9 +34,9 @@ assert.equal(a.v.currentTime,42);assert.equal(a.poll().scrubbing,false);
 assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.send('scrubPreview',150),'ok');
 assert.equal(a.events.at(-1).clientX,400);assert.equal(a.send('scrubEnd',180),'ok');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,180);assert.deepEqual(a.seeks,[]);assert.equal(a.timers.size,0);
 a=setup(true);a.send('scrubPreview',20);a.send('scrubEnd',30);assert.equal(a.v.paused,true);
-a=setup();a.send('scrubPreview',20);a.expire();assert.equal(a.v.paused,false);assert.equal(a.timers.size,0);
-a=setup();a.send('scrubPreview',20);a.send('scrubCancel');assert.equal(a.v.paused,false);
-a=setup();a.send('scrubPreview',20);a.window.emit('blur');assert.equal(a.v.paused,false);
+a=setup();a.send('scrubPreview',20);a.expire();assert.equal(a.v.paused,false);assert.equal(a.timers.size,0);assert.equal(a.v.currentTime,42);
+a=setup();a.send('scrubPreview',20);a.send('scrubCancel');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,42);
+a=setup();a.send('scrubPreview',20);a.window.emit('blur');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,42);
 a=setup();a.send('scrubPreview',20);a.location.href='https://www.youtube.com/watch?v=other';a.expire();assert.equal(a.v.paused,true);
 a=setup();assert.equal(a.poll().scrubbing,false);a.window.emit('pointermove',a.event(400));assert.equal(a.poll().scrubbing,false);
 a.window.emit('pointerdown',a.event(400,{isTrusted:false}));assert.equal(a.poll().scrubbing,false);
@@ -98,3 +98,11 @@ assert.equal(ignored.v.currentTime,42);
 let verified=setup(true);verified.poll();verified.send('scrubPreview',200);verified.send('scrubEnd',200);
 assert.equal(verified.window.__chapterBarCommandEvidence.confirmed,true);
 console.log('PASS: ignored synthetic events do not masquerade as confirmed seek');
+
+(async()=>{
+  let x=setup();x.poll();x.send('scrubPreview',150);x.replacePlayer();x.poll();assert.equal(x.window.__chapterBarNativeScrubV1,undefined);assert.equal(x.timers.size,0);
+  x=setup();x.poll();assert.equal(x.send('toggle',0,'pause-1'),'ok');assert.equal(x.poll(true).playback.status,'delivered');assert.equal(x.v.paused,true);
+  x.v.play=()=>Promise.reject(Error('denied'));assert.equal(x.send('toggle',0,'play-1'),'ok');await new Promise(resolve=>setImmediate(resolve));assert.equal(x.poll(true).playback.status,'rejected');assert.equal(x.v.paused,true);
+  x.v.play=()=>{x.v.paused=false;return Promise.resolve();};assert.equal(x.send('toggle',0,'play-2'),'ok');await new Promise(resolve=>setImmediate(resolve));assert.equal(x.poll(true).playback.status,'delivered');assert.equal(x.poll(true).paused,false);
+  console.log('PASS: scrub cancellation, replaced player cleanup and asynchronous playback receipts');
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -25,6 +25,11 @@ static inline BOOL tb_valid_state(id payload) {
     if(s[@"advancing"]&&!tb_finite_number(s[@"advancing"]))return NO;
     if(s[@"scrubSource"]&&![s[@"scrubSource"] isKindOfClass:NSString.class])return NO;
     if(([s[@"scrubbing"] boolValue]||[s[@"scrubSettling"] boolValue])&&(!tb_finite_number(s[@"scrubTime"])||[s[@"scrubTime"] doubleValue]<0||[s[@"scrubTime"] doubleValue]>d))return NO;
+    id playback=s[@"playback"];
+    if(playback&&playback!=NSNull.null){
+        if(![playback isKindOfClass:NSDictionary.class]||![playback[@"request"] isKindOfClass:NSString.class]||[playback[@"request"] length]>128||
+            !tb_finite_number(playback[@"desiredPaused"])||![ @[@"pending",@"delivered",@"rejected"] containsObject:playback[@"status"]?:NSNull.null])return NO;
+    }
     if(![s[@"chapters"] isKindOfClass:NSArray.class]||![s[@"diagnostics"] isKindOfClass:NSDictionary.class])return NO;
     if([s[@"chapters"] count]>2048)return NO;
     double previous=-1;

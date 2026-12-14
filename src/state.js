@@ -1,6 +1,11 @@
 (window.__chapterBarStateReaderV5 = (knownHeatToken, fast, knownMetadataToken="") => {
-  if (location.hostname !== 'www.youtube.com' || location.pathname !== '/watch') return JSON.stringify({active:false});
   const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
+  const native=window.__chapterBarNativeScrubV1;
+  const watch=location.hostname==='www.youtube.com'&&location.pathname==='/watch';
+  const urlID=watch?new URL(location.href).searchParams.get('v'):null;
+  if(native&&(native.id!==urlID||native.video!==v||native.player!==p||p?.classList.contains('ad-showing')))native.release(false);
+  else if(native&&!p?.contains(native.bar))native.release('cancel');
+  if(!watch)return JSON.stringify({active:false});
   if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});
   const id=new URL(location.href).searchParams.get('v'); if(!id)return JSON.stringify({active:false});
   const flexy=document.querySelector('ytd-watch-flexy');
@@ -29,9 +34,9 @@
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
   // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&browser.version!==4){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
+  if(browser&&browser.version!==5){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={version:4,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    browser={version:5,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
     const b=browser;
     const clock=()=>Date.now();
     const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
@@ -103,7 +108,7 @@
     const begin=(e,bar)=>{
       b.settle=null;b.preview=null;b.bar=bar;b.initialMedia=b.video.currentTime;b.initialSlider=slider();if(!sample(e)){stop();return;}
       const native=window.__chapterBarNativeScrubV1;
-      if(native)native.release(true);
+      if(native)native.release('cancel');
       b.kind=kind(e);b.pointer=b.kind==='pointer'?e.pointerId:0;b.active=true;
     };
     const down=e=>{
@@ -175,7 +180,9 @@
   if(position.scrubTime!==null)position.scrubTime=Math.max(0,Math.min(v.duration,position.scrubTime));
   // Fast path: preserve verified chapter metadata and raster identity; update
   // only the live fields. Full scans still run periodically and on identity changes.
-  const live={presentationRevision:window.__chapterBarPresentationV1.value,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
+  const playback=window.__chapterBarPlaybackV2;
+  const playbackState=playback&&playback.id===id&&playback.video===v&&playback.player===p?{request:playback.request,desiredPaused:playback.desiredPaused,status:playback.status}:null;
+  const live={playback:playbackState,presentationRevision:window.__chapterBarPresentationV1.value,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
   const snapshot=window.__chapterBarStateSnapshot;
   if(fast&&snapshot?.id===id&&snapshot.duration===v.duration){
     const diagnostic=snapshot.diagnostics||{};
