@@ -43,6 +43,10 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 
 </details>
 
+### 0.2.0 실시간 연결 (선택 사항)
+
+Safari 설정 → 개발자에서 서명되지 않은 확장 허용을 선택한 후, 확장 프로그램에서 **ChapterBar Live Bridge**를 활성화하고 YouTube 접근을 허용하세요. 이 기능은 로컬 WebSocket을 사용하며 외부 서버가 필요하지 않습니다. 확장이 연결되지 않으면 기존 Apple Events 경로를 사용합니다. 개발자 설정이 필요 없는 서명된 배포는 아직 지원하지 않습니다.
+
 ## 사용법
 
 Safari에서 YouTube 영상을 재생하세요.

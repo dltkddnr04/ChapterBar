@@ -11,6 +11,8 @@
 #import "adaptive_touch.h"
 #import "state_validation.h"
 #import "setup_wizard.h"
+#import "live_bridge.h"
+#import <SafariServices/SafariServices.h>
 
 static NSString *const itemID=@"local.touchbarchapters.timeline";
 static NSString *const emptyEscapeID=@"local.touchbarchapters.experimental.empty-escape";
@@ -671,7 +673,11 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property BOOL updating;
 @property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
-@property(strong) NSString *stateJS,*scrubJS;
+@property(strong) NSString *stateJS,*scrubJS,*livePageJS;
+@property(strong) CBLiveBridge *liveBridge;
+@property double lastLiveState,lastLiveConfig;
+@property NSUInteger liveRequest;
+@property(copy) NSString *liveDocument;
 @property double lastPollAt,lastFullPollAt,scrubPollLatency,targetUncertainSince;
 @property double lastPreviewAt,lastPreviewTarget;
 @property(copy) NSString *lastPreviewGesture;
@@ -771,7 +777,13 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.queue=dispatch_queue_create("local.touchbarchapters.safari",DISPATCH_QUEUE_SERIAL);
     self.stateJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"state" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
-    if(!self.stateJS.length||!self.scrubJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
+    self.livePageJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"live_page" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    self.liveBridge=[CBLiveBridge new];
+    __weak Delegate *bridgeSelf=self;
+    self.liveBridge.onMessage=^(NSDictionary *message){[bridgeSelf acceptLive:message];};
+    self.liveBridge.onDisconnect=^{Delegate *s=bridgeSelf;s.lastLiveState=0;s.lastLiveConfig=0;};
+    [self.liveBridge start];
+    if(!self.stateJS.length||!self.scrubJS.length||!self.livePageJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
     self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t,NSString *gesture){[weakSelf send:op time:t gesture:gesture];};
@@ -906,6 +918,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
 - (void)invalidatePresentation {
+    self.lastLiveState=0;self.lastLiveConfig=0;self.liveDocument=nil;
     self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.scrubPollLatency=0;self.targetUncertain=NO;self.targetUncertainSince=0;
     [self.timeline clearState];self.lastStateKey=nil;
     [self hide];[self updatePlaybackButton];
@@ -924,6 +937,41 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     if(self.bridgeFailures<5)self.bridgeFailures++;
     self.bridgeRetryAt=CACurrentMediaTime()+tb_bridge_backoff(self.bridgeFailures);
 }
+- (BOOL)liveReady {
+    return self.liveBridge.connected&&self.lastLiveState>0&&CACurrentMediaTime()-self.lastLiveState<2.5&&[self.liveDocument isEqual:self.timeline.state[@"documentToken"]];
+}
+- (void)configureLive {
+    NSString *doc=self.timeline.state[@"documentToken"];
+    if(!doc.length||!self.liveBridge.port||!self.liveBridge.token.length)return;
+    double now=CACurrentMediaTime();
+    if(now-self.lastLiveConfig<2&&[self.liveDocument isEqual:doc])return;
+    self.lastLiveConfig=now;self.liveDocument=doc;
+    if(@available(macOS 11.0,*)){
+        [SFSafariApplication dispatchMessageWithName:@"chapterbar-config" toExtensionWithIdentifier:@"local.touchbarchapters.app.livebridge" userInfo:@{@"protocol":@2,@"port":@(self.liveBridge.port),@"token":self.liveBridge.token,@"documentToken":doc} completionHandler:^(NSError *error){}];
+    }
+}
+- (void)acceptLive:(NSDictionary *)message {
+    if(!self.enabled||self.setupWizard.isRunning||![self safariFront]||![message[@"documentToken"] isEqual:self.liveDocument]||![self.liveDocument isEqual:self.timeline.state[@"documentToken"]])return;
+    NSString *type=message[@"type"];
+    if([type isEqual:@"inactive"]){self.lastLiveState=0;self.lastPollAt=0;return;}
+    if([type isEqual:@"ack"]){
+        if([message[@"id"] isEqual:self.timeline.state[@"id"]]&&[message[@"request"] isEqual:@(self.liveRequest)]){
+            if([message[@"result"] isEqual:@"browser-owned"])[self.timeline cancelInput];
+            if(self.timeline.pendingSeek&&![message[@"result"] isEqual:@"ok"])[self.timeline clearPending];
+        }
+        return;
+    }
+    if(![type isEqual:@"snapshot"]&&![type isEqual:@"state"])return;
+    // A delta can never change document/video identity or metadata.
+    NSMutableDictionary *state=[type isEqual:@"snapshot"]?[message mutableCopy]:[self.timeline.state mutableCopy];
+    if([type isEqual:@"state"]){
+        if(![message[@"id"] isEqual:state[@"id"]]||![message[@"duration"] isEqual:state[@"duration"]])return;
+        for(NSString *key in @[@"time",@"paused",@"rate",@"seeking",@"scrubbing",@"scrubTime",@"fullscreenTarget"])if(message[key])state[key]=message[key];
+    }
+    if(!tb_valid_state(state)||![state[@"documentToken"] isEqual:self.liveDocument])return;
+    self.lastLiveState=CACurrentMediaTime();self.targetUncertain=NO;
+    [self.timeline acceptState:state];[self updatePlaybackButton];[self show];
+}
 - (void)tick:(id)sender {
     if(self.setupWizard.isRunning)return;
     if(!self.enabled||![self safariFront]){
@@ -934,6 +982,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     // A stationary drag still renews the page-side recovery lease.
     [self.timeline sendScrubPreview];
     if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline clearPending];NSLog(@"seek confirmation timeout");}
+    if([self liveReady])return;
+    [self configureLive];
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
     BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue];
@@ -946,6 +996,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known] options:0 error:nil];
     NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
     NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
+    // The full read also bootstraps the persistent page endpoint, once per document.
+    js=[NSString stringWithFormat:@"(()=>{const result=(%@);if(JSON.parse(result).active)(%@)(%@);return result;})()",js,self.livePageJS,self.scrubJS];
     // The full script is the fallback if a cached direct route misses.
     NSString *fastJS=fast?[NSString stringWithFormat:@"window.__chapterBarStateReaderV3(%@ [0],true)",tokenJSON?:@"[\"\"]"]:nil;
     self.polling=YES;NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
@@ -980,7 +1032,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
             NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
             if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
             if(![self.timeline.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]||![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]])NSLog(@"FULLSCREEN target mode=%@ video=%@",[obj[@"fullscreenTarget"] boolValue]?@"focused-fullscreen":@"selected-tab",obj[@"id"]);
-            [self.timeline acceptState:obj];[self updatePlaybackButton];[self show];
+            if(![self liveReady]){[self.timeline acceptState:obj];[self updatePlaybackButton];[self show];[self configureLive];}
         });
     }});
 }
@@ -1022,6 +1074,13 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
     NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;
     if(seek){self.timeline.pendingSeek=YES;self.timeline.pendingVideoID=videoID;self.timeline.pendingTime=t;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+5;self.timeline.needsDisplay=YES;}
+    if([self liveReady]){
+        NSUInteger request=++self.liveRequest;
+        BOOL accepted=[self.liveBridge send:@{@"type":@"command",@"op":op,@"id":videoID,@"documentToken":documentToken,@"time":@(t),@"gesture":gesture?:@"",@"request":@(request)}];
+        if(accepted)return;
+        // An ambiguous transport failure is never replayed as a side effect.
+        self.lastLiveState=0;[self.timeline clearPending];return;
+    }
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[op,videoID,@(t),gesture?:@""] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if(!json||!self.scrubJS.length)return;
     NSString *js=[NSString stringWithFormat:@"(%@)(...%@)",self.scrubJS,json];
@@ -1075,7 +1134,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 }
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {
-    self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
+    self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;[self.liveBridge stop];
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[self.timer invalidate];[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){SEL rm=NSSelectorFromString(@"removeSystemTrayItem:");if([NSTouchBarItem respondsToSelector:rm])((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,rm,self.tray);void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);void (*p)(NSString *,BOOL)=h?dlsym(h,"DFRElementSetControlStripPresenceForIdentifier"):NULL;if(p)p(trayID,NO);}
 }
 @end
