@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChapterBar — Install</title>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:700px;margin:12vh auto;padding:0 24px}h1{font-size:2.2rem;letter-spacing:-.04em}pre{padding:16px;overflow:auto;border:1px solid #8886;border-radius:10px;font-size:13px}button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;cursor:pointer}
+</style>
+<h1>ChapterBar</h1>
+<p>YouTube chapters and replay heatmaps on your MacBook Touch Bar.</p>
+<h2>Install</h2>
+<pre><code id="command">s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) &amp;&amp; bash -c "$s" -- --trust-release</code></pre>
+<button id="copy">Copy command</button>
+<p>The command downloads the official installer in full before executing it. Run only if you trust the release. The trust flag removes quarantine only from the verified, non-notarized ChapterBar app. Safari setup is handled in the app.</p>
+<p><a href="https://github.com/dltkddnr04/ChapterBar">GitHub</a> · <a href="https://github.com/dltkddnr04/ChapterBar/releases/latest">Latest release</a> · <a href="install.sh">Installer source</a></p>
+<script>document.getElementById('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('command').textContent);document.getElementById('copy').textContent='Copied';}catch(e){document.getElementById('copy').textContent='Select and copy the command';}});</script>
+</html>

@@ -1,0 +1,44 @@
+name: Publish installer to Pages
+on:
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - site/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: chapterbar-pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+      - name: Prepare website
+        run: |
+          bash -n install.sh
+          bash tests/install.test.sh
+          mkdir -p _site
+          cp site/index.html _site/index.html
+          cp install.sh _site/i
+          cp install.sh _site/install.sh
+          touch _site/.nojekyll
+          cmp install.sh _site/i
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
+        id: deployment
