@@ -60,12 +60,12 @@ main(){
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    say "[1/6] Latest release / 최신 릴리스 확인"
+    say "최신 버전 확인 중…"
     url=$(curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
     tag=$(release_tag "$url") || die "Unexpected release URL: $url"
     version=$(printf '%s' "$tag" | cut -c2-)
     say "ChapterBar $tag"
-    say "[2/6] Download & verify / 다운로드 및 검증"
+    say "다운로드 중…"
     curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 180 -o "$work/$asset" "$repo/releases/download/$tag/$asset"
     curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o "$work/SHA256SUMS.txt" "$repo/releases/download/$tag/SHA256SUMS.txt"
     verify_archive "$work/$asset" "$work/SHA256SUMS.txt" || die "SHA-256 mismatch. Nothing installed."
@@ -76,7 +76,6 @@ main(){
     codesign --verify --deep --strict "$bundle" || die "Code signature verification failed."
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")" == local.touchbarchapters.app ]] || die "Unexpected bundle identifier."
     [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" == "$version" ]] || die "Release version mismatch."
-    say "[3/6] Prepare installation / 설치 준비"
     # Update the existing location rather than silently creating a duplicate.
     if [[ -e /Applications/ChapterBar.app || -L /Applications/ChapterBar.app ]]; then
         dest=/Applications
@@ -98,9 +97,8 @@ main(){
     backup="$stage/previous.app"
     ditto "$bundle" "$stage/ChapterBar.app"
     codesign --verify --deep --strict "$stage/ChapterBar.app" || die "Staged signature verification failed."
-    say "ChapterBar is ad-hoc signed and not Apple-notarized."
-    say "SHA-256 and code integrity checks do not certify that an app is malware-free."
-    if ask "Trust this official release and remove quarantine from ChapterBar only? / 이 릴리스를 신뢰하고 ChapterBar의 격리 속성만 제거할까요?"; then
+    say "ChapterBar는 Apple 미공증 앱입니다."
+    if ask "ChapterBar를 신뢰하고 이 앱의 격리 속성을 제거할까요?"; then
         # Remove only an existing attribute on this verified staged bundle.
         if xattr -lr "$stage/ChapterBar.app" | grep 'com.apple.quarantine' >/dev/null; then
             xattr -dr com.apple.quarantine "$stage/ChapterBar.app" || die "Could not remove quarantine."
@@ -108,7 +106,7 @@ main(){
     else
         say "Quarantine unchanged. If blocked, use macOS Privacy & Security after verifying the source."
     fi
-    say "[4/6] Install or update / 설치 또는 업데이트"
+    say "설치 중…"
     # Stop only ChapterBar processes belonging to this user.
     if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then
         pkill -TERM -u "$(id -u)" -x ChapterBar || true
@@ -126,8 +124,6 @@ main(){
         die "Installed signature verification failed; restoring previous app."
     fi
     finished=1
-    say "Installed: $app ($tag)"
-    say "[5/6] Safari setup / Safari 초기 설정"
     local wizard=0
     # Older releases still need the original guidance.
     if [[ "$setup" == 1 ]]; then
@@ -135,14 +131,12 @@ main(){
         IFS=. read -r major minor patch <<< "$version"
         if (( 10#$major > 0 || 10#$minor > 1 || (10#$minor == 1 && 10#$patch >= 38) )); then
             if [[ ! -e "$backup" ]]; then wizard=1; fi
-            say "Safari 연결 설정은 ChapterBar 메뉴에서도 열 수 있습니다."
         else
             say "Safari > Settings > Advanced > Show features for web developers"
             say "Safari > Settings > Developer > Automation > Allow JavaScript from Apple Events"
             if ask "Open Safari? / Safari를 열까요?"; then open -a Safari || true; fi
         fi
     fi
-    say "[6/6] Launch / 실행"
     launch_app(){
         if [[ "$wizard" == 1 ]]; then open "$app" --args --setup; else open "$app"; fi
     }
@@ -151,7 +145,7 @@ main(){
         say "Check System Settings > Privacy & Security; never override a malware warning."
         exit 1
     fi
-    say "Installed / 설치 완료: $tag"
+    say "설치 완료: ChapterBar $tag"
     exit 0
 }
-if [[ "$0" == "$BASH_SOURCE" ]]; then main "$@"; fi
+if [[ "$0" == "${BASH_SOURCE[0]:-$0}" ]]; then main "$@"; fi

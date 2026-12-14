@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source ./install.sh
+# The short README command executes a completely downloaded script via bash -c.
+[[ "$(bash -c "$(cat ./install.sh)" -- --help)" == *"Usage: bash install.sh"* ]]
 [[ "$(release_tag "$repo/releases/tag/v0.1.29")" == v0.1.29 ]]
 ! release_tag 'https://example.com/releases/tag/v0.1.29'
 ! release_tag "$repo/releases/tag/not-a-version"
