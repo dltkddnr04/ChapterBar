@@ -178,7 +178,8 @@
   const live={presentationRevision:window.__chapterBarPresentationV1.value,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
   const snapshot=window.__chapterBarStateSnapshot;
   if(fast&&snapshot?.id===id&&snapshot.duration===v.duration){
-    const result={...snapshot,...live};
+    const diagnostic=snapshot.diagnostics||{};
+    const result={...snapshot,...live,diagnostics:{activeIndex:diagnostic.activeIndex,activeTitle:diagnostic.activeTitle,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration}};
     if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;
     return JSON.stringify(result);
   }

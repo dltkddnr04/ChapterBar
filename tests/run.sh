@@ -21,6 +21,14 @@ done
 if [[ $(uname -s) == Darwin ]]; then
   xcrun clang -fobjc-arc -framework Foundation tests/payload.test.m -o "$tmp/payload"
   "$tmp/payload"
+  xcrun clang -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap"
+  mkdir "$tmp/a" "$tmp/b"
+  echo old > "$tmp/a/version"; echo new > "$tmp/b/version"
+  "$tmp/swap" "$tmp/a" "$tmp/b"
+  [[ "$(cat "$tmp/a/version")" == new && "$(cat "$tmp/b/version")" == old ]]
+  "$tmp/swap" "$tmp/a" "$tmp/b"
+  [[ "$(cat "$tmp/a/version")" == old && "$(cat "$tmp/b/version")" == new ]]
+  echo "PASS: atomic exchange and rollback"
 else
   echo 'SKIP: Foundation payload validation test (macOS required)'
 fi

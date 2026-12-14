@@ -40,17 +40,19 @@
         window.removeEventListener('pagehide',session.lost,true);
         window.removeEventListener('blur',session.lost,true);
         document.removeEventListener('visibilitychange',session.visibility,true);
-        if(window.__chapterBarNativeScrubV1!==session)return;
+        if(window.__chapterBarNativeScrubV1!==session)return false;
         delete window.__chapterBarNativeScrubV1;
+        let released=false;
         if(restore&&same()){
           // Let YouTube finish its native gesture before correcting playback state.
           if(session.down&&session.point!==null){
-            session.emit('mouseup',session.point,0);
+            released=session.emit('mouseup',session.point,0);
             session.emit('mouseout',session.point,0,true);
           }
           if(session.wasPlaying&&!v.ended){if(v.paused)Promise.resolve(v.play()).catch(()=>{});}
           else if(!v.paused)v.pause();
         }
+        return released;
       };
       s.lost=()=>session.release(true);
       s.visibility=()=>{if(document.visibilityState==='hidden')session.release(true);};
@@ -75,7 +77,7 @@
       // The first held move lets handlers enter drag mode even without displacement.
       if(!s.sentHeldMove){s.emit('mousemove',t,1);s.sentHeldMove=true;}
     }
-    if(ending){s.release(true);return 'ok';}
+    if(ending)return s.release(true)?'ok':'scrub-ui-unavailable';
     return 'ok';
   }
   if(s)s.release(true);

@@ -43,6 +43,7 @@ jobs:
         run: |
           bash build.sh
           xcrun lipo build/ChapterBar.app/Contents/MacOS/ChapterBar -verify_arch x86_64 arm64
+          xcrun lipo build/ChapterBar.app/Contents/MacOS/ChapterBarSwap -verify_arch x86_64 arm64
           codesign --verify --deep --strict --verbose=2 build/ChapterBar.app
           test ! -d build/ChapterBar.app/Contents/PlugIns
           test ! -e build/ChapterBar.app/Contents/Resources/live_page.js

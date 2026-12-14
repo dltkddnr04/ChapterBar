@@ -38,10 +38,13 @@ main(){
     local tag url version bundle dest
     finished=0
     work=$(mktemp -d)
-    stage=; backup=; app=
+    stage=; backup=; app=; mutation_lock=; swapped=0; swap_helper=
     cleanup(){
         local rc=$?
         trap - EXIT
+        if [[ "$finished" == 0 && "$swapped" == 1 && -d "$backup" && -d "$app" ]]; then
+            if "$swap_helper" "$app" "$backup"; then swapped=0; else say "Previous version preserved at: $backup" >&2; fi
+        fi
         if [[ "$finished" == 0 && -n "$backup" && ! -e "$app" && -e "$backup" ]]; then
             mv "$backup" "$app" || say "Restore manually / 수동 복구: $backup -> $app" >&2
         fi
@@ -53,6 +56,7 @@ main(){
                 rm -rf "$stage"
             fi
         fi
+        if [[ -n "$mutation_lock" ]]; then rmdir "$mutation_lock" 2>/dev/null || true; fi
         rm -rf "$work"
         exit "$rc"
     }
@@ -94,8 +98,8 @@ main(){
         [[ -d "$app" && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" == local.touchbarchapters.app ]] || die "Unexpected existing app: $app"
     fi
     stage=$(mktemp -d "$dest/.chapterbar-install.XXXXXXXX")
-    backup="$stage/previous.app"
-    ditto "$bundle" "$stage/ChapterBar.app"
+    backup="$stage/ChapterBar.app"
+    ditto "$bundle" "$backup"
     codesign --verify --deep --strict "$stage/ChapterBar.app" || die "Staged signature verification failed."
     # Explicit command-line opt-in; never prompt or change global security settings.
     if [[ "$trust" == 1 ]]; then
@@ -103,6 +107,11 @@ main(){
             xattr -dr com.apple.quarantine "$stage/ChapterBar.app" || die "Could not remove quarantine."
         fi
     fi
+    swap_helper="$work/unpacked/ChapterBar.app/Contents/MacOS/ChapterBarSwap"
+    [[ -x "$swap_helper" ]] || die "Atomic installation helper missing."
+    local lockpath="$dest/.chapterbar-mutation.lock"
+    mkdir "$lockpath" 2>/dev/null || die "Another installation/update is active, or a previous one was interrupted: $lockpath"
+    mutation_lock="$lockpath"
     say "설치 중…"
     # Stop only ChapterBar processes belonging to this user.
     if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then
@@ -114,11 +123,15 @@ main(){
         done
         if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then die "ChapterBar is still running. Quit it and rerun."; fi
     fi
-    if [[ -e "$app" ]]; then mv "$app" "$backup"; fi
-    mv "$stage/ChapterBar.app" "$app"
+    if [[ -e "$app" ]]; then
+        "$swap_helper" "$app" "$backup" || die "Atomic replacement failed; installed app unchanged."
+        swapped=1
+    else
+        mv "$backup" "$app"
+    fi
     if ! codesign --verify --deep --strict "$app"; then
-        mv "$app" "$stage/failed.app"
-        die "Installed signature verification failed; restoring previous app."
+        if [[ "$swapped" == 0 ]]; then mv "$app" "$stage/failed.app"; fi
+        die "Installed signature verification failed; restoring previous app when available."
     fi
     finished=1
     # Safari setup belongs entirely to the app, not the terminal.
@@ -130,7 +143,8 @@ main(){
         fi
     }
     if ! launch_app; then
-        say "Installed successfully, but macOS could not launch the app."
+        finished=0
+        say "Installed bundle could not be launched; attempting rollback when available."
         say "Check System Settings > Privacy & Security; never override a malware warning."
         exit 1
     fi

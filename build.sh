@@ -29,7 +29,10 @@ iconutil -c icns "$tmp/ChapterBar.iconset" -o "$app/Contents/Resources/ChapterBa
 test -s "$app/Contents/Resources/ChapterBar.icns"
 for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do
   xcrun clang -target "$target" -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework ImageIO src/main.m src/setup_wizard.m src/safari_transport.m -o "$tmp/$target"
+  xcrun clang -target "$target" -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap-$target"
 done
 xcrun lipo -create "$tmp/x86_64-apple-macos10.15" "$tmp/arm64-apple-macos11.0" -output "$app/Contents/MacOS/ChapterBar"
+xcrun lipo -create "$tmp/swap-x86_64-apple-macos10.15" "$tmp/swap-arm64-apple-macos11.0" -output "$app/Contents/MacOS/ChapterBarSwap"
+codesign --force --sign - "$app/Contents/MacOS/ChapterBarSwap"
 codesign --force --sign - "$app"
 echo "$app"

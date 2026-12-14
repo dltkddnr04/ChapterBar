@@ -60,6 +60,8 @@ prepare(){
         xattr -dr com.apple.quarantine "$stage/unpacked/ChapterBar.app" || die "Could not remove app quarantine."
     fi
     cp "$here/update.sh" "$here/install.sh" "$stage/"
+    cp "$app/Contents/MacOS/ChapterBarSwap" "$stage/ChapterBarSwap"
+    [[ -x "$stage/ChapterBarSwap" ]] || die "Atomic replacement helper unavailable."
     rm -f "$stage/$asset" "$stage/SHA256SUMS.txt"
     ready=1
     printf '%s\n' "$stage"
@@ -70,8 +72,12 @@ apply_update(){
     installed_path "$app" || die "Invalid installed app path."
     newer "$target" "$current" || die "Invalid version transition."
     [[ "$(dirname "$here")" == "$(cd "$(dirname "$app")" && pwd -P)" && "$(basename "$here")" == .chapterbar-update.* && -O "$here" ]] || die "Invalid staging directory."
-    local next="$here/unpacked/ChapterBar.app" backup="$here/previous.app" i
-    # App exits normally, releasing its Touch Bar before replacement.
+    local next="$here/unpacked/ChapterBar.app" i
+    local lockpath="$(dirname "$app")/.chapterbar-mutation.lock"
+    mkdir "$lockpath" 2>/dev/null || die "Another installation/update is active, or a previous one was interrupted: $lockpath"
+    trap 'rmdir "$lockpath" 2>/dev/null || true' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     for i in $(seq 1 100); do
         if ! kill -0 "$parent" 2>/dev/null; then break; fi
         sleep 0.1
@@ -79,15 +85,32 @@ apply_update(){
     ! kill -0 "$parent" 2>/dev/null || die "App did not quit."
     check_app "$app" "$current" || die "Installed app changed during update."
     check_app "$next" "$target" || die "Staged app verification failed."
-    [[ ! -e "$backup" && ! -L "$backup" ]] || die "Backup already exists."
-    mv "$app" "$backup"
-    if ! mv "$next" "$app" || ! check_app "$app" "$target" || ! open "$app"; then
-        if [[ -e "$app" ]]; then mv "$app" "$here/failed.app" || die "Rollback requires manual recovery: $backup"; fi
-        mv "$backup" "$app" || die "Rollback requires manual recovery: $backup"
+    [[ -x "$here/ChapterBarSwap" && ! -e "$here/ready" && ! -L "$here/ready" ]] || die "Invalid update staging."
+    printf '%s\n%s\n' "$current" "$target" > "$here/transaction"
+    # After exchange, next holds the complete old app. Even SIGKILL cannot
+    # create an interval with no app at the installed path.
+    "$here/ChapterBarSwap" "$app" "$next" || die "Atomic replacement failed; installed version unchanged."
+    rollback(){
+        # Never replace a bundle while a ChapterBar process may be executing.
+        if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then
+            die "Startup uncertain; previous version preserved at $next"
+        fi
+        "$here/ChapterBarSwap" "$app" "$next" || die "Previous version preserved at $next; manual recovery required."
         open "$app" || true
         die "Update failed; previous version restored."
-    fi
-    rm -rf "$here"
+    }
+    check_app "$app" "$target" || rollback
+    open -n "$app" --args --update-ready "$here" || rollback
+    for i in $(seq 1 100); do
+        if [[ -f "$here/ready" && ! -L "$here/ready" ]] && [[ "$(cat "$here/ready")" == "$target" ]]; then
+            # Verify the new process remains alive beyond initial launch.
+            sleep 1
+            if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then rm -rf "$here"; return 0; fi
+            rollback
+        fi
+        sleep 0.1
+    done
+    rollback
 }
 run_updater(){
     [[ "$(uname -s)" == Darwin && "$(id -u)" != 0 ]] || die "Normal macOS user required."

@@ -16,6 +16,7 @@
 #import <sys/file.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import <sys/stat.h>
 
 static NSString *const itemID=@"local.touchbarchapters.timeline";
 static NSString *const emptyEscapeID=@"local.touchbarchapters.experimental.empty-escape";
@@ -79,6 +80,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) NSString *shownChapterTitle;
 @property(copy) NSString *otherChapterTitle;
 @property(strong) NSTimer *timeFadeTimer;
+@property(copy) NSArray *geometryChapters;
+@property double geometryWidth,geometryDuration;
+@property(strong) NSData *geometrySegments;
+@property(strong) NSBezierPath *geometryMask;
 - (void)persistTouchModel;
 - (void)resetTouchLearning;
 - (void)expireTouchLearning;
@@ -150,7 +155,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)clearState {
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
-    self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.received=0;self.needsDisplay=YES;
+    self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryChapters=nil;self.received=0;self.needsDisplay=YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
     double now=CACurrentMediaTime();
@@ -198,18 +203,22 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     CGFloat timeWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
     double frameNow=CACurrentMediaTime();
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
-    if(self.heatImage){
-        // Keep the calibrated full-video raster on its original time axis.
-        // Clip its visible area to exactly the same segments as the progress bar.
-        NSBezierPath *mask=[NSBezierPath bezierPath];
+    if(![self.geometryChapters isEqualToArray:cs]||self.geometryWidth!=w||self.geometryDuration!=d||!self.geometrySegments){
+        NSMutableData *geometry=[NSMutableData dataWithLength:cs.count*sizeof(TBSegment)];
+        TBSegment *segments=geometry.mutableBytes;NSBezierPath *mask=[NSBezierPath bezierPath];
         for(NSUInteger i=0;i<cs.count;i++){
             double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
             double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
             TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
+            segments[i]=seg;
             if(seg.width>0)[mask appendBezierPathWithRect:NSMakeRect(seg.left,y+7,seg.width,11)];
         }
+        self.geometryChapters=cs;self.geometryWidth=w;self.geometryDuration=d;self.geometrySegments=geometry;self.geometryMask=mask;
+    }
+    const TBSegment *cachedSegments=self.geometrySegments.bytes;
+    if(self.heatImage){
         [NSGraphicsContext saveGraphicsState];
-        [mask addClip];
+        [self.geometryMask addClip];
         [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         [NSGraphicsContext restoreGraphicsState];
     }
@@ -218,8 +227,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     BOOL hasChapterIndex=[activeIndex isKindOfClass:NSNumber.class] && [self.state[@"chapters"] count]>0;
     for(NSUInteger i=0;i<cs.count;i++){
         NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
-        TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
+        TBSegment seg=cachedSegments[i];
         CGFloat left=seg.left,width=seg.width;
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
         double filled=tb_segment_fill(seg,activeCenter); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
@@ -243,9 +251,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         NSString *old=self.shownChapterTitle;self.shownChapterTitle=self.otherChapterTitle;self.otherChapterTitle=old;
     }else if(before.phase!=TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_OUT){self.otherChapterTitle=activeChapter;}
     for(NSUInteger i=0;i<cs.count;i++){
-        double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
-        TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
+        TBSegment seg=cachedSegments[i];
         CGFloat left=seg.left,width=seg.width;
         double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
         if(width<=8||alpha<=0)continue;
@@ -763,7 +769,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.playButton.accessibilityLabel=@"Play";
     PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
     panel.widthBudget=600;
-    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d)d.panelAttached=attached;};
+    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;if(!attached)[d.timeline stopTimeFadeTimer];}};
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.
@@ -814,6 +820,16 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(activeSpaceChanged:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
+    NSArray *args=NSProcessInfo.processInfo.arguments;NSUInteger readyIndex=[args indexOfObject:@"--update-ready"];
+    if(readyIndex!=NSNotFound&&readyIndex+1<args.count){
+        NSString *stage=[args[readyIndex+1] stringByStandardizingPath],*parent=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent;
+        struct stat st={0};
+        if([stage.stringByDeletingLastPathComponent isEqualToString:parent]&&[stage.lastPathComponent hasPrefix:@".chapterbar-update."]&&lstat(stage.fileSystemRepresentation,&st)==0&&S_ISDIR(st.st_mode)&&st.st_uid==getuid()){
+            NSString *marker=[stage stringByAppendingPathComponent:@"ready"];
+            int fd=open(marker.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+            if(fd>=0){const char *version=[[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String];if(version)write(fd,version,strlen(version));close(fd);}
+        }
+    }
 }
 - (BOOL)safariFront {return [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Safari"];}
 - (void)restoreTray {
@@ -1082,7 +1098,6 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {
     self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
-    if(self.instanceFD>=0){close(self.instanceFD);self.instanceFD=-1;}
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[self.timer invalidate];[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){SEL rm=NSSelectorFromString(@"removeSystemTrayItem:");if([NSTouchBarItem respondsToSelector:rm])((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,rm,self.tray);void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);void (*p)(NSString *,BOOL)=h?dlsym(h,"DFRElementSetControlStripPresenceForIdentifier"):NULL;if(p)p(trayID,NO);}
 }
 @end
