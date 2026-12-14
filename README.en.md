@@ -1,3 +1,7 @@
+# ChapterBar Transport Lab
+
+**Experimental branch only. No production release or merge.** Download the Transport Lab Actions artifact, quit the production app, extract and run `ChapterBarTransportLab.app`. It has a separate bundle identifier and no production updater. Do not run both apps simultaneously. Reload YouTube before testing or returning to production. Mode C uses the separate ChapterBar Transport Lab Bridge extension.
+
 <h1 align="center"><img src="assets/chapterbar-heatmap.svg" width="112" height="112" alt="ChapterBar"><br>ChapterBar</h1>
 
 [한국어](README.md) | **English**

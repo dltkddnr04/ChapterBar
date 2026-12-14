@@ -755,7 +755,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSDictionary *previous=self.timeline.state;
     [self.timeline cancelInput];[self invalidatePresentation];
     self.transportMode=next;self.modeGeneration++;
-    [NSUserDefaults.standardUserDefaults setInteger:next==3?0:next forKey:@"CBTransportMode"];
+    [NSUserDefaults.standardUserDefaults setInteger:next==3?0:next forKey:@"CBLabTransportMode"];
     if(next==2)[self.liveBridge start];else [self.liveBridge stop];
     if(next==3){
         self.localTemplate=previous?:@{@"chapters":@[@{@"start":@0,@"title":@"Local benchmark"},@{@"start":@100,@"title":@"Chapter 2"},@{@"start":@200,@"title":@"Chapter 3"}],@"duration":@300,@"diagnostics":@{}};
@@ -775,7 +775,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 }
 - (NSString *)versionLabel {
     NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    return version.length?[NSString stringWithFormat:@"ChapterBar v%@",version]:@"ChapterBar";
+    return version.length?[NSString stringWithFormat:@"ChapterBar Transport Lab v%@",version]:@"ChapterBar Transport Lab";
 }
 - (void)updateNotice:(NSString *)title detail:(NSString *)detail {
     [NSApp activateIgnoringOtherApps:YES];
@@ -788,6 +788,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.updateMenuItem.enabled=!busy;
 }
 - (void)checkUpdate:(id)sender {
+    return; // Test-only bundle must never run the production updater.
     if(self.updating)return;
     NSString *script=[NSBundle.mainBundle pathForResource:@"update" ofType:@"sh"];
     NSString *current=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
@@ -867,7 +868,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     __weak Delegate *bridgeSelf=self;
     self.liveBridge.onMessage=^(NSDictionary *message){[bridgeSelf acceptLive:message];};
     self.liveBridge.onDisconnect=^{Delegate *s=bridgeSelf;s.lastLiveState=0;s.lastLiveConfig=0;};
-    self.transportMode=[NSUserDefaults.standardUserDefaults integerForKey:@"CBTransportMode"];
+    self.transportMode=[NSUserDefaults.standardUserDefaults integerForKey:@"CBLabTransportMode"];
     if(self.transportMode<0||self.transportMode>2)self.transportMode=0;
     if(self.transportMode==2)[self.liveBridge start];
     [self resetMetrics];
@@ -938,8 +939,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSMenu *menu=[NSMenu new];menu.delegate=self;
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
     versionItem.enabled=NO;[menu addItem:versionItem];
-    self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
-    self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];
+    // No production update entry in the standalone benchmark application.
     NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];
     self.transportStatus=[[NSMenuItem alloc] initWithTitle:[self transportName] action:NULL keyEquivalent:@""];self.transportStatus.enabled=NO;[menu addItem:self.transportStatus];
     NSMenuItem *transport=[[NSMenuItem alloc] initWithTitle:@"통신 방식 비교" action:NULL keyEquivalent:@""];
@@ -1046,7 +1046,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     if(now-self.lastLiveConfig<2&&[self.liveDocument isEqual:doc])return;
     self.lastLiveConfig=now;self.liveDocument=doc;
     if(@available(macOS 11.0,*)){
-        [SFSafariApplication dispatchMessageWithName:@"chapterbar-config" toExtensionWithIdentifier:@"local.touchbarchapters.app.livebridge" userInfo:@{@"protocol":@2,@"port":@(self.liveBridge.port),@"token":self.liveBridge.token,@"documentToken":doc} completionHandler:^(NSError *error){}];
+        [SFSafariApplication dispatchMessageWithName:@"chapterbar-config" toExtensionWithIdentifier:@"local.touchbarchapters.transportlab.livebridge" userInfo:@{@"protocol":@2,@"port":@(self.liveBridge.port),@"token":self.liveBridge.token,@"documentToken":doc} completionHandler:^(NSError *error){}];
     }
 }
 - (void)acceptLive:(NSDictionary *)message {

@@ -1,9 +1,8 @@
-name: CI and Release
+name: Transport Lab (artifact only)
 
 on:
   push:
-    branches: ['**']
-    tags: ['v*']
+    branches: ['test/transport-benchmark']
   pull_request:
   workflow_dispatch:
 
@@ -42,9 +41,9 @@ jobs:
       - name: Build and verify
         run: |
           bash build.sh
-          xcrun lipo build/ChapterBar.app/Contents/MacOS/ChapterBar -verify_arch x86_64 arm64
-          codesign --verify --deep --strict --verbose=2 build/ChapterBar.app
-          appex=build/ChapterBar.app/Contents/PlugIns/ChapterBarLiveBridge.appex
+          xcrun lipo build/ChapterBarTransportLab.app/Contents/MacOS/ChapterBarTransportLab -verify_arch x86_64 arm64
+          codesign --verify --deep --strict --verbose=2 build/ChapterBarTransportLab.app
+          appex=build/ChapterBarTransportLab.app/Contents/PlugIns/ChapterBarLiveBridge.appex
           plutil -lint "$appex/Contents/Info.plist"
           xcrun lipo "$appex/Contents/MacOS/ChapterBarLiveBridge" -verify_arch x86_64 arm64
           for arch in x86_64 arm64; do
@@ -52,65 +51,26 @@ jobs:
           done
           # Verify registration in this disposable macOS runner's user domain.
           pluginkit -a "$appex"
-          pluginkit -mAvvv -p com.apple.Safari.web-extension -i local.touchbarchapters.app.livebridge | tee /tmp/chapterbar-plugin.txt
-          grep -F local.touchbarchapters.app.livebridge /tmp/chapterbar-plugin.txt
+          pluginkit -mAvvv -p com.apple.Safari.web-extension -i local.touchbarchapters.transportlab.livebridge | tee /tmp/chapterbar-plugin.txt
+          grep -F local.touchbarchapters.transportlab.livebridge /tmp/chapterbar-plugin.txt
       - name: Package
         id: package
         shell: bash
         run: |
           set -euo pipefail
-          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/ChapterBar.app/Contents/Info.plist)
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/ChapterBarTransportLab.app/Contents/Info.plist)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "Tag must match app version: v$version" >&2
             exit 1
           fi
           mkdir -p dist
-          ditto -c -k --sequesterRsrc --keepParent build/ChapterBar.app dist/ChapterBar-macOS-universal.zip
-          (cd dist && shasum -a 256 ChapterBar-macOS-universal.zip > SHA256SUMS.txt)
+          ditto -c -k --sequesterRsrc --keepParent build/ChapterBarTransportLab.app dist/ChapterBar-Transport-Lab-macOS-universal.zip
+          (cd dist && shasum -a 256 ChapterBar-Transport-Lab-macOS-universal.zip > SHA256SUMS.txt)
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
-          name: ChapterBar-macOS-universal
+          name: ChapterBar-Transport-Lab-macOS-universal
           path: dist/
           if-no-files-found: error
 
-  release:
-    name: Publish release
-    needs: build
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    concurrency:
-      group: chapterbar-release-${{ needs.build.outputs.version }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: ChapterBar-macOS-universal
-          path: dist
-      - name: Publish new version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="v$VERSION"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "$tag already has a release; leaving it unchanged."
-            exit 0
-          fi
-          refs=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" "refs/tags/$tag^{}")
-          if [[ -n "$refs" ]]; then
-            target=$(printf '%s\n' "$refs" | awk '$2 ~ /\^\{\}$/ {print $1; found=1} NR==1 {first=$1} END {if (!found) print first}')
-            if [[ "$target" != "$GITHUB_SHA" ]]; then
-              echo "Existing tag $tag points to another commit." >&2
-              exit 1
-            fi
-          fi
-          (cd dist && sha256sum -c SHA256SUMS.txt)
-          gh release create "$tag" dist/ChapterBar-macOS-universal.zip dist/SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ChapterBar $tag" --generate-notes

@@ -29,7 +29,7 @@ function configure(message){
 }
 function nativeConnect(){
   try{
-    native=browser.runtime.connectNative('local.touchbarchapters.app');
+    native=browser.runtime.connectNative('local.touchbarchapters.transportlab');
     native.onMessage.addListener(configure);
     native.onDisconnect.addListener(()=>{native=null;setTimeout(nativeConnect,1000);});
   }catch{setTimeout(nativeConnect,2000);}
