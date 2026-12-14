@@ -62,23 +62,31 @@ static inline double cb_carousel_card_width(double viewport,double natural){
     double reserve=fmin(CB_CAROUSEL_PEEK,viewport*.12);
     return fmin(viewport-2*reserve,fmax(42,natural+16));
 }
-// Marquee distance is measured in display points, never a fixed cycle time.
-// Each end gets a reading pause; the return uses the same constant speed.
+// Reveal the title in reading order at a constant point velocity.
+// Hold the first and last positions, then jump directly back to the start.
 #define CB_MARQUEE_SPEED 28.0
 #define CB_MARQUEE_DWELL 1.2
-typedef struct {double offset,last,holdUntil;int direction;bool valid;} CBMarquee;
+typedef struct {double offset,last,holdUntil;bool atEnd,valid;} CBMarquee;
 static inline double cb_marquee_step(CBMarquee *m,double natural,double width,double now){
     double overflow=fmax(0,natural-width);
     if(width<=0||overflow<=.5||!isfinite(now)){*m=(CBMarquee){0};return 0;}
     if(!m->valid||now<m->last||now-m->last>.5){
-        *m=(CBMarquee){.last=now,.holdUntil=now+CB_MARQUEE_DWELL,.direction=1,.valid=true};return 0;
+        *m=(CBMarquee){.last=now,.holdUntil=now+CB_MARQUEE_DWELL,.valid=true};return 0;
     }
     double dt=fmax(0,now-fmax(m->last,m->holdUntil));
     m->last=now;m->offset=cb_mode_clamp(m->offset,0,overflow);
+    if(m->atEnd){
+        // A changing viewport can uncover more text during the end dwell.
+        if(m->offset<overflow-1e-8){m->atEnd=false;m->holdUntil=now;return m->offset;}
+        if(now+1e-8<m->holdUntil)return m->offset;
+        m->offset=0;m->atEnd=false;m->holdUntil=now+CB_MARQUEE_DWELL;
+        return 0;
+    }
     if(dt<=0)return m->offset;
-    m->offset=cb_mode_clamp(m->offset+m->direction*CB_MARQUEE_SPEED*dt,0,overflow);
-    if(m->direction>0&&m->offset>=overflow){m->direction=-1;m->holdUntil=now+CB_MARQUEE_DWELL;}
-    else if(m->direction<0&&m->offset<=0){m->direction=1;m->holdUntil=now+CB_MARQUEE_DWELL;}
+    m->offset=cb_mode_clamp(m->offset+CB_MARQUEE_SPEED*dt,0,overflow);
+    if(m->offset>=overflow-1e-8){
+        m->offset=overflow;m->atEnd=true;m->holdUntil=now+CB_MARQUEE_DWELL;
+    }
     return m->offset;
 }
 #define CB_CAROUSEL_SLIDE_SECONDS .42

@@ -32,12 +32,23 @@ int main(void){
     }
     assert(fabs(shortText.offset-11.2)<1e-8);
     for(int i=5;i<=8;i++)cb_marquee_step(&shortText,156,100,i*.4);
-    assert(fabs(shortText.offset-56)<1e-8&&shortText.direction==-1);
-    for(int i=9;i<=11;i++)cb_marquee_step(&shortText,156,100,i*.4);
-    assert(fabs(shortText.offset-56)<1e-8);
-    assert(fabs(cb_marquee_step(&shortText,156,100,4.8)-44.8)<1e-8);
-    assert(cb_marquee_step(&shortText,156,200,5)==0&&!shortText.valid);
-    puts("PASS: carousel neighbor peek, constant marquee speed, endpoint dwell and overflow reset");
+    assert(fabs(shortText.offset-56)<1e-8&&shortText.atEnd);
+    for(int i=9;i<=10;i++)assert(fabs(cb_marquee_step(&shortText,156,100,i*.4)-56)<1e-8);
+    // End dwell expires at 4.4s: reset in one frame, no reverse motion.
+    assert(cb_marquee_step(&shortText,156,100,4.4)==0&&!shortText.atEnd);
+    for(int i=12;i<=14;i++)assert(cb_marquee_step(&shortText,156,100,i*.4)<1e-8);
+    assert(fabs(cb_marquee_step(&shortText,156,100,6.0)-11.2)<1e-8);
+    assert(cb_marquee_step(&shortText,156,200,6.1)==0&&!shortText.valid);
+    // Different overflow lengths still produce the same point velocity.
+    CBMarquee loop={0};double prev=0;int jumps=0;
+    for(int i=0;i<=1200;i++){
+        double now=i/60.0,x=cb_marquee_step(&loop,176,100,now);
+        if(x<prev-1e-8){assert(x==0&&fabs(prev-76)<1e-8);jumps++;}
+        else assert(x-prev<=CB_MARQUEE_SPEED/60.0+1e-8);
+        prev=x;
+    }
+    assert(jumps>=3);
+    puts("PASS: carousel neighbor peek, one-way constant speed marquee, endpoint dwell and instantaneous reset");
     assert(cb_carousel_center(200,500,20)==0);
     assert(cb_carousel_center(200,500,480)==-300);
     assert(cb_carousel_center(200,500,250)==-150);
