@@ -60,6 +60,16 @@ a.window.emit('blur');assert.equal(a.poll().scrubbing,false);
 a=setup();a.send('scrubEnd',90);assert.equal(a.v.currentTime,90);assert.deepEqual(a.seeks,[]);
 a.send('seek',120,'');assert.deepEqual(a.seeks,[120]);
 a=setup();a.p.querySelector=()=>null;assert.equal(a.send('scrubPreview',20),'scrub-ui-unavailable');assert.deepEqual(a.seeks,[]);
+// A native synthetic scrub must not be stolen by the fullscreen recovery
+// heuristic. A genuine browser pointer-down still preempts it.
+a=setup();a.poll();a.document.emit('fullscreenchange');a.send('scrubPreview',90);
+a.window.emit('pointermove',a.event(450));assert.equal(a.poll(true).scrubbing,false);
+assert.ok(a.window.__chapterBarNativeScrubV1);
+a.window.emit('pointerdown',a.event(450));assert.equal(a.poll(true).scrubbing,true);
+assert.equal(a.window.__chapterBarNativeScrubV1,undefined);
+a.window.emit('pointerup',a.event(450));assert.equal(a.poll(true).scrubSettling,true);
+a.send('scrubPreview',70,'new');assert.equal(a.poll(true).scrubSettling,false);
+a.send('scrubCancel',0,'new');
 // Fullscreen regression: capture the first gesture before the next native poll,
 // even if YouTube replaced the progress bar and player.
 a=setup();a.poll();a.replacePlayer();a.document.emit('fullscreenchange');

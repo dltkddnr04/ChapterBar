@@ -67,6 +67,7 @@
     self.scrubGesture=nil;self.dragVideoID=nil;self.needsDisplay=YES;
 }
 - (void)cancelInput {
+    if(self.dragging||self.carouselTracking)NSLog(@"input cancelled: mode=%ld drag=%d carousel=%d",(long)self.displayMode,self.dragging,self.carouselTracking);
     [self cancelCarouselInput];
     NSString *gesture=self.scrubGesture;self.scrubGesture=nil;
     self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;
@@ -85,7 +86,12 @@
 - (void)touchesEndedWithEvent:(NSEvent *)event {
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
 }
-- (void)touchesCancelledWithEvent:(NSEvent *)event {[self cancelInput];}
+- (void)touchesCancelledWithEvent:(NSEvent *)event {
+    if(!self.touchIdentity)return;
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseCancelled inView:self]){
+        if([t.identity isEqual:self.touchIdentity]){NSLog(@"input cancel: direct touch cancelled");[self cancelInput];break;}
+    }
+}
 - (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
 - (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&(self.dragging||self.carouselTracking)){CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;if(self.carouselTracking)[self moveCarouselTo:x];else {[self updateDragX:x];[self sendScrubPreview];}}}
 - (void)scrollWheel:(NSEvent *)event {

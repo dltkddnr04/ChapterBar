@@ -225,7 +225,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (void)show {
     double now=CACurrentMediaTime();
     if(now<self.reopenNotBefore)return;
-    if(tb_presentation_retry(self.presented,self.panelAttached,self.busy||self.timeline.dragging,now-self.lastShowAt,self.presentationRetries)){
+    if(tb_presentation_retry(self.presented,self.panelAttached,self.busy||self.timeline.dragging||self.timeline.carouselTracking,now-self.lastShowAt,self.presentationRetries)){
         self.presentationRetries++;[self dismissModal];self.reopenNotBefore=now+.12;return;
     }
     if(self.presented)return;self.lastShowAt=now;

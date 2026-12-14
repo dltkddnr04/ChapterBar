@@ -35,6 +35,9 @@ int main(void){@autoreleasepool{
         [drag updateDragX:NSMinX(track)+NSWidth(track)*.5];[drag sendScrubPreview];
         assert(drag.dragging&&drag.moved&&previewCount==1);
         [drag acceptState:state(chapters,2)];assert(drag.dragging);
+        [drag acceptState:state(@[],2)];assert(drag.dragging&&[drag.state[@"chapters"] count]==3);
+        NSMutableDictionary *settling=[state(chapters,2) mutableCopy];settling[@"scrubSettling"]=@YES;settling[@"scrubTime"]=@2;
+        [drag acceptState:settling];assert(drag.dragging&&![drag.state[@"scrubSettling"] boolValue]);
         [drag endX:NSMinX(track)+NSWidth(track)*.75 at:drag.inputBeganAt+1];
         assert(commitCount==1&&!drag.dragging);
     }
@@ -59,11 +62,14 @@ int main(void){@autoreleasepool{
     };
     assert([v beginCarouselAt:cx]);
     [v activateCarouselHoldAt:v.carouselHoldDeadline-.01];assert(!v.carouselScrubbing);
+    [v acceptState:state(@[],1)];assert(v.carouselTracking&&v.carouselHoldTimer&&[v.state[@"chapters"] count]==3);
+    [v acceptState:state(@[ch(0,@"Changed"),ch(10,@"Two"),ch(100,@"Three")],1)];assert(v.carouselTracking&&[v.state[@"chapters"] isEqual:few]);
     v.carouselHoldDeadline=CACurrentMediaTime()-.01;[v activateCarouselHoldAt:CACurrentMediaTime()];
     assert(v.carouselScrubbing&&v.dragging&&v.carouselExpandedIndex==1&&previews==1);
     assert(v.carouselScrubStart==10&&v.carouselScrubEnd==100);
     double vx=NSWidth(v.carouselViewport);
     [v moveCarouselTo:vx*.5];assert(fabs(v.dragTime-55)<.001);
+    [v acceptState:state(@[],1)];assert(v.carouselScrubbing&&v.dragging&&v.carouselExpandedIndex==1);
     [v moveCarouselTo:vx+20];assert(v.dragTime==99.75&&target<100);
     [v moveCarouselTo:-20];assert(v.dragTime==10&&target==10);
     [v moveCarouselTo:vx+20];assert(v.dragTime==99.75);

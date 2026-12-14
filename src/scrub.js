@@ -20,6 +20,7 @@
   const preview=op==='scrubPreview',ending=op==='scrubEnd';
   if(preview||ending){
     if(!gesture||!Number.isFinite(t))return 'invalid';
+    if(browser&&!browser.active&&browser.id===id)browser.settle=null;
     const bounded=bounds!==null;
     if(bounded&&(!Array.isArray(bounds)||bounds.length!==2||!bounds.every(Number.isFinite)||bounds[0]<0||bounds[1]<bounds[0]||bounds[1]>v.duration))return 'invalid';
     if(bounded)t=Math.max(bounds[0],Math.min(bounds[1],t));

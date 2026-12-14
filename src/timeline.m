@@ -106,7 +106,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];if(self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    [super viewDidMoveToWindow];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
@@ -120,10 +120,33 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)acceptState:(NSDictionary *)obj {
     double now=CACurrentMediaTime();
     NSDictionary *oldState=self.state;NSImage *oldHeat=self.heatImage;
-    if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
-    else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];[self resetModeLayout];}
-    else if(self.displayMode!=CB_MODE_TIMELINE&&(self.dragging||self.carouselTracking||self.carouselExpandedIndex>=0&&self.displayMode==CB_MODE_CAROUSEL)&&(![self.state[@"duration"] isEqual:obj[@"duration"]]||![self.state[@"chapters"] isEqual:obj[@"chapters"]])){[self cancelInput];[self resetModeLayout];}
-    if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
+    BOOL same=[oldState[@"id"] isEqual:obj[@"id"]]&&[oldState[@"documentToken"] isEqual:obj[@"documentToken"]];
+    BOOL contact=self.dragging||self.carouselTracking;
+    BOOL browserActive=[obj[@"scrubbing"] boolValue];
+    BOOL durationChanged=![oldState[@"duration"] isEqual:obj[@"duration"]];
+    if(!same){[self clearState];}
+    else if(contact&&durationChanged){
+        NSLog(@"input cancel: media duration changed");[self cancelInput];[self resetModeLayout];
+    }else if(contact&&!browserActive&&![oldState[@"chapters"] isEqual:obj[@"chapters"]]){
+        // YouTube may temporarily rebuild or hide chapter geometry while
+        // scrubbing. Keep the gesture's verified chapter snapshot and token
+        // together; a subsequent poll after release fetches fresh metadata.
+        NSMutableDictionary *stable=[obj mutableCopy];
+        stable[@"chapters"]=oldState[@"chapters"]?:@[];
+        if(oldState[@"metadataToken"])stable[@"metadataToken"]=oldState[@"metadataToken"];
+        else [stable removeObjectForKey:@"metadataToken"];
+        obj=stable;
+    }else if(!contact&&[oldState[@"chapters"] count]!=[obj[@"chapters"] count]){
+        [self resetChapterFade];[self resetModeLayout];
+    }
+    if(browserActive){
+        if(self.dragging||self.carouselTracking)NSLog(@"input cancel: trusted browser scrub");
+        [self cancelInput];[self clearPending];
+    }else if([obj[@"scrubSettling"] boolValue]&&(self.dragging||self.carouselTracking||self.pendingSeek)){
+        // Old browser release settling cannot take ownership of a newer
+        // local contact or its committed seek.
+        NSMutableDictionary *local=[obj mutableCopy];local[@"scrubSettling"]=@NO;obj=local;
+    }
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]){[self clearPending];}
         else if(now>self.pendingDeadline){NSLog(@"seek confirmation expired");[self finishSeek:CB_SEEK_TIMEOUT];}

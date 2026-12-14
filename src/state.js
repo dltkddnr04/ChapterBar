@@ -34,9 +34,9 @@
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
   // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&browser.version!==5){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
+  if(browser&&browser.version!==6){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={version:5,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    browser={version:6,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
     const b=browser;
     const clock=()=>Date.now();
     const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
@@ -125,6 +125,9 @@
       // A fullscreen transition can swallow the first down. Recover only from
       // a held primary button and positive progress-bar/scrubbing evidence.
       if(!(e.buttons&1))return;
+      // Synthetic native scrubbing can set ytp-scrubbing itself. Only a
+      // genuine browser down may preempt that active native gesture.
+      if(window.__chapterBarNativeScrubV1)return;
       const bar=barAt(e);
       const playerScrubbing=b.player.classList.contains('ytp-scrubbing');
       if(playerScrubbing||(bar&&clock()-b.fullscreenAt<2000)){
