@@ -21,12 +21,12 @@ static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"
 // Only an actually focused, visible fullscreen watch document overrides it.
 static NSString *const fullscreenPredicate=@"!!(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||document.querySelector('video.html5-main-video')?.webkitDisplayingFullscreen)";
 static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expectedDocument){
-    NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if((fs&&!focused)||(%@&&!fs))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false"];
+    NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if(document.visibilityState!=='visible'||(fs&&!focused)||(%@&&!fs))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false"];
     if(expectedDocument){
         NSData *data=[NSJSONSerialization dataWithJSONObject:@[expectedDocument] options:0 error:nil];
         NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if(!json)return @"'stale'";
-        return [NSString stringWithFormat:@"%@if(window.__chapterBarDocumentToken!==%@ [0])return 'stale';return (%@);})()",prefix,json,js];
+        return [NSString stringWithFormat:@"%@if(!focused||window.__chapterBarDocumentToken!==%@ [0])return 'stale';return (%@);})()",prefix,json,js];
     }
     return [NSString stringWithFormat:@"%@const raw=(%@);const state=JSON.parse(raw);if(state.active){if(!window.__chapterBarDocumentToken)window.__chapterBarDocumentToken=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);state.documentToken=window.__chapterBarDocumentToken;state.fullscreenTarget=fs;}return JSON.stringify(state);})()",prefix,js];
 }
@@ -46,7 +46,7 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     // sentinel can trigger the legacy route discovery.
     if(!fullscreen){
         NSString *error=nil,*result=CBRaw(guard,&error);
-        if(failed)*failed=error!=nil;
+        if(failed)*failed=error!=nil||result==nil;
         if(error)NSLog(@"Safari raw bridge: %@",error);
         return result;
     }
@@ -59,8 +59,14 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
 }
 static NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS) {
     if(routeDocument.length){
-        NSString *result=evalDirectJS(fastJS?:js,failed,expectedDocument,routeDocument,fullscreen,fastJS!=nil);
-        if(![result isEqualToString:cbRouteMiss])return result;
+        BOOL directFailed=NO;
+        NSString *result=evalDirectJS(fastJS?:js,&directFailed,expectedDocument,routeDocument,fullscreen,fastJS!=nil);
+        // Read-only recovery may rediscover after any transport failure.
+        // Commands still never replay after an ambiguous failure.
+        if(!tb_rediscover_route(expectedDocument!=nil,[result isEqualToString:cbRouteMiss],directFailed)){
+            if(failed)*failed=directFailed;return result;
+        }
+        cbFullscreenWindow=0;cbFullscreenTab=0;
     }
     NSString *probe=[NSString stringWithFormat:@"(()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&%@&&document.hasFocus()&&document.visibilityState==='visible'?'focused':'other')()",fullscreenPredicate];
     NSString *script=[NSString stringWithFormat:
@@ -875,6 +881,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.timer=[NSTimer timerWithTimeInterval:(1.0/60.0) target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(activeSpaceChanged:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
 }
 - (BOOL)safariFront {return [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Safari"];}
@@ -923,15 +930,45 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
 - (void)invalidatePresentation {
-    self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.targetUncertain=NO;self.targetUncertainSince=0;
-    [self.timeline clearState];self.lastStateKey=nil;
-    [self hide];[self updatePlaybackButton];
+    BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
+    self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;
+    // Cancel input without dispatching a command to a departing document.
+    self.targetUncertain=YES;[self.timeline clearState];self.lastStateKey=nil;
+    if(hadTarget)[self dismissModal];
+    self.targetUncertain=NO;self.targetUncertainSince=0;
+    [self updatePlaybackButton];
+}
+- (void)activeSpaceChanged:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(),^{
+        if(!self.enabled||self.setupWizard.isRunning)return;
+        NSLog(@"Safari Space changed: invalidate presentation and target");
+        BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
+        [self invalidatePresentation];
+        if(!hadTarget)[self dismissModal];
+        [self resetBridgeBackoff];
+        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.20);
+    });
+}
+- (void)acceptSafariState:(NSDictionary *)obj {
+    NSDictionary *old=self.timeline.state;
+    // The private modal API reports a request, not actual visibility.
+    // Fullscreen changes and tab reactivation can dismiss the modal without
+    // changing our cached flag. Re-arm once per observed context transition.
+    BOOL sameDocument=[old[@"documentToken"] isEqual:obj[@"documentToken"]];
+    BOOL sameMode=[old[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
+    BOOL sameRevision=[old[@"presentationRevision"] isEqual:obj[@"presentationRevision"]];
+    if(tb_rearm_presentation(old!=nil,sameDocument,sameMode,sameRevision,self.targetUncertain)){
+        NSLog(@"Safari presentation context changed: doc=%d mode=%d revision=%d",sameDocument,sameMode,sameRevision);
+        self.presentationEpoch++;self.pendingCommand=nil;self.targetUncertain=YES;
+        [self dismissModal];[self.timeline clearPending];
+        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.12);
+    }
+    self.targetUncertain=NO;self.targetUncertainSince=0;
+    [self.timeline acceptState:obj];[self updatePlaybackButton];[self show];
 }
 - (void)frontApplicationChanged:(NSNotification *)note {
-    NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
-    BOOL switchedAway=activated&&![activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
-        if(switchedAway||![self safariFront])[self invalidatePresentation];
+        if(![self safariFront])[self invalidatePresentation];
         else {[self resetBridgeBackoff];[self tick:nil];}
     });
 }
@@ -991,14 +1028,13 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                 }
                 if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
             }
-            if(!tb_valid_state(obj)){[self invalidatePresentation];return;}
+            if(!tb_valid_state(obj)){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
             BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
             if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;}
-            self.targetUncertain=NO;self.targetUncertainSince=0;
             NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
             if(![key isEqualToString:self.lastStateKey]){NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
             if(![self.timeline.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]||![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]])NSLog(@"FULLSCREEN target mode=%@ video=%@",[obj[@"fullscreenTarget"] boolValue]?@"focused-fullscreen":@"selected-tab",obj[@"id"]);
-            [self.timeline acceptState:obj];[self updatePlaybackButton];[self show];
+            [self acceptSafariState:obj];
             if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)
                 dispatch_async(dispatch_get_main_queue(),^{if(presentation==self.presentationEpoch)[self tick:nil];});
         });
@@ -1079,7 +1115,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                     id state=reply[@"state"];
                     if(tb_valid_state(state)&&[state[@"id"] isEqual:videoID]&&[state[@"documentToken"] isEqual:documentToken]){
                         self.lastPollAt=CACurrentMediaTime();if(full)self.lastFullPollAt=self.lastPollAt;
-                        [self.timeline acceptState:state];[self updatePlaybackButton];[self show];
+                        [self acceptSafariState:state];
                     }else {self.lastPollAt=0;self.lastFullPollAt=0;}
                 }
                 dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.busy=NO;

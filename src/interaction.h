@@ -12,7 +12,16 @@ static inline double tb_poll_interval(bool hasVideo,bool uncertain,bool interact
     if(interactive)return 0;
     return paused?.10:.05;
 }
- // Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
+ // Only read-only requests may rediscover after an ambiguous transport error.
+static inline bool tb_rediscover_route(bool command,bool explicitMiss,bool failed){
+    return explicitMiss||(!command&&failed);
+}
+// A successful sample from a changed presentation context must re-arm the
+// modal even if the private API's last request was marked as presented.
+static inline bool tb_rearm_presentation(bool hadState,bool sameDocument,bool sameMode,bool sameRevision,bool uncertain){
+    return hadState&&(uncertain||!sameDocument||!sameMode||!sameRevision);
+}
+// Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
 static inline double tb_bridge_backoff(unsigned int failures){
     return failures?0.5*(1u<<((failures>5?5:failures)-1)):0;
 }

@@ -5,11 +5,11 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken=""}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null}={}){
  const span=1000;
  const container=rawRects?{getBoundingClientRect:()=>({width:972}),querySelectorAll:()=>rawRects.map(r=>({getBoundingClientRect:()=>r}))}:fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
  const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
- return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)),{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
+ return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)),{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
 assert.equal(run({pathname:'/'}).active,false);
@@ -151,3 +151,15 @@ assert.equal(otherTab.heatImage,firstDelta.heatImage);
 const newVideo=run({windowState:deltaCache,v:actualVideo,videoID:'new',playerID:'new',initialID:'new',knownHeatToken:firstDelta.heatToken});
 assert.equal(newVideo.heatImage,'');assert.equal(newVideo.heatToken,'');
 console.log('PASS: heat raster acknowledgement, cache loss, reset, wrong token, new tab and video');
+
+const lifecycleWindow={},presentationEvents={};
+const lifecycle={windowState:lifecycleWindow,presentationEvents};
+assert.equal(run(lifecycle).presentationRevision,0);
+presentationEvents.fullscreenchange();
+assert.equal(run(lifecycle).presentationRevision,1);
+presentationEvents.webkitendfullscreen();
+presentationEvents.visibilitychange();
+presentationEvents.visibilitychange();
+assert.equal(run(lifecycle).presentationRevision,4);
+assert.equal(run(lifecycle).presentationRevision,4);
+console.log('PASS: document presentation revision across fullscreen and tab leave/return');

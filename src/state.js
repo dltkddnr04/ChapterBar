@@ -6,6 +6,19 @@
   const flexy=document.querySelector('ytd-watch-flexy');
   const flexID=flexy?.getAttribute('video-id'); if(flexID&&flexID!==id)return JSON.stringify({active:false});
   const playerID=p.getVideoData?.()?.video_id; if(playerID&&playerID!==id)return JSON.stringify({active:false});
+  // Keep a document-scoped presentation revision, including transitions that
+  // happen entirely between two native polls (leave tab, then return).
+  if(!window.__chapterBarPresentationV1){
+    const revision={value:0};
+    const changed=()=>{revision.value++;};
+    window.__chapterBarPresentationV1=revision;
+    if(typeof document.addEventListener==='function'){
+      document.addEventListener('visibilitychange',changed,true);
+      for(const event of ['fullscreenchange','webkitfullscreenchange','webkitbeginfullscreen','webkitendfullscreen'])
+        document.addEventListener(event,changed,true);
+    }
+    if(typeof window.addEventListener==='function')window.addEventListener('pageshow',changed,true);
+  }
   // A previous video's cached paths/titles must not survive a confirmed SPA switch.
   const session=window.__touchBarVideoSession;
   if(!session||session.id!==id||session.duration!==v.duration){
@@ -162,7 +175,7 @@
   if(position.scrubTime!==null)position.scrubTime=Math.max(0,Math.min(v.duration,position.scrubTime));
   // Fast path: preserve verified chapter metadata and raster identity; update
   // only the live fields. Full scans still run periodically and on identity changes.
-  const live={time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
+  const live={presentationRevision:window.__chapterBarPresentationV1.value,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
   const snapshot=window.__chapterBarStateSnapshot;
   if(fast&&snapshot?.id===id&&snapshot.duration===v.duration){
     const result={...snapshot,...live};
