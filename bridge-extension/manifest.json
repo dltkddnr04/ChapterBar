@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "ChapterBar Live Bridge",
-  "version": "0.2.3",
+  "version": "0.2.5",
   "description": "Local event transport for ChapterBar. No remote servers.",
   "permissions": [
     "nativeMessaging",
