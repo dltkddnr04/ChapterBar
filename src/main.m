@@ -8,6 +8,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import "interaction.h"
+#import "adaptive_touch.h"
 #import "state_validation.h"
 #import "setup_wizard.h"
 
@@ -97,6 +98,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property double received;
 @property BOOL dragging;
 @property double dragTime, originX, inputBeganAt;
+@property TBTouchModel touchModel;
+@property double inputThreshold;
 @property BOOL moved, pendingSeek;
 @property double pendingTime, pendingSince, pendingDeadline;
 @property(copy) NSString *pendingVideoID;
@@ -109,6 +112,27 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(strong) NSTimer *timeFadeTimer;
 @end
 @implementation Timeline
+- (instancetype)initWithFrame:(NSRect)frame {
+    if((self=[super initWithFrame:frame])){
+        tb_touch_init(&_touchModel);
+        NSArray *samples=[NSUserDefaults.standardUserDefaults arrayForKey:@"adaptiveTouchDurationsV1"];
+        NSUInteger start=samples.count>TB_TOUCH_WINDOW?samples.count-TB_TOUCH_WINDOW:0;
+        for(NSUInteger i=start;i<samples.count;i++){
+            id v=samples[i];if([v isKindOfClass:NSNumber.class])tb_touch_append(&_touchModel,[v doubleValue]);
+        }
+        double target=0,stored=[NSUserDefaults.standardUserDefaults doubleForKey:@"adaptiveTouchThresholdV1"];
+        if(tb_touch_estimate(&_touchModel,&target)&&isfinite(stored)&&stored>=TB_TOUCH_MIN_THRESHOLD&&stored<=TB_TOUCH_MAX_THRESHOLD)_touchModel.threshold=stored;
+    }
+    return self;
+}
+- (void)observeTouch:(double)held {
+    if(!tb_touch_observe(&_touchModel,self.moved,held))return;
+    NSMutableArray *samples=[NSMutableArray arrayWithCapacity:_touchModel.count];
+    size_t first=(_touchModel.next+TB_TOUCH_WINDOW-_touchModel.count)%TB_TOUCH_WINDOW;
+    for(size_t i=0;i<_touchModel.count;i++)[samples addObject:@(_touchModel.samples[(first+i)%TB_TOUCH_WINDOW])];
+    [NSUserDefaults.standardUserDefaults setObject:samples forKey:@"adaptiveTouchDurationsV1"];
+    [NSUserDefaults.standardUserDefaults setDouble:tb_touch_threshold(&_touchModel) forKey:@"adaptiveTouchThresholdV1"];
+}
 - (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
 - (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil; }
 - (void)updateTimeFadeTimer:(BOOL)needed {
@@ -281,7 +305,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)beginX:(CGFloat)x {
     NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x))return;
-    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();self.moved=NO;[self updateDragX:x];
+    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();self.inputThreshold=self.touchIdentity?tb_touch_threshold(&_touchModel):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
 }
 - (void)endX:(CGFloat)x {
     if(!self.dragging)return;
@@ -290,9 +314,11 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
         NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
         if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
-        BOOL precise=tb_precise_seek(self.moved,CACurrentMediaTime()-self.inputBeganAt);
+        double held=CACurrentMediaTime()-self.inputBeganAt;
+        BOOL precise=self.moved||(isfinite(held)&&held>=self.inputThreshold);
         double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
-        NSLog(@"input %@ %.3f -> %.3f",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target);
+        NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
+        if(self.touchIdentity&&n>0)[self observeTouch:held];
         self.command(@"seek",target);
     }
     self.dragVideoID=nil;self.needsDisplay=YES;

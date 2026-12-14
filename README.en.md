@@ -48,7 +48,7 @@ Follow the Safari setup wizard when the app opens.
 Play a YouTube video in Safari.
 
 - **Tap:** Jump to the beginning of a chapter.
-- **Long press (0.5 seconds or longer) / drag:** Seek to the desired playback position.
+- **Long press / drag:** Seek to the desired playback position. Long-press timing adapts to your touch habits.
 - **Play button:** Play / pause.
 
 ## Troubleshooting
