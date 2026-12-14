@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 if [[ $(uname -s) != Darwin ]]; then echo 'macOS with Xcode Command Line Tools required' >&2; exit 1; fi
 app="$PWD/build/ChapterBarTransportLab.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp src/state.js src/scrub.js src/live_page.js "$app/Contents/Resources/"
+cp src/state.js src/scrub.js src/live_page.js src/combined.js "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

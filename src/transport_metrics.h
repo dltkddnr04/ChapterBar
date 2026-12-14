@@ -33,7 +33,7 @@ static inline CBMetricStats cb_metric_stats(const CBMetric *m,double now,double 
 static inline double cb_poll_interval(int mode,bool hasVideo,bool uncertain,bool interactive){
     if(uncertain)return .05;
     if(!hasVideo)return .20;
-    if(interactive)return mode==0?0:1.0/60.0;
+    if(interactive)return (mode==0||mode==4)?0:1.0/60.0;
     return .05;
 }
 #endif

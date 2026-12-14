@@ -8,6 +8,7 @@ node tests/state.test.js
 node --check src/scrub.js
 node tests/scrub.test.js
 node --check src/live_page.js
+node tests/combined.test.js
 node --check bridge-extension/background.js
 node --check bridge-extension/content.js
 node tests/live-bridge.test.js

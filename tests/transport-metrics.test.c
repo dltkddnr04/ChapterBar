@@ -3,6 +3,7 @@
 #include <stdio.h>
 int main(void){
     assert(cb_poll_interval(0,true,false,true)==0);
+    assert(cb_poll_interval(4,true,false,true)==0);
     assert(cb_poll_interval(1,true,false,true)==1.0/60.0);
     assert(cb_poll_interval(0,true,false,false)==.05);
     assert(cb_poll_interval(0,false,false,false)==.20);

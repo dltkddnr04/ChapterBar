@@ -686,7 +686,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property BOOL updating;
 @property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
-@property(strong) NSString *stateJS,*scrubJS,*livePageJS;
+@property(strong) NSString *stateJS,*scrubJS,*livePageJS,*combinedJS;
 @property(strong) CBLiveBridge *liveBridge;
 @property double lastLiveState,lastLiveConfig;
 @property NSUInteger liveRequest;
@@ -716,7 +716,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property(strong) dispatch_queue_t queue;
 @end
 @implementation Delegate {
-    CBMetric _inputMetric,_drawMetric,_stateMetric,_txMetric,_aePollMetric,_aeCommandMetric,_wsRTTMetric;
+    CBMetric _inputMetric,_drawMetric,_stateMetric,_txMetric,_aePollMetric,_aeCommandMetric,_wsRTTMetric,_combinedMetric;
 }
 - (double)cpuSeconds {
     struct rusage r={0};getrusage(RUSAGE_SELF,&r);
@@ -724,7 +724,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 }
 - (void)resetMetrics {
     memset(&_inputMetric,0,sizeof(_inputMetric));memset(&_drawMetric,0,sizeof(_drawMetric));memset(&_stateMetric,0,sizeof(_stateMetric));memset(&_txMetric,0,sizeof(_txMetric));
-    memset(&_aePollMetric,0,sizeof(_aePollMetric));memset(&_aeCommandMetric,0,sizeof(_aeCommandMetric));memset(&_wsRTTMetric,0,sizeof(_wsRTTMetric));
+    memset(&_aePollMetric,0,sizeof(_aePollMetric));memset(&_aeCommandMetric,0,sizeof(_aeCommandMetric));memset(&_wsRTTMetric,0,sizeof(_wsRTTMetric));memset(&_combinedMetric,0,sizeof(_combinedMetric));
     self.metricsStart=CACurrentMediaTime();self.cpuStart=[self cpuSeconds];self.lastDraw=0;self.lastPingAt=0;self.pingStart=0;self.skippedPreviews=0;self.skippedGesture=nil;
 }
 - (void)measureDraw {
@@ -734,6 +734,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.lastDraw=now;
 }
 - (NSString *)transportName {
+    if(self.transportMode==4)return @"E · Apple Events (command + state)";
     if(self.transportMode==3)return @"D · Local rendering";
     if(self.transportMode==2)return [self liveReady]?@"C · WebSocket (active)":@"C · Apple Events (WebSocket not connected)";
     return self.transportMode==1?@"B · Apple Events (60Hz cap)":@"A · Apple Events (adaptive)";
@@ -745,13 +746,15 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     double n=CACurrentMediaTime(),st=self.metricsStart;
     CBMetricStats input=cb_metric_stats(&_inputMetric,n,st),draw=cb_metric_stats(&_drawMetric,n,st),rx=cb_metric_stats(&_stateMetric,n,st),tx=cb_metric_stats(&_txMetric,n,st);
     double cpu=100*([self cpuSeconds]-self.cpuStart)/fmax(.001,n-st);
-    return [NSString stringWithFormat:@"%@\n최근 5초: 입력 %.1fHz · drawRect %.1fHz · 상태 %.1fHz · 명령 %.1fHz\n%@\n%@\n%@\n%@\n중복/대기 좌표 생략: %lu (모드 선택 이후)\n앱 CPU 평균: %.1f%% (Safari 제외)",[self transportName],input.hz,draw.hz,rx.hz,tx.hz,[self metricLine:@"Draw 간격" stats:draw],[self metricLine:@"Apple Events 조회 RTT" stats:cb_metric_stats(&_aePollMetric,n,st)],[self metricLine:@"Apple Events 명령 RTT" stats:cb_metric_stats(&_aeCommandMetric,n,st)],[self metricLine:@"WebSocket 페이지 RTT" stats:cb_metric_stats(&_wsRTTMetric,n,st)],(unsigned long)self.skippedPreviews,cpu];
+    NSString *report=[NSString stringWithFormat:@"%@\n최근 5초: 입력 %.1fHz · drawRect %.1fHz · 상태 %.1fHz · 명령 %.1fHz\n%@\n%@\n%@\n%@\n중복/대기 좌표 생략: %lu (모드 선택 이후)\n앱 CPU 평균: %.1f%% (Safari 제외)",[self transportName],input.hz,draw.hz,rx.hz,tx.hz,[self metricLine:@"Draw 간격" stats:draw],[self metricLine:@"Apple Events 조회 RTT" stats:cb_metric_stats(&_aePollMetric,n,st)],[self metricLine:@"Apple Events 명령 RTT" stats:cb_metric_stats(&_aeCommandMetric,n,st)],[self metricLine:@"WebSocket 페이지 RTT" stats:cb_metric_stats(&_wsRTTMetric,n,st)],(unsigned long)self.skippedPreviews,cpu];
+    CBMetricStats poll=cb_metric_stats(&_aePollMetric,n,st),cmd=cb_metric_stats(&_aeCommandMetric,n,st),combined=cb_metric_stats(&_combinedMetric,n,st);
+    return [report stringByAppendingFormat:@"\n%@\nApple Events 트랜잭션 %.1fHz (조회 %.1f + 단독 명령 %.1f + 통합 %.1f)",[self metricLine:@"Apple Events 통합 RTT" stats:combined],poll.hz+cmd.hz+combined.hz,poll.hz,cmd.hz,combined.hz];
 }
 - (void)copyTransportStats:(id)sender {
     NSPasteboard *pb=NSPasteboard.generalPasteboard;[pb clearContents];[pb setString:[self metricsReport] forType:NSPasteboardTypeString];
 }
 - (void)selectTransport:(NSMenuItem *)sender {
-    NSInteger next=sender.tag;if(next<0||next>3||next==self.transportMode)return;
+    NSInteger next=sender.tag;if(next<0||next>4||next==self.transportMode)return;
     NSDictionary *previous=self.timeline.state;
     [self.timeline cancelInput];[self invalidatePresentation];
     self.transportMode=next;self.modeGeneration++;
@@ -864,15 +867,16 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.stateJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"state" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.livePageJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"live_page" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    self.combinedJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"combined" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.liveBridge=[CBLiveBridge new];
     __weak Delegate *bridgeSelf=self;
     self.liveBridge.onMessage=^(NSDictionary *message){[bridgeSelf acceptLive:message];};
     self.liveBridge.onDisconnect=^{Delegate *s=bridgeSelf;s.lastLiveState=0;s.lastLiveConfig=0;};
     self.transportMode=[NSUserDefaults.standardUserDefaults integerForKey:@"CBLabTransportMode"];
-    if(self.transportMode<0||self.transportMode>2)self.transportMode=0;
+    if(self.transportMode<0||(self.transportMode>2&&self.transportMode!=4))self.transportMode=0;
     if(self.transportMode==2)[self.liveBridge start];
     [self resetMetrics];
-    if(!self.stateJS.length||!self.scrubJS.length||!self.livePageJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
+    if(!self.stateJS.length||!self.scrubJS.length||!self.livePageJS.length||!self.combinedJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
     self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;
@@ -944,7 +948,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.transportStatus=[[NSMenuItem alloc] initWithTitle:[self transportName] action:NULL keyEquivalent:@""];self.transportStatus.enabled=NO;[menu addItem:self.transportStatus];
     NSMenuItem *transport=[[NSMenuItem alloc] initWithTitle:@"통신 방식 비교" action:NULL keyEquivalent:@""];
     NSMenu *choices=[NSMenu new];NSMutableArray *choiceItems=[NSMutableArray array];
-    NSArray *names=@[@"A · Apple Events — 트리거 기반 최대 처리량",@"B · Apple Events — 활성 구간 60Hz 상한",@"C · WebSocket — 지속 연결",@"D · 로컬 렌더링 — 실제 영상 제어 없음"];
+    NSArray *names=@[@"A · Apple Events — 트리거 기반 최대 처리량",@"B · Apple Events — 활성 구간 60Hz 상한",@"C · WebSocket — 지속 연결",@"D · 로컬 렌더링 — 실제 영상 제어 없음",@"E · Apple Events — 제어 + 상태 통합"];
     for(NSUInteger i=0;i<names.count;i++){NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:names[i] action:@selector(selectTransport:) keyEquivalent:@""];item.target=self;item.tag=i;[choices addItem:item];[choiceItems addObject:item];}
     transport.submenu=choices;self.transportChoices=choiceItems;[menu addItem:transport];
     self.transportStats=[[NSMenuItem alloc] initWithTitle:@"통신 성능 측정값 복사 (최근 5초)" action:@selector(copyTransportStats:) keyEquivalent:@""];self.transportStats.target=self;[menu addItem:self.transportStats];
@@ -1089,6 +1093,9 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
     [self configureLive];
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
+    // Native drag requests already return state in E. Do not compete with
+    // the next input/lease renewal with an independent poll.
+    if(self.transportMode==4&&self.timeline.dragging&&self.timeline.moved&&CACurrentMediaTime()-self.lastPreviewAt<.45)return;
     double pollNow=CACurrentMediaTime();
     BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
     BOOL interactive=browserScrub||[self.timeline.state[@"seeking"] boolValue]||self.timeline.pendingSeek||self.timeline.dragging;
@@ -1143,7 +1150,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
             if(![self liveReady]){cb_metric_add(&_stateMetric,CACurrentMediaTime(),0);[self.timeline acceptState:obj];[self updatePlaybackButton];[self show];[self configureLive];}
             // In A, an active browser gesture itself triggers the next read.
             // The serial queue remains single-flight. No fixed 60Hz gate.
-            if(self.transportMode==0&&([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)){
+            if((self.transportMode==0||self.transportMode==4)&&([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)){
                 dispatch_async(dispatch_get_main_queue(),^{if(generation==self.modeGeneration)[self tick:nil];});
             }
         });
@@ -1179,14 +1186,14 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     BOOL preview=[op isEqualToString:@"scrubPreview"], ending=[op isEqualToString:@"scrubEnd"], cancel=[op isEqualToString:@"scrubCancel"];
     BOOL seek=[op isEqualToString:@"seek"]||ending;
     if(self.busy&&!seek&&!preview&&!cancel)return;
-    if(preview&&([self.timeline.state[@"scrubbing"] boolValue]||self.busy||self.polling)){
+    if(preview&&([self.timeline.state[@"scrubbing"] boolValue]||self.busy||(self.polling&&self.transportMode!=4))){
         if(![self.skippedGesture isEqual:gesture]||fabs(t-self.skippedTarget)>1e-6){self.skippedPreviews++;self.skippedGesture=gesture;self.skippedTarget=t;}return;
     }
     if(seek||preview)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
     if(preview){
         double now=CACurrentMediaTime();
         if([self.lastPreviewGesture isEqualToString:gesture]){
-            double interval=fabs(t-self.lastPreviewTarget)<1e-6?.40:self.transportMode==0?0:1.0/60.0;
+            double interval=fabs(t-self.lastPreviewTarget)<1e-6?.40:(self.transportMode==0||self.transportMode==4)?0:1.0/60.0;
             if(now-self.lastPreviewAt<interval)return;
         }
         self.lastPreviewAt=now;self.lastPreviewTarget=t;self.lastPreviewGesture=gesture;
@@ -1204,6 +1211,19 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[op,videoID,@(t),gesture?:@""] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if(!json||!self.scrubJS.length)return;
     NSString *js=[NSString stringWithFormat:@"(%@)(...%@)",self.scrubJS,json];
+    BOOL combined=self.transportMode==4;
+    NSString *fastCommand=nil;
+    if(combined){
+        NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
+        NSData *meta=[NSJSONSerialization dataWithJSONObject:@[known,documentToken] options:0 error:nil];
+        NSString *params=[[NSString alloc] initWithData:meta encoding:NSUTF8StringEncoding];
+        if(!params)return;
+        fastCommand=[NSString stringWithFormat:@"(%@)((%@),window.__chapterBarStateReaderV3,%@,%@[0],%@,%@[1])",self.combinedJS,self.scrubJS,json,params,fullscreenPredicate,params];
+        // Slow-path route resolution may have to restore the resident reader.
+        // It must do so before the command, never repeat a completed command.
+        js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;if(typeof window.__chapterBarStateReaderV3!=='function')(%@);return (%@);})()",self.stateJS,fastCommand];
+    }
+    NSString *commandJS=js,*directCommand=fastCommand;
     // Keep at most one running Apple Event and one replaceable latest seek.
     // Check the epoch immediately before dispatching the event, not merely on reply.
     dispatch_block_t start=^{
@@ -1215,17 +1235,28 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                     self.enabled&&!self.targetUncertain,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
                     CACurrentMediaTime()>=self.bridgeRetryAt);
             });
-            double began=CACurrentMediaTime();BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed,documentToken,documentToken,routeFullscreen,nil):nil;double rtt=(CACurrentMediaTime()-began)*1000;
-            if(allowed)NSLog(@"command %@ %.3f -> %@",op,t,result);
+            double began=CACurrentMediaTime();BOOL failed=NO;NSString *result=allowed?evalJS(commandJS,&failed,documentToken,documentToken,routeFullscreen,directCommand):nil;double rtt=(CACurrentMediaTime()-began)*1000;
+            NSDictionary *reply=nil;NSString *commandResult=result;
+            if(combined&&result.length){id decoded=[NSJSONSerialization JSONObjectWithData:[result dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];if([decoded isKindOfClass:NSDictionary.class]){reply=decoded;commandResult=[reply[@"result"] isKindOfClass:NSString.class]?reply[@"result"]:nil;}}
+            if(allowed)NSLog(@"command %@ %.3f -> %@",op,t,commandResult);
             dispatch_async(dispatch_get_main_queue(),^{
-                if(allowed&&generation==self.modeGeneration){double now=CACurrentMediaTime();cb_metric_add(&_txMetric,now,0);cb_metric_add(&_aeCommandMetric,now,rtt);}
+                if(allowed&&generation==self.modeGeneration){double now=CACurrentMediaTime();cb_metric_add(&_txMetric,now,0);cb_metric_add(combined?&_combinedMetric:&_aeCommandMetric,now,rtt);}
                 if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed];
                 if(epoch==self.commandEpoch&&presentation==self.presentationEpoch&&seek){
-                    if(![result isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command skipped or rejected");}
+                    if(![commandResult isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command skipped or rejected");}
                     else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}
                 }
+                // Accept only a current reply. A newer final command or focus
+                // transition invalidates the returned sample, not the side effect.
+                if(combined&&allowed&&generation==self.modeGeneration&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&self.enabled&&[self safariFront]){
+                    id state=reply[@"state"];
+                    if(tb_valid_state(state)&&[state[@"id"] isEqual:videoID]&&[state[@"documentToken"] isEqual:documentToken]){
+                        double now=CACurrentMediaTime();self.lastPollAt=now;cb_metric_add(&_stateMetric,now,0);
+                        [self.timeline acceptState:state];[self updatePlaybackButton];[self show];
+                    }else self.lastPollAt=0;
+                }
                 dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.busy=NO;
-                if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&[result isEqualToString:@"browser-owned"]){[self.timeline cancelInput];}
+                if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&[commandResult isEqualToString:@"browser-owned"]){[self.timeline cancelInput];}
                 if(next)next();else if(preview)[self.timeline sendScrubPreview];else [self tick:nil];
             });
         }});

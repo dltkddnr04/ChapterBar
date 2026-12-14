@@ -2,7 +2,7 @@
 
 **실험 전용 브랜치. 정식 제품에 병합하거나 릴리스하지 않습니다.**
 
-[Actions](https://github.com/dltkddnr04/ChapterBar/actions)에서 이 브랜치의 Transport Lab 워크플로 아티팩트를 내려받아 ZIP을 풉니다. 정식 ChapterBar를 종료하고 별도 앱 `ChapterBarTransportLab.app`을 실행하세요. 정식 앱을 덮어쓰지 않으며, 앱 내부 업데이트 기능은 제공하지 않습니다. 두 앱은 같은 YouTube 페이지와 Touch Bar를 사용하므로 동시에 실행하지 마세요. Safari 페이지를 새로고침하고 A/B/C/D를 비교합니다. C에는 별도의 ChapterBar Transport Lab Bridge 확장을 활성화해야 합니다. 복귀하려면 Lab을 종료하고 페이지를 새로고침한 다음 정식 앱을 실행합니다.
+[Actions](https://github.com/dltkddnr04/ChapterBar/actions)에서 이 브랜치의 Transport Lab 워크플로 아티팩트를 내려받아 ZIP을 풉니다. 정식 ChapterBar를 종료하고 별도 앱 `ChapterBarTransportLab.app`을 실행하세요. 정식 앱을 덮어쓰지 않으며, 앱 내부 업데이트 기능은 제공하지 않습니다. 두 앱은 같은 YouTube 페이지와 Touch Bar를 사용하므로 동시에 실행하지 마세요. Safari 페이지를 새로고침하고 A/B/C/D/E를 비교합니다. C에는 별도의 ChapterBar Transport Lab Bridge 확장을 활성화해야 합니다. 복귀하려면 Lab을 종료하고 페이지를 새로고침한 다음 정식 앱을 실행합니다.
 
 <h1 align="center"><img src="assets/chapterbar-heatmap.svg" width="112" height="112" alt="ChapterBar"><br>ChapterBar</h1>
 
@@ -118,3 +118,7 @@ open build/ChapterBar.app
 비공개 macOS API를 사용합니다. macOS 버전에 따라 호환성이 다를 수 있습니다.
 
 </details>
+
+### E 모드: 통합 요청
+
+A와 E에서 같은 영상의 Touch Bar 스크러빙을 각각 5초 이상 반복하고 측정값을 복사합니다. E는 명령과 상태 조회를 같은 Safari JavaScript 호출에서 실행합니다. 통합 RTT와 전체 Apple Events 트랜잭션 빈도를 별도로 표시합니다. 외부 브라우저 조작의 감지 Polling은 여전히 필요합니다.

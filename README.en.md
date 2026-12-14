@@ -116,3 +116,7 @@ open build/ChapterBar.app
 Uses private macOS APIs. Compatibility may vary by macOS version.
 
 </details>
+
+### Mode E: combined request
+
+Compare A and E with the same video and Touch Bar scrubbing for at least five seconds. E returns state with every command, and reports combined RTT and total transaction frequency separately. Browser-side interaction still requires detection polling.
