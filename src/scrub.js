@@ -77,7 +77,20 @@
       // The first held move lets handlers enter drag mode even without displacement.
       if(!s.sentHeldMove){s.emit('mousemove',t,1);s.sentHeldMove=true;}
     }
-    if(ending)return s.release(true)?'ok':'scrub-ui-unavailable';
+    const evidence=()=>{
+      const bar=s.bar,raw=bar?.getAttribute?.('aria-valuenow'),max=bar?.getAttribute?.('aria-valuemax');
+      const slider=raw!=null&&raw!==''&&max!=null&&Math.abs(Number(max)-v.duration)<=Math.max(1,v.duration*.001)?Number(raw):NaN;
+      const target=Math.max(0,Math.min(v.duration,t));
+      const near=x=>Number.isFinite(x)&&Math.abs(x-target)<=.75;
+      return {media:near(v.currentTime),slider:near(slider),seeking:!!v.seeking,playerScrubbing:!!p.classList.contains('ytp-scrubbing')};
+    };
+    const before=evidence();
+    if(ending){
+      const delivered=s.release(true),after=evidence();
+      window.__chapterBarCommandEvidence={op,gesture,target:t,delivered,observed:after.media||after.slider||after.seeking,confirmed:delivered&&after.media&&!v.seeking};
+      return delivered?'ok':'scrub-ui-unavailable';
+    }
+    window.__chapterBarCommandEvidence={op,gesture,target:t,delivered:true,observed:before.media||before.slider||before.seeking||before.playerScrubbing,confirmed:false};
     return 'ok';
   }
   if(s)s.release(true);

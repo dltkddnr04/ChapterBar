@@ -12,6 +12,10 @@
 #import "state_validation.h"
 #import "setup_wizard.h"
 #import "safari_transport.h"
+#import "timeline.h"
+#import "platform.h"
+#import "request_state.h"
+#import "update_task.h"
 #import <ImageIO/ImageIO.h>
 #import <sys/file.h>
 #import <fcntl.h>
@@ -19,7 +23,6 @@
 #import <sys/stat.h>
 
 static NSString *const itemID=@"local.touchbarchapters.timeline";
-static NSString *const emptyEscapeID=@"local.touchbarchapters.experimental.empty-escape";
 static NSString *const trayID=@"local.touchbarchapters.tray";
 static id CBDecodeReply(NSString *text){
     if(!text.length||text.length>4*1024*1024)return nil;
@@ -27,491 +30,10 @@ static id CBDecodeReply(NSString *text){
     if(!data||data.length>4*1024*1024)return nil;
     return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
 }
-static NSImage *CBDecodeHeat(NSString *encoded){
-    if(!encoded.length||encoded.length>2*1024*1024)return nil;
-    NSData *data=[[NSData alloc] initWithBase64EncodedString:encoded options:0];if(!data)return nil;
-    CGImageSourceRef source=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);if(!source)return nil;
-    NSDictionary *props=CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL));
-    NSUInteger w=[props[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue],h=[props[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
-    NSImage *image=nil;
-    if(CGImageSourceGetType(source)&&CFEqual(CGImageSourceGetType(source),CFSTR("public.png"))&&CGImageSourceGetCount(source)==1&&w>0&&w<=2400&&h>0&&h<=100){
-        CGImageRef raster=CGImageSourceCreateImageAtIndex(source,0,NULL);
-        if(raster){image=[[NSImage alloc] initWithCGImage:raster size:NSMakeSize(w,h)];CGImageRelease(raster);}
-    }
-    CFRelease(source);return image;
-}
-static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return [NSString stringWithFormat:@"%ld:%02ld",(long)n/60,(long)n%60]; }
-// Shared upper-row text treatment. Fade the text and its shadow together.
-static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,CGFloat alpha){
-    if(alpha<=0||NSWidth(rect)<=0)return;
-    [NSGraphicsContext saveGraphicsState];
-    CGContextRef context=NSGraphicsContext.currentContext.CGContext;
-    NSShadow *shadow=[NSShadow new];
-    shadow.shadowOffset=NSZeroSize;
-    shadow.shadowBlurRadius=4.0;
-    shadow.shadowColor=[NSColor colorWithWhite:0 alpha:.9];
-    [shadow set];
-    CGContextSetAlpha(context,alpha);
-    CGContextBeginTransparencyLayer(context,NULL);
-    [label drawInRect:rect withAttributes:attributes];
-    CGContextEndTransparencyLayer(context);
-    [NSGraphicsContext restoreGraphicsState];
-}
-@interface Timeline : NSView
-@property(strong) NSDictionary *state;
-@property(strong) NSImage *heatImage;
-@property(copy) NSString *heatImageKey;
-@property(copy) void (^command)(NSString *,double,NSString *);
-@property(copy) NSString *scrubGesture;
-@property double lastScrubSend;
-- (void)sendScrubPreview;
-@property double received;
-@property BOOL dragging;
-@property double dragTime, originX, inputBeganAt;
-@property TBTouchModel touchModel;
-@property double inputThreshold;
-@property BOOL moved, pendingSeek;
-@property double pendingTime, pendingSince, pendingDeadline;
-@property(copy) NSString *pendingVideoID;
-@property(strong) id touchIdentity;
-@property(copy) NSString *dragVideoID;
-@property TBTimeFade timeFade;
-@property TBChapterFade chapterFade;
-@property(copy) NSString *shownChapterTitle;
-@property(copy) NSString *otherChapterTitle;
-@property(strong) NSTimer *timeFadeTimer;
-@property(copy) NSArray *geometryChapters;
-@property double geometryWidth,geometryDuration;
-@property(strong) NSData *geometrySegments;
-@property(strong) NSBezierPath *geometryMask,*geometryTrack;
-- (void)persistTouchModel;
-- (void)resetTouchLearning;
-- (void)expireTouchLearning;
-- (void)cancelInput;
-@end
-@implementation Timeline
-- (instancetype)initWithFrame:(NSRect)frame {
-    if((self=[super initWithFrame:frame])){
-        tb_touch_init(&_touchModel);
-        NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-        NSDictionary *saved=[defaults dictionaryForKey:@"adaptiveTouchModelV2"];
-        NSArray *samples=[saved[@"samples"] isKindOfClass:NSArray.class]?saved[@"samples"]:@[];
-        double now=NSDate.date.timeIntervalSince1970;
-        NSUInteger start=samples.count>TB_TOUCH_WINDOW?samples.count-TB_TOUCH_WINDOW:0;
-        for(NSUInteger i=start;i<samples.count;i++){
-            id v=samples[i];if(![v isKindOfClass:NSDictionary.class])continue;
-            id duration=v[@"duration"],stamp=v[@"timestamp"];
-            if(![duration isKindOfClass:NSNumber.class]||![stamp isKindOfClass:NSNumber.class])continue;
-            double age=now-[stamp doubleValue];
-            if(age>=0&&age<=TB_TOUCH_MAX_AGE)tb_touch_append(&_touchModel,[duration doubleValue],[stamp doubleValue]);
-        }
-        double target=0,stored=[saved[@"threshold"] isKindOfClass:NSNumber.class]?[saved[@"threshold"] doubleValue]:0;
-        if(tb_touch_estimate(&_touchModel,&target)&&isfinite(stored)&&stored>=TB_TOUCH_MIN_THRESHOLD&&stored<=TB_TOUCH_MAX_THRESHOLD)_touchModel.threshold=stored;
-        // V1 has no sample timestamps and cannot safely be migrated.
-        [defaults removeObjectForKey:@"adaptiveTouchDurationsV1"];
-        [defaults removeObjectForKey:@"adaptiveTouchThresholdV1"];
-        [self persistTouchModel];
-    }
-    return self;
-}
-- (void)persistTouchModel {
-    NSMutableArray *samples=[NSMutableArray arrayWithCapacity:_touchModel.count];
-    size_t first=(_touchModel.next+TB_TOUCH_WINDOW-_touchModel.count)%TB_TOUCH_WINDOW;
-    for(size_t i=0;i<_touchModel.count;i++){
-        size_t j=(first+i)%TB_TOUCH_WINDOW;
-        [samples addObject:@{@"duration":@(_touchModel.samples[j]),@"timestamp":@(_touchModel.timestamps[j])}];
-    }
-    [NSUserDefaults.standardUserDefaults setObject:@{@"samples":samples,@"threshold":@(tb_touch_threshold(&_touchModel))} forKey:@"adaptiveTouchModelV2"];
-}
-- (void)resetTouchLearning {
-    [self cancelInput];tb_touch_init(&_touchModel);
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"adaptiveTouchModelV2"];
-    NSLog(@"touch learning reset: %.1fms",TB_LONG_PRESS_SECONDS*1000);
-}
-- (void)expireTouchLearning {
-    if(tb_touch_prune(&_touchModel,NSDate.date.timeIntervalSince1970))[self persistTouchModel];
-}
-- (void)observeTouch:(double)held {
-    double now=NSDate.date.timeIntervalSince1970;
-    BOOL expired=tb_touch_prune(&_touchModel,now);
-    BOOL observed=tb_touch_observe(&_touchModel,self.moved,held,now);
-    if(expired||observed)[self persistTouchModel];
-}
-- (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
-- (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil; }
-- (void)updateTimeFadeTimer:(BOOL)needed {
-    if(!needed||!self.window){[self stopTimeFadeTimer];return;}
-    if(self.timeFadeTimer)return;
-    __weak Timeline *weakSelf=self;
-    self.timeFadeTimer=[NSTimer timerWithTimeInterval:1.0/60.0 repeats:YES block:^(NSTimer *timer){
-        Timeline *view=weakSelf;if(!view||!view.window){[timer invalidate];if(view.timeFadeTimer==timer)view.timeFadeTimer=nil;return;}view.needsDisplay=YES;
-    }];
-    [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
-}
-- (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.needsDisplay=YES;
-}
-- (void)clearPending {self.pendingSeek=NO;self.pendingVideoID=nil;}
-- (void)clearState {
-    [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
-    tb_time_fade_reset(&_timeFade);[self resetChapterFade];
-    self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.needsDisplay=YES;
-}
-- (void)acceptState:(NSDictionary *)obj {
-    double now=CACurrentMediaTime();
-    if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
-    else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];}
-    if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
-    if(self.pendingSeek){
-        if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
-        else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,0,0,YES)){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
-    }
-    NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";
-    NSString *encoded=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:nil;
-    // An omitted image is valid only for the exact raster already decoded here.
-    if(!token.length||![token isEqualToString:self.heatImageKey]||!self.heatImage){
-        self.heatImage=CBDecodeHeat(encoded);
-        self.heatImageKey=self.heatImage&&token.length?token:nil;
-    }
-    NSString *oldSource=self.state[@"scrubSource"],*newSource=obj[@"scrubSource"];
-    if(([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue])&&![oldSource isEqual:newSource])NSLog(@"scrub source=%@ preview=%@ actual=%@",newSource,obj[@"scrubTime"],obj[@"time"]);
-    BOOL redraw=![self.state isEqualToDictionary:obj]||self.dragging||self.pendingSeek;
-    self.state=obj;self.received=now;if(redraw)self.needsDisplay=YES;
-}
-- (NSSize)intrinsicContentSize { return NSMakeSize(555,30); }
-- (BOOL)acceptsFirstResponder {return YES;}
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {return YES;}
-- (void)drawRect:(NSRect)dirty {
-    double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
-    [[NSColor blackColor] setFill]; NSRectFill(self.bounds);
-    static NSDictionary *white,*dim,*clock;static NSParagraphStyle *bottomStyle;static dispatch_once_t once;
-    dispatch_once(&once,^{white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;bottomStyle=[style copy];});
-    if(w<8){[self stopTimeFadeTimer];return;}
-    if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
-    BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
-    BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
-    double elapsed=CACurrentMediaTime()-self.received;
-    // A delayed or missing live update must not extrapolate far ahead of the media clock.
-    if(self.state[@"advancing"])elapsed=fmin(elapsed,.25);
-    double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking);time=tb_clamp(time,0,d);
-    CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
-    // The time label shares the upper overlay row, not timeline width.
-    NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
-    // Reserve a stable width across digit changes (e.g. 9:59 -> 10:00).
-    NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(d),fmt(d)];
-    CGFloat timeWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
-    double frameNow=CACurrentMediaTime();
-    NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
-    if(![self.geometryChapters isEqualToArray:cs]||self.geometryWidth!=w||self.geometryDuration!=d||!self.geometrySegments){
-        NSMutableData *geometry=[NSMutableData dataWithLength:cs.count*sizeof(TBSegment)];
-        TBSegment *segments=geometry.mutableBytes;NSBezierPath *mask=[NSBezierPath bezierPath],*track=[NSBezierPath bezierPath];
-        for(NSUInteger i=0;i<cs.count;i++){
-            double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-            double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
-            TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
-            segments[i]=seg;
-            if(seg.width>0){[mask appendBezierPathWithRect:NSMakeRect(seg.left,y+7,seg.width,11)];[track appendBezierPathWithRoundedRect:NSMakeRect(seg.left,y,seg.width,5) xRadius:2 yRadius:2];}
-        }
-        self.geometryChapters=cs;self.geometryWidth=w;self.geometryDuration=d;self.geometrySegments=geometry;self.geometryMask=mask;self.geometryTrack=track;
-    }
-    const TBSegment *cachedSegments=self.geometrySegments.bytes;
-    if(self.heatImage){
-        [NSGraphicsContext saveGraphicsState];
-        [self.geometryMask addClip];
-        [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-        [NSGraphicsContext restoreGraphicsState];
-    }
-    [[NSColor colorWithWhite:.28 alpha:1] setFill];[self.geometryTrack fill];
-    NSString *activeChapter=@""; CGFloat activeCenter=x+span*time/d; NSUInteger currentChapter=NSNotFound;
-    id activeIndex=self.state[@"diagnostics"][@"activeIndex"];
-    BOOL hasChapterIndex=[activeIndex isKindOfClass:NSNumber.class] && [self.state[@"chapters"] count]>0;
-    for(NSUInteger i=0;i<cs.count;i++){
-        NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        TBSegment seg=cachedSegments[i];
-        CGFloat left=seg.left;
-        double filled=tb_segment_fill(seg,activeCenter); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
-        BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
-        if(current){currentChapter=i;activeChapter=[c[@"title"] isKindOfClass:NSString.class]?c[@"title"]:@""; if(!activeChapter.length&&!externalScrub&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
-    }
-    // Keep both text snapshots while exchanging the active/inactive roles.
-    long activeLabelIndex=([self.state[@"chapters"] count]>0&&currentChapter!=NSNotFound)?(long)currentChapter:-1;
-    TBChapterKey requested={activeLabelIndex,activeChapter.hash};
-    TBChapterFade before=_chapterFade;
-    // For an exceptionally wide incoming title, keep both exchanging titles
-    // at zero until the old clock has actually completed its fade-out.
-    if(_chapterFade.phase==TB_CHAPTER_IN&&_chapterFade.alpha<=1e-9&&tb_time_should_draw(_timeFade)){
-        NSString *incoming=self.shownChapterTitle?:@"";
-        double incomingWidth=incoming.length?ceil([incoming sizeWithAttributes:white].width)+2:0;
-        if(!tb_title_can_share_clock(span,fmin(span,incomingWidth),timeWidth,6))_chapterFade.last=frameNow;
-    }
-    BOOL chapterAnimating=tb_chapter_step(&_chapterFade,requested,frameNow);
-    if(!before.initialized){self.shownChapterTitle=activeChapter;self.otherChapterTitle=activeChapter;}
-    else if(before.phase==TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_IN){
-        NSString *old=self.shownChapterTitle;self.shownChapterTitle=self.otherChapterTitle;self.otherChapterTitle=old;
-    }else if(before.phase!=TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_OUT){self.otherChapterTitle=activeChapter;}
-    for(NSUInteger i=0;i<cs.count;i++){
-        TBSegment seg=cachedSegments[i];
-        CGFloat left=seg.left,width=seg.width;
-        double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
-        if(width<=8||alpha<=0)continue;
-        NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";
-        if(_chapterFade.phase!=TB_CHAPTER_STABLE&&(long)i==_chapterFade.other.index)title=self.otherChapterTitle?:@"";
-        NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=bottomStyle;attr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:.72 alpha:alpha];
-        [title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];
-    }
-    NSString *visibleTitle=self.shownChapterTitle?:@"";
-    CGFloat titleWidth=visibleTitle.length?ceil([visibleTitle sizeWithAttributes:white].width)+2:0;
-    TBOverlayLayout overlay=tb_overlay_layout(x,span,activeCenter,titleWidth,timeWidth,6);
-    [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(tb_playhead_left(x+span*time/d,w),y-1,7,7)] fill];
-    TBTimeSide desired=overlay.side;
-    BOOL warmup=NO;
-    // Anticipate normal playback crossing into a chapter that needs the other
-    // side. Fade out before the boundary so the new chapter never gets covered.
-    double rate=[self.state[@"rate"] doubleValue];
-    if(!paused&&!seeking&&!self.dragging&&!self.pendingSeek&&rate>0&&currentChapter!=NSNotFound&&currentChapter+1<cs.count){
-        NSUInteger next=currentChapter+1;double a=[cs[next][@"start"] doubleValue];
-        double until=(a-time)/rate;
-        if(until>=0&&until<=TB_TIME_WARMUP){
-            NSString *nextTitle=cs[next][@"title"]?:@"";
-            double nextWidth=nextTitle.length?ceil([nextTitle sizeWithAttributes:white].width)+2:0;
-            TBOverlayLayout nextOverlay=tb_overlay_layout(x,span,x+span*a/d,nextWidth,timeWidth,6);
-            if(nextOverlay.side!=overlay.side){warmup=YES;if(until<=TB_TIME_PREFLIGHT)desired=TB_TIME_HIDDEN;}
-        }
-    }
-    // The title follows the playhead; begin the clock fade before its moving bounds collide.
-    if(!paused&&!seeking&&!self.dragging&&!self.pendingSeek&&rate>0&&titleWidth>0){
-        double ahead=fmin(d,time+rate*TB_TIME_PREFLIGHT);
-        TBOverlayLayout predicted=tb_overlay_layout(x,span,x+span*ahead/d,titleWidth,timeWidth,6);
-        if(predicted.side!=overlay.side)desired=TB_TIME_HIDDEN;
-    }
-    // During a chapter exchange, preflight the incoming title even on a paused
-    // or manually scrubbed video. The old clock starts fading with the labels.
-    if(_chapterFade.phase==TB_CHAPTER_OUT&&tb_time_should_draw(_timeFade)){
-        NSString *incoming=self.otherChapterTitle?:@"";
-        double incomingWidth=incoming.length?ceil([incoming sizeWithAttributes:white].width)+2:0;
-        TBOverlayLayout nextOverlay=tb_overlay_layout(x,span,activeCenter,incomingWidth,timeWidth,6);
-        if(!tb_time_side_fits(nextOverlay,_timeFade.side,x,span,timeWidth,6))desired=TB_TIME_HIDDEN;
-    }
-    BOOL animating=tb_time_fade_step(&_timeFade,desired,frameNow);
-    [self updateTimeFadeTimer:animating||warmup||chapterAnimating||self.dragging||(!paused&&!seeking&&rate!=0&&time<d)];
-    // Never discard nonzero clock alpha because its previous side collides.
-    // Draw that side until the fade state reaches zero, then change sides.
-    if(tb_time_should_draw(_timeFade)){
-        BOOL right=_timeFade.side==TB_TIME_RIGHT;
-        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
-        NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
-        drawUpperLabel(timeLabel,NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12),timeAttr,_timeFade.alpha);
-    }
-    // Keep title full-width, and temporarily constrain only its position while
-    // the clock is still visible. Once alpha is zero, release the constraint.
-    overlay=tb_overlay_during_fade(overlay,_timeFade,x,span,timeWidth,6);
-    if(visibleTitle.length&&_chapterFade.alpha>0){
-        // The active label has priority over the time label.
-        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
-        NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
-        drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha);
-    }
-}
-- (void)updateDragX:(CGFloat)x {if(!isfinite(x))return;double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
-- (void)sendScrubPreview {
-    if(!self.dragging||!self.moved||!self.command||![self.dragVideoID isEqualToString:self.state[@"id"]]||[self.state[@"scrubbing"] boolValue])return;
-    if(!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
-    // Throttle only accepted bridge requests, not attempts dropped while busy.
-    self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
-}
-- (void)beginX:(CGFloat)x {
-    NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
-    if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
-    self.scrubGesture=nil;self.lastScrubSend=0;
-    [self expireTouchLearning];
-    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();self.inputThreshold=self.touchIdentity?tb_touch_threshold(&_touchModel):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
-}
-- (void)endX:(CGFloat)x at:(double)timestamp {
-    if(!self.dragging)return;
-    if(!isfinite(x)||self.bounds.size.width<8){[self cancelInput];return;}
-    [self updateDragX:x];self.dragging=NO;
-    if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
-        NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
-        if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
-        double held=timestamp-self.inputBeganAt;
-        BOOL precise=self.moved||(isfinite(held)&&held>=self.inputThreshold);
-        double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
-        NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
-        if(self.touchIdentity&&n>0)[self observeTouch:held];
-        if(self.moved&&!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
-        self.command(self.scrubGesture?@"scrubEnd":@"seek",target,self.scrubGesture);
-    }
-    self.scrubGesture=nil;self.dragVideoID=nil;self.needsDisplay=YES;
-}
-- (void)cancelInput {
-    NSString *gesture=self.scrubGesture;self.scrubGesture=nil;
-    self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;
-    if(gesture&&self.command)self.command(@"scrubCancel",0,gesture);
-}
-- (void)touchesBeganWithEvent:(NSEvent *)event {
-    if(self.touchIdentity)return;
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseBegan inView:self]){
-        if(t.type!=NSTouchTypeDirect)continue;
-        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x];self.inputBeganAt=event.timestamp;break;
-    }
-}
-- (void)touchesMovedWithEvent:(NSEvent *)event {
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&self.dragging){[self updateDragX:[t locationInView:self].x];[self sendScrubPreview];}
-}
-- (void)touchesEndedWithEvent:(NSEvent *)event {
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
-}
-- (void)touchesCancelledWithEvent:(NSEvent *)event {[self cancelInput];}
-- (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
-- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&self.dragging){[self updateDragX:[self convertPoint:e.locationInWindow fromView:nil].x];[self sendScrubPreview];}}
-- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:CACurrentMediaTime()];}
 
-@end
 
 // Default on verified Apple-silicon architecture; opt out with --show-close-box.
 // Restricted to Apple silicon, whose Touch Bar Macs have a physical Escape key.
-@interface EmptyEscapeView : NSView
-@end
-@implementation EmptyEscapeView
-- (NSSize)intrinsicContentSize { return NSMakeSize(0,30); }
-- (BOOL)acceptsFirstResponder { return NO; }
-@end
-static BOOL closeExperimentRequested(void) {
-#if defined(__arm64__) || defined(__aarch64__)
-    NSArray *args=NSProcessInfo.processInfo.arguments;
-    return ![args containsObject:@"--show-close-box"];
-#else
-    return NO;
-#endif
-}
-static BOOL configureEmptyEscape(NSTouchBar *bar) {
-    SEL set=NSSelectorFromString(@"setEscapeKeyReplacementItemIdentifier:");
-    SEL get=NSSelectorFromString(@"escapeKeyReplacementItemIdentifier");
-    SEL getItem=NSSelectorFromString(@"escapeKeyReplacementItem");
-    SEL setItem=NSSelectorFromString(@"setEscapeKeyReplacementItem:");
-    NSSet *original=bar.templateItems;
-    @try {
-        NSCustomTouchBarItem *empty=[[NSCustomTouchBarItem alloc] initWithIdentifier:emptyEscapeID];
-        empty.view=[[EmptyEscapeView alloc] initWithFrame:NSMakeRect(0,0,0,30)];
-        bar.templateItems=[original setByAddingObject:empty];
-        if([bar respondsToSelector:set]) ((void(*)(id,SEL,id))objc_msgSend)(bar,set,emptyEscapeID);
-        else if([bar respondsToSelector:setItem]) ((void(*)(id,SEL,id))objc_msgSend)(bar,setItem,empty);
-        else {bar.templateItems=original;NSLog(@"close experiment: replacement setter unavailable");return NO;}
-        id identifier=[bar respondsToSelector:get]?((id(*)(id,SEL))objc_msgSend)(bar,get):nil;
-        id item=[bar respondsToSelector:getItem]?((id(*)(id,SEL))objc_msgSend)(bar,getItem):nil;
-        NSLog(@"close experiment: replacement identifier=%@ item=%@ (request only)",identifier,item?NSStringFromClass([item class]):@"nil");
-        if([identifier isEqual:emptyEscapeID]||([item isKindOfClass:NSTouchBarItem.class]&&[[item identifier] isEqual:emptyEscapeID]))return YES;
-    } @catch(NSException *e) {NSLog(@"close experiment: replacement rejected %@",e);}
-    @try {
-        if([bar respondsToSelector:set]) ((void(*)(id,SEL,id))objc_msgSend)(bar,set,nil);
-        else if([bar respondsToSelector:setItem]) ((void(*)(id,SEL,id))objc_msgSend)(bar,setItem,nil);
-        bar.templateItems=original;
-    } @catch(NSException *e){NSLog(@"close experiment: reset failed %@",e);}
-    return NO;
-}
-// The remote compositor can clip an oversized item without negotiating its
-// width. Use the measured safe budget for the compact strip on the tested Mac.
-static CGFloat preferredPanelWidth(BOOL emptyEscapeConfigured) {
-    NSArray *args=NSProcessInfo.processInfo.arguments;
-    BOOL tray=[args containsObject:@"--show-tray"]||[args containsObject:@"--keep-tray-link"];
-    BOOL legacy=[args containsObject:@"--legacy-modal"]||[args containsObject:@"--legacy-panel-width"];
-    double budget=tb_panel_budget(emptyEscapeConfigured,tray,legacy);
-    for(NSString *arg in args)if([arg hasPrefix:@"--panel-width="]){
-        double width=[[arg substringFromIndex:14] doubleValue];
-        if(isfinite(width)&&width>=300)return fmin(width,budget);
-    }
-    return budget;
-}
-// Match only the measured, local zero-width Escape wrapper. Do not alter the
-// Control Strip or an unknown host. Return success only when the panel is flush.
-static BOOL compactEscapeInsets(NSView *panel){
-    @try {
-        NSView *bar=panel;
-        while(bar&&![NSStringFromClass(bar.class) isEqualToString:@"NSTouchBarView"])bar=bar.superview;
-        NSView *host=bar.superview;
-        if(!host||![NSStringFromClass(host.class) isEqualToString:@"NSFunctionRowBackgroundColorView"])return NO;
-        if(fabs(NSWidth(host.bounds)-685)>0.5)return NO;
-        for(NSView *v in host.subviews){
-            if(![v isKindOfClass:NSStackView.class])continue;
-            NSStackView *stack=(NSStackView *)v;
-            NSArray<NSView *> *items=stack.arrangedSubviews;
-            if(stack.orientation!=NSUserInterfaceLayoutOrientationHorizontal||items.count!=1)continue;
-            NSView *empty=items.firstObject;
-            if(![empty isKindOfClass:EmptyEscapeView.class]||fabs(NSWidth(empty.bounds))>0.5)continue;
-            NSEdgeInsets e=stack.edgeInsets;
-            if(fabs(e.left)>0.1||fabs(e.top)>0.1||fabs(e.bottom)>0.1)continue;
-            BOOL alreadyZero=fabs(e.right)<0.01&&fabs(NSWidth(stack.frame))<0.5;
-            if(!alreadyZero){
-                if(fabs(e.right-8)>0.1||fabs(NSWidth(stack.frame)-8)>0.5)continue;
-                e.right=0;stack.edgeInsets=e;
-                [stack setNeedsUpdateConstraints:YES];[host setNeedsLayout:YES];[host layoutSubtreeIfNeeded];
-            }
-            NSRect r=[panel convertRect:panel.bounds toView:host];
-            BOOL flush=fabs(stack.edgeInsets.right)<0.01&&fabs(NSWidth(stack.frame))<0.5&&fabs(NSMinX(r)-NSMinX(host.bounds))<0.5&&NSWidth(bar.frame)>=684;
-            if(!flush&&!alreadyZero){
-                e.right=8;stack.edgeInsets=e;
-                [stack setNeedsUpdateConstraints:YES];[host setNeedsLayout:YES];[host layoutSubtreeIfNeeded];
-            }
-            return flush;
-        }
-    } @catch(NSException *e){NSLog(@"outer margins: %@",e);}
-    return NO;
-}
-// A single item prevents the system from dropping the rightmost timeline independently.
-@interface PlaybackPanel : NSView
-@property(strong) NSButton *button;
-@property(strong) Timeline *timeline;
-@property NSSize lastLoggedSize;
-@property CGFloat widthBudget;
-@property CGFloat baseWidthBudget;
-@property BOOL compactInsetsEnabled;
-@property NSUInteger attachmentGeneration;
-@property(copy) void (^attachmentChanged)(BOOL);
-@end
-@implementation PlaybackPanel
-- (NSSize)intrinsicContentSize { return NSMakeSize(self.widthBudget,30); }
-- (void)layout {
-    [super layout];
-    CGFloat w=fmin(NSWidth(self.bounds),self.widthBudget), h=NSHeight(self.bounds);
-    TBPanelLayout layout=tb_panel_layout(w);
-    CGFloat buttonWidth=layout.buttonWidth,left=layout.timelineX;
-    self.button.frame=NSMakeRect(0,0,buttonWidth,h);
-    self.timeline.frame=NSMakeRect(left,0,layout.timelineWidth,h);
-    if(!NSEqualSizes(self.lastLoggedSize,self.bounds.size)){
-        self.lastLoggedSize=self.bounds.size;
-        NSLog(@"panel layout: bounds=%.1fx%.1f budget=%.1f effective=%.1f button=%.1f timeline=%.1f",NSWidth(self.bounds),h,self.widthBudget,w,buttonWidth,NSWidth(self.timeline.frame));
-    }
-}
-- (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; self.needsLayout=YES; }
-- (void)applyWidthBudget:(CGFloat)budget {
-    if(self.widthBudget==budget)return;
-    self.widthBudget=budget;
-    [self invalidateIntrinsicContentSize];
-    [self setFrameSize:NSMakeSize(budget,30)];
-    [self layoutSubtreeIfNeeded];
-}
-- (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow]; self.needsLayout=YES;
-    NSUInteger generation=++self.attachmentGeneration;
-    NSLog(@"panel window: %@",self.window?@"attached":@"detached");
-    if(self.attachmentChanged)self.attachmentChanged(self.window!=nil);
-    // Each presentation can get a fresh host. Start from the safe width and
-    // reclaim 8pt only after verifying that this host actually removed its inset.
-    if(self.baseWidthBudget>0)[self applyWidthBudget:self.baseWidthBudget];
-    if(self.window&&self.compactInsetsEnabled){
-        __weak PlaybackPanel *weakSelf=self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            PlaybackPanel *panel=weakSelf;
-            if(!panel.window||panel.attachmentGeneration!=generation)return;
-            BOOL compact=compactEscapeInsets(panel);
-            [panel applyWidthBudget:tb_panel_expanded_budget(panel.baseWidthBudget,compact)];
-            NSLog(@"outer margins: %@; panel budget=%.1f",compact?@"compact":@"safe fallback",panel.widthBudget);
-        });
-    }
-
-}
-@end
-
 // Monochrome area heatmap, two chapters and enlarged playhead.
 // Compact menu-bar spacing; preserve a circular 5.25 pt playhead.
 static NSImage *chapterBarStatusImage(BOOL enabled){
@@ -552,27 +74,6 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 // Run only the updater bundled in the current signed app, with separate argv
 // (never a shell command assembled from a remote release response).
-typedef void (^UpdateResult)(int,NSString *);
-static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,UpdateResult completion){
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-        @autoreleasepool {
-            NSTask *task=[NSTask new];task.launchPath=@"/bin/bash";
-            task.arguments=[@[script] arrayByAddingObjectsFromArray:arguments];
-            NSPipe *pipe=[NSPipe pipe];task.standardOutput=pipe;task.standardError=pipe;
-            NSError *error=nil;
-            if(![task launchAndReturnError:&error]){
-                dispatch_async(dispatch_get_main_queue(),^{completion(-1,error.localizedDescription?:@"실행 실패");});return;
-            }
-            [pipe.fileHandleForWriting closeFile];
-            NSData *data=[pipe.fileHandleForReading readDataToEndOfFile];
-            [task waitUntilExit];
-            NSString *raw=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            NSString *output=[(raw?:@"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            int result=task.terminationStatus;
-            dispatch_async(dispatch_get_main_queue(),^{completion(result,output);});
-        }
-    });
-}
 @interface Delegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property(strong) Timeline *timeline;
 @property(strong) NSTouchBar *bar;
@@ -592,7 +93,9 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property double lastPreviewAt,lastPreviewTarget;
 @property(copy) NSString *lastPreviewGesture;
 @property BOOL targetUncertain;
-@property BOOL presented, polling, enabled, busy;
+@property BOOL presented, enabled;
+@property CBRequestState requestState;
+@property(readonly) BOOL polling,busy;
 @property BOOL panelAttached;
 @property double lastShowAt;
 @property unsigned int presentationRetries;
@@ -605,6 +108,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property(strong) dispatch_queue_t queue;
 @end
 @implementation Delegate
+- (BOOL)polling{return cb_request_polling(self.requestState);}
+- (BOOL)busy{return cb_request_busy(self.requestState);}
 - (NSString *)versionLabel {
     NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     return version.length?[NSString stringWithFormat:@"ChapterBar v%@",version]:@"ChapterBar";
@@ -707,7 +212,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         Class cls=NSClassFromString(@"AVTouchBarScrubber");SEL make=NSSelectorFromString(@"_makePlayButton");
         if(cls){self.nativeButtonOwner=[[cls alloc] initWithFrame:NSMakeRect(0,0,555,30)];
             if([self.nativeButtonOwner respondsToSelector:make]){
-                id native=((id(*)(id,SEL))objc_msgSend)(self.nativeButtonOwner,make);
+                id native=CBObjectCall(self.nativeButtonOwner,make);
                 if([native isKindOfClass:NSButton.class]){
                     self.playButton=native;[self.playButton removeFromSuperview];
                     for(NSString *binding in @[@"value",@"enabled",@"target",@"argument",@"image",@"alternateImage",@"state",@"objectValue"]){if([self.playButton infoForBinding:binding])[self.playButton unbind:binding];}
@@ -772,15 +277,10 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSMenuItem *quitItem=[[NSMenuItem alloc] initWithTitle:@"ChapterBar 종료" action:@selector(quit:) keyEquivalent:@""];
     quitItem.target=self;[menu addItem:quitItem];
     self.status.menu=menu;[self updateStatusMenu];
-    void *dfr=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
-    SEL add=NSSelectorFromString(@"addSystemTrayItem:");void (*presence)(NSString *,BOOL)=dfr?dlsym(dfr,"DFRElementSetControlStripPresenceForIdentifier"):NULL;
-    void (*closeBox)(BOOL)=dfr?dlsym(dfr,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
-    BOOL showCloseBox=!self.emptyEscapeConfigured||[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"];
-    if(closeBox){closeBox(showCloseBox);NSLog(@"system close box requested: %@",showCloseBox?@"visible":@"hidden");}
-    else NSLog(@"system close box API unavailable");
+    CBCloseBox(!self.emptyEscapeConfigured||[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"]);
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
-    if(showTray&&presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
-    else if(presence){presence(trayID,NO);NSLog(@"ChapterBar tray: hidden; menu bar reopen remains available");}
+    if(showTray){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];if(CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"addSystemTrayItem:"),@[self.tray]))CBTrayPresence(trayID,YES);else self.tray=nil;}
+    else CBTrayPresence(trayID,NO);
     self.timer=[NSTimer timerWithTimeInterval:(1.0/60.0) target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
@@ -798,13 +298,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
 }
 - (BOOL)safariFront {return [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Safari"];}
-- (void)restoreTray {
-    if(!self.tray)return;
-    void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
-    void (*p)(NSString *,BOOL)=h?dlsym(h,"DFRElementSetControlStripPresenceForIdentifier"):NULL;
-    if(p)p(trayID,YES);
-    if(h)dlclose(h);
-}
+- (void)restoreTray {if(self.tray)CBTrayPresence(trayID,YES);}
 - (void)show {
     double now=CACurrentMediaTime();
     if(now<self.reopenNotBefore)return;
@@ -813,37 +307,23 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
     if(self.presented)return;self.lastShowAt=now;
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    BOOL legacy=(![args containsObject:@"--experimental-placement"]&&!self.emptyEscapeConfigured)||[args containsObject:@"--legacy-modal"], showClose=!self.emptyEscapeConfigured||[args containsObject:@"--show-close-box"];
-    if(self.emptyEscapeConfigured){
-        void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
-        void (*closeBox)(BOOL)=h?dlsym(h,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
-        if(closeBox)closeBox(NO);if(h)dlclose(h);
-        NSLog(@"close experiment: presenting with empty replacement; frontmost=%@",NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier);
-    }
+    BOOL legacy=(![args containsObject:@"--experimental-placement"]&&!self.emptyEscapeConfigured)||[args containsObject:@"--legacy-modal"],showClose=!self.emptyEscapeConfigured||[args containsObject:@"--show-close-box"];
     if(!legacy&&!showClose){
-        void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);
-        void (*closeBox)(BOOL)=h?dlsym(h,"DFRSystemModalShowsCloseBoxWhenFrontMost"):NULL;
-        if(closeBox)closeBox(NO);
+        CBCloseBox(NO);
         NSString *link=[args containsObject:@"--keep-tray-link"]&&self.tray?trayID:nil;
-        for(NSString *name in @[@"presentSystemModalTouchBar:placement:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:placement:systemTrayItemIdentifier:"]){
-            SEL sel=NSSelectorFromString(name);if(![NSTouchBar respondsToSelector:sel])continue;
-            NSMethodSignature *sig=[NSTouchBar methodSignatureForSelector:sel];
-            if(sig.numberOfArguments!=5||strcmp(sig.methodReturnType,@encode(void))!=0)continue;
-            const char *placement=[sig getArgumentTypeAtIndex:3];
-            if(strcmp(placement,@encode(long long))!=0&&strcmp(placement,@encode(long))!=0&&strcmp(placement,@encode(unsigned long long))!=0&&strcmp(placement,@encode(unsigned long))!=0)continue;
-            ((void(*)(id,SEL,id,long long,id))objc_msgSend)(NSTouchBar.class,sel,self.bar,0,link);
-            self.presented=YES;NSLog(@"modal present requested: %@ placement=0 trayLink=%@ closeBox=hidden (request only)",name,link?:@"none");if(h)dlclose(h);return;
-        }
-        if(h)dlclose(h);NSLog(@"explicit placement unavailable; falling back to original modal");
+        for(NSString *name in @[@"presentSystemModalTouchBar:placement:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:placement:systemTrayItemIdentifier:"])
+            if(CBModalPlacement(NSTouchBar.class,NSSelectorFromString(name),self.bar,link)){self.presented=YES;return;}
     }
-    for(NSString *name in @[@"presentSystemModalTouchBar:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:systemTrayItemIdentifier:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id,id))objc_msgSend)(NSTouchBar.class,s,self.bar,self.tray?trayID:nil);self.presented=YES;NSLog(@"modal present requested: %@",name);return;}}
+    CBCloseBox(YES);
+    for(NSString *name in @[@"presentSystemModalTouchBar:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:systemTrayItemIdentifier:"])
+        if(CBVoidCall(NSTouchBar.class,NSSelectorFromString(name),@[self.bar,self.tray?trayID:NSNull.null])){self.presented=YES;return;}
     NSLog(@"System modal API unavailable");self.enabled=NO;[self updateStatusIcon];
 }
 - (void)hide {
     if(!self.presented)return;[self dismissModal];
 }
 - (void)dismissModal {
-    [self.timeline cancelInput];for(NSString *name in @[@"dismissSystemModalTouchBar:",@"dismissSystemModalFunctionBar:"]){SEL s=NSSelectorFromString(name);if([NSTouchBar respondsToSelector:s]){((void(*)(id,SEL,id))objc_msgSend)(NSTouchBar.class,s,self.bar);break;}}self.presented=NO;[self restoreTray];
+    [self.timeline cancelInput];for(NSString *name in @[@"dismissSystemModalTouchBar:",@"dismissSystemModalFunctionBar:"]){SEL s=NSSelectorFromString(name);if(CBVoidCall(NSTouchBar.class,s,@[self.bar]))break;}self.presented=NO;[self restoreTray];
 }
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
@@ -927,16 +407,16 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
     NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
     // Install the command function once, in the same document as the reader.
-    js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=4;window.__chapterBarCommandV2=(%@);window.__chapterBarCombinedV2=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
+    js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=5;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
     // Full metadata refresh uses the cached raw route too. A missing reader
     // falls back to full discovery without executing a side effect.
-    NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"window.__chapterBarStateReaderV4(%@ [0],%@,%@ [1])",tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false",tokenJSON?:@"[\"\",\"\"]"]:nil;
-    self.polling=YES;NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
+    NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"window.__chapterBarStateReaderV5(%@ [0],%@,%@ [1])",tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false",tokenJSON?:@"[\"\",\"\"]"]:nil;
+    self.requestState=cb_request_transition(self.requestState,CB_BEGIN_POLL);NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{
         BOOL failed=NO;NSString *result=evalJS(js,&failed,nil,routeDocument,routeFullscreen,fastJS);
         id rawState=CBDecodeReply(result);
         dispatch_async(dispatch_get_main_queue(),^{
-            self.polling=NO;
+            self.requestState=cb_request_transition(self.requestState,CB_END_POLL);
             if(self.busy||epoch!=self.commandEpoch||presentation!=self.presentationEpoch)return;
             [self recordBridgeResult:failed];
             if(!self.enabled||![self safariFront]){[self invalidatePresentation];return;}
@@ -1010,14 +490,14 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSString *params=[[NSString alloc] initWithData:meta encoding:NSUTF8StringEncoding];if(!params)return;
     BOOL full=CACurrentMediaTime()-self.lastFullPollAt>=2.0;
     // Keep steady-state messages short, just as in the measured F4 path.
-    NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV2(window.__chapterBarCommandV2,window.__chapterBarStateReaderV4,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
-    NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV2!=='function'||typeof window.__chapterBarCombinedV2!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
+    NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV3(window.__chapterBarCommandV3,window.__chapterBarStateReaderV5,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
+    NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV3!=='function'||typeof window.__chapterBarCombinedV3!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
     // Only a proven pre-execution route miss reaches this bootstrapping path.
-    NSString *js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=4;window.__chapterBarCommandV2=(%@);window.__chapterBarCombinedV2=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];
+    NSString *js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=5;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];
     // Keep at most one running Apple Event and one replaceable latest seek.
     // Check the epoch immediately before dispatching the event, not merely on reply.
     dispatch_block_t start=^{
-        self.busy=YES;[self updatePlaybackButton];
+        self.requestState=cb_request_transition(self.requestState,CB_BEGIN_COMMAND);[self updatePlaybackButton];
         dispatch_async(self.queue,^{@autoreleasepool{
             __block BOOL allowed=NO;
             dispatch_sync(dispatch_get_main_queue(),^{
@@ -1029,12 +509,13 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
             id decoded=CBDecodeReply(result);
             NSDictionary *reply=[decoded isKindOfClass:NSDictionary.class]?decoded:nil;
             NSString *commandResult=[reply[@"result"] isKindOfClass:NSString.class]?reply[@"result"]:nil;
-            if(allowed&&!preview)NSLog(@"command %@ %.3f -> %@",op,t,commandResult);
+            if(allowed&&!preview)NSLog(@"command %@ -> %@",op,commandResult);
+            id evidence=reply[@"evidence"];BOOL observed=[evidence isKindOfClass:NSDictionary.class]&&[evidence[@"observed"] isEqual:@YES];
             dispatch_async(dispatch_get_main_queue(),^{
                 if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed||!reply];
                 if(epoch==self.commandEpoch&&presentation==self.presentationEpoch&&seek){
                     if(![commandResult isEqualToString:@"ok"]){[self.timeline clearPending];NSLog(@"seek command skipped or rejected");}
-                    else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}
+                    else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;if(ending&&!observed)NSLog(@"scrub release delivered; waiting for media confirmation");}
                 }
                 if(allowed&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&self.enabled&&[self safariFront]){
                     NSDictionary *state=tb_expand_state(reply[@"state"],self.timeline.state);
@@ -1043,8 +524,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                         [self acceptSafariState:state];
                     }else {self.lastPollAt=0;self.lastFullPollAt=0;self.targetUncertain=YES;self.targetUncertainSince=CACurrentMediaTime();[self.timeline cancelInput];}
                 }
-                dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.busy=NO;
-                if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&[commandResult isEqualToString:@"browser-owned"]){[self.timeline cancelInput];}
+                dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.requestState=cb_request_transition(self.requestState,CB_END_COMMAND);
+                if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&![commandResult isEqualToString:@"ok"]){[self.timeline cancelInput];}
                 if(next&&!self.targetUncertain&&CACurrentMediaTime()>=self.bridgeRetryAt)next();
                 else {if(next)[self.timeline clearPending];if(preview&&!failed&&reply&&[commandResult isEqual:@"ok"])[self.timeline sendScrubPreview];[self updatePlaybackButton];[self tick:nil];}
             });
@@ -1076,7 +557,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {
     self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
-    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[self.timer invalidate];[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){SEL rm=NSSelectorFromString(@"removeSystemTrayItem:");if([NSTouchBarItem respondsToSelector:rm])((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,rm,self.tray);void *h=dlopen("/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation",RTLD_LAZY|RTLD_LOCAL);void (*p)(NSString *,BOOL)=h?dlsym(h,"DFRElementSetControlStripPresenceForIdentifier"):NULL;if(p)p(trayID,NO);}
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[self.timer invalidate];[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"removeSystemTrayItem:"),@[self.tray]);CBTrayPresence(trayID,NO);}
+    CBCloseBox(YES);
 }
 @end
 int main(int argc,const char *argv[]){@autoreleasepool{NSApplication *app=NSApplication.sharedApplication;[app setActivationPolicy:NSApplicationActivationPolicyAccessory];__attribute__((objc_precise_lifetime)) Delegate *delegate=[Delegate new];app.delegate=delegate;[app run];}return 0;}

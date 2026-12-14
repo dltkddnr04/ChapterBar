@@ -1,4 +1,4 @@
-(window.__chapterBarStateReaderV4 = (knownHeatToken, fast, knownMetadataToken="") => {
+(window.__chapterBarStateReaderV5 = (knownHeatToken, fast, knownMetadataToken="") => {
   if (location.hostname !== 'www.youtube.com' || location.pathname !== '/watch') return JSON.stringify({active:false});
   const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
   if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});

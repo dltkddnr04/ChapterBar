@@ -1,0 +1,16 @@
+#ifndef CB_REQUEST_STATE_H
+#define CB_REQUEST_STATE_H
+#include <stdbool.h>
+typedef enum { CB_REQ_IDLE,CB_REQ_POLL,CB_REQ_COMMAND,CB_REQ_POLL_THEN_COMMAND } CBRequestState;
+typedef enum { CB_BEGIN_POLL,CB_END_POLL,CB_BEGIN_COMMAND,CB_END_COMMAND } CBRequestEvent;
+static inline CBRequestState cb_request_transition(CBRequestState s,CBRequestEvent e){
+    switch(e){
+        case CB_BEGIN_POLL:return s==CB_REQ_IDLE?CB_REQ_POLL:s;
+        case CB_END_POLL:return s==CB_REQ_POLL?CB_REQ_IDLE:s==CB_REQ_POLL_THEN_COMMAND?CB_REQ_COMMAND:s;
+        case CB_BEGIN_COMMAND:return s==CB_REQ_IDLE?CB_REQ_COMMAND:s==CB_REQ_POLL?CB_REQ_POLL_THEN_COMMAND:s;
+        case CB_END_COMMAND:return s==CB_REQ_COMMAND?CB_REQ_IDLE:s==CB_REQ_POLL_THEN_COMMAND?CB_REQ_POLL:s;
+    }return s;
+}
+static inline bool cb_request_polling(CBRequestState s){return s==CB_REQ_POLL||s==CB_REQ_POLL_THEN_COMMAND;}
+static inline bool cb_request_busy(CBRequestState s){return s==CB_REQ_COMMAND||s==CB_REQ_POLL_THEN_COMMAND;}
+#endif
