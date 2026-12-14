@@ -21,24 +21,24 @@ int main(void){
     assert(cb_carousel_card_width(400,20)==42);
     assert(cb_carousel_card_width(400,100)==116);
     for(int w=0;w<=700;w++)assert(cb_carousel_card_width(w,10000)>=0&&cb_carousel_card_width(w,10000)<=w);
-    assert(CB_MARQUEE_SPEED==10.0&&CB_MARQUEE_DWELL==3.0);
+    assert(CB_MARQUEE_SPEED==15.0&&CB_MARQUEE_DWELL==3.0);
     CBMarquee shortText={0},longText={0};
     assert(cb_marquee_step(&shortText,20,100,0)==0&&!shortText.valid);
-    assert(cb_marquee_step(&shortText,150,100,0)==0);
+    assert(cb_marquee_step(&shortText,175,100,0)==0);
     assert(cb_marquee_step(&longText,200,100,0)==0);
     for(int i=1;i<=32;i++){
         double now=i*.25;
-        double a=cb_marquee_step(&shortText,150,100,now);
+        double a=cb_marquee_step(&shortText,175,100,now);
         double b=cb_marquee_step(&longText,200,100,now);
         assert(fabs(a-b)<1e-8);
-        assert(fabs(a-fmax(0,now-3.0)*10.0)<1e-8);
+        assert(fabs(a-fmax(0,now-3.0)*15.0)<1e-8);
     }
-    assert(fabs(shortText.offset-50)<1e-8&&shortText.atEnd);
-    for(int i=33;i<44;i++)assert(fabs(cb_marquee_step(&shortText,150,100,i*.25)-50)<1e-8);
+    assert(fabs(shortText.offset-75)<1e-8&&shortText.atEnd);
+    for(int i=33;i<44;i++)assert(fabs(cb_marquee_step(&shortText,175,100,i*.25)-75)<1e-8);
     // End dwell expires at 11s: reset in one frame, no reverse motion.
-    assert(cb_marquee_step(&shortText,150,100,11)==0&&!shortText.atEnd);
-    for(int i=45;i<=56;i++)assert(cb_marquee_step(&shortText,150,100,i*.25)<1e-8);
-    assert(fabs(cb_marquee_step(&shortText,150,100,14.25)-2.5)<1e-8);
+    assert(cb_marquee_step(&shortText,175,100,11)==0&&!shortText.atEnd);
+    for(int i=45;i<=56;i++)assert(cb_marquee_step(&shortText,175,100,i*.25)<1e-8);
+    assert(fabs(cb_marquee_step(&shortText,175,100,14.25)-3.75)<1e-8);
     assert(cb_marquee_step(&shortText,150,200,14.5)==0&&!shortText.valid);
     // Different overflow lengths still produce the same point velocity.
     CBMarquee loop={0};double prev=0;int jumps=0;
