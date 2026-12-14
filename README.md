@@ -17,64 +17,64 @@ Safari의 YouTube를 위한 macOS Touch Bar 앱. 챕터 탐색, 다시보기 히
 
 </details>
 
-## 사용법
-
-- **탭 (챕터 이동):** 재생바의 원하는 챕터를 가볍게 터치하면 해당 챕터의 시작 지점으로 이동합니다.
-- **롱터치 / 드래그 (정밀 탐색):** 원하는 위치를 0.5초 이상 누르거나 재생바를 좌우로 드래그한 후 손을 떼면 챕터 경계에 구애받지 않고 해당 재생 위치로 이동합니다.
-
 ## 설치
 
 Touch Bar가 있는 Mac과 Safari가 필요합니다.
 
-### 원커맨드 설치 및 업데이트 (권장)
+### 설치 명령어
+
+터미널에 아래 명령어를 붙여넣고 실행하세요.
 
 ```bash
 s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --trust-release
 ```
 
-설치 및 실행까지 자동으로 진행합니다. 관리자 권한이나 Homebrew는 필요하지 않습니다. 동일 명령으로 업데이트할 수도 있습니다.
+앱이 열리면 Safari 연결 설정 마법사의 안내를 따라 주세요.
 
-최초 설치 후 앱의 Safari 연결 설정 마법사가 실행됩니다. 위 명령의 `--trust-release`는 미공증 ChapterBar 앱에 한해 격리 속성을 제거하는 데 동의하는 옵션입니다. 공식 배포본을 신뢰하는 경우에만 실행하세요.
-
-[설치 스크립트 소스 확인](install.sh)
+<sub>공식 배포본을 신뢰하는 경우에만 실행하세요. `--trust-release`는 ChapterBar의 격리 속성 제거를 허용합니다. [설치 스크립트](install.sh)</sub>
 
 <details>
-<summary>Pages 접속 불가 시</summary>
+<summary>수동 설치</summary>
 
-```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/dltkddnr04/ChapterBar/main/install.sh) && bash -c "$script" -- --trust-release
-```
+1. [최신 릴리스](https://github.com/dltkddnr04/ChapterBar/releases/latest)에서 ZIP을 다운로드합니다.
+2. 압축을 풀고 ChapterBar를 응용 프로그램 폴더로 옮깁니다.
+3. ChapterBar를 실행합니다.
+4. 메뉴 막대의 ChapterBar 아이콘 → **Safari 연결 설정…**을 선택하고 안내를 따릅니다.
 
 </details>
 
-### 앱에서 업데이트
+## 사용법
 
-v0.1.33부터 메뉴 막대 ChapterBar 아이콘 → **업데이트 확인…**에서 최신 버전을 확인하고 설치할 수 있습니다. `/Applications` 또는 `~/Applications`에 설치되어 있고 쓰기 권한이 필요합니다. 업데이트 중 잠시 종료되며 자동으로 다시 실행됩니다. Safari 설정은 변경하지 않습니다. 이전 버전은 위 설치 명령으로 먼저 업데이트하세요.
+Safari에서 YouTube 영상을 재생하세요.
 
-### 수동 설치
+- **탭:** 챕터 시작 지점으로 이동
+- **롱터치 (0.5초 이상) / 드래그:** 원하는 재생 위치로 이동
+- **재생 버튼:** 재생 / 일시 정지
 
-> [!IMPORTANT]
-> 아래 초기 설정을 완료해야 작동합니다.
+## 문제 해결
 
-1. [최신 릴리스](https://github.com/dltkddnr04/ChapterBar/releases/latest) → ZIP 다운로드 → 압축 해제 → 응용 프로그램 폴더로 이동
-2. Safari → 설정 → 고급 → **웹 개발자용 기능 보기** 켜기
-3. Safari → 설정 → 개발자 → 자동화 → **Apple Events의 JavaScript 허용** 켜기
-4. ChapterBar 실행 → Safari에서 YouTube 영상 열기
-5. Safari 제어 권한 요청 → **허용**
+<details>
+<summary>Touch Bar가 표시되지 않을 때</summary>
 
-구버전 Safari: 3번 설정은 메뉴 막대의 개발자용 메뉴에 있습니다.
+메뉴 막대의 ChapterBar 아이콘 → **Touch Bar 다시 열기**
 
-### 문제 해결
+</details>
 
-- 실행 차단: 시스템 설정 → 개인정보 보호 및 보안 → 출처 확인 후 ChapterBar 허용
-- 권한 거부: 시스템 설정 → 개인정보 보호 및 보안 → 자동화 → ChapterBar → Safari 켜기
-- 표시 안 됨: 메뉴 막대 아이콘 → Touch Bar 다시 열기
+<details>
+<summary>Safari 연결이 되지 않을 때</summary>
 
-자동화 권한은 신뢰하는 앱에만 부여하세요.
+메뉴 막대의 ChapterBar 아이콘 → **Safari 연결 설정…**
 
-#### 실행이 계속 차단될 때
+자동화 권한을 거부했다면 시스템 설정 → 개인정보 보호 및 보안 → 자동화 → ChapterBar → Safari를 켜세요.
 
-공증되지 않은 앱이므로 업데이트 후에도 실행이 차단될 수 있습니다. [공식 릴리스](https://github.com/dltkddnr04/ChapterBar/releases/latest)에서 받은 ZIP의 SHA-256을 `SHA256SUMS.txt`와 비교한 뒤, 신뢰할 수 있는 앱임을 확인한 경우에만 실행하세요.
+</details>
+
+<details>
+<summary>앱 실행이 차단될 때</summary>
+
+ChapterBar는 Apple 공증을 받지 않은 앱입니다. 공식 릴리스의 ZIP과 `SHA256SUMS.txt`를 비교하여 확인하고, 신뢰하는 경우에만 시스템 설정 → 개인정보 보호 및 보안에서 실행을 허용하세요.
+
+응용 프로그램 폴더에 설치한 앱의 격리 속성만 제거하려면 다음 명령어를 사용하세요.
 
 ```bash
 codesign --verify --deep --strict /Applications/ChapterBar.app &&
@@ -82,15 +82,22 @@ xattr -dr com.apple.quarantine /Applications/ChapterBar.app &&
 open /Applications/ChapterBar.app
 ```
 
-서명 검사가 실패하거나 실제 악성코드 경고가 표시되면 실행하지 마세요. 이 명령은 ChapterBar의 격리 속성만 제거합니다.
+서명 검사가 실패하거나 악성코드 경고가 표시되면 실행하지 마세요.
 
-## 소스 빌드
+</details>
+
+## 개발
+
+<details>
+<summary>소스 빌드</summary>
 
 Xcode Command Line Tools가 필요합니다.
 
-```sh
+```bash
 bash build.sh
 open build/ChapterBar.app
 ```
 
-비공개 macOS API를 사용하며, 배포 앱은 ad-hoc 서명되어 있습니다(공증되지 않음). macOS 버전에 따라 호환성이 다를 수 있습니다.
+비공개 macOS API를 사용합니다. macOS 버전에 따라 호환성이 다를 수 있습니다.
+
+</details>

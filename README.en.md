@@ -17,64 +17,64 @@ Example video: [3Blue1Brown — Attention in transformers, step-by-step](https:/
 
 </details>
 
-## Controls
-
-- **Tap (chapter navigation):** Tap a chapter on the timeline to jump to its beginning.
-- **Long press / drag (precise seeking):** Hold a position for at least 0.5 seconds or drag along the timeline, then release to seek to that playback position without snapping to chapter boundaries.
-
 ## Install
 
 Requires a Mac with a Touch Bar and Safari.
 
-### One-command install and update (recommended)
+### Installation command
+
+Paste the following command into Terminal and run it.
 
 ```bash
 s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --trust-release
 ```
 
-Installs and launches ChapterBar automatically. No Homebrew or sudo required. Run the same command to update.
+Follow the Safari setup wizard when the app opens.
 
-The app opens its Safari setup wizard after a fresh install. The `--trust-release` option authorizes quarantine removal only for the non-notarized ChapterBar bundle. Run the command only if you trust the official release.
-
-[Review installer source](install.sh)
+<sub>Run only if you trust the official release. `--trust-release` authorizes quarantine removal for ChapterBar only. [Installer source](install.sh)</sub>
 
 <details>
-<summary>If Pages is unavailable</summary>
+<summary>Manual installation</summary>
 
-```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/dltkddnr04/ChapterBar/main/install.sh) && bash -c "$script" -- --trust-release
-```
+1. Download the ZIP from the [latest release](https://github.com/dltkddnr04/ChapterBar/releases/latest).
+2. Extract it and move ChapterBar to Applications.
+3. Launch ChapterBar.
+4. Select **Safari 연결 설정… (Safari Setup)** from the ChapterBar menu bar icon and follow the instructions.
 
 </details>
 
-### In-app updates
+## Controls
 
-From v0.1.33, choose **업데이트 확인… (Check for Updates)** in the menu bar. Install to a writable `/Applications` or `~/Applications` directory. The app briefly quits and relaunches; Safari settings are not changed. Older versions can first update using the installer above.
+Play a YouTube video in Safari.
 
-### Manual install
+- **Tap:** Jump to the beginning of a chapter.
+- **Long press (0.5 seconds or longer) / drag:** Seek to the desired playback position.
+- **Play button:** Play / pause.
 
-> [!IMPORTANT]
-> Complete the initial setup below for the app to work.
+## Troubleshooting
 
-1. [Latest release](https://github.com/dltkddnr04/ChapterBar/releases/latest) → download ZIP → extract → move to Applications
-2. Safari → Settings → Advanced → enable **Show features for web developers**
-3. Safari → Settings → Developer → Automation → enable **Allow JavaScript from Apple Events**
-4. Launch ChapterBar → open a YouTube video in Safari
-5. Safari control permission prompt → **Allow**
+<details>
+<summary>Touch Bar not showing</summary>
 
-Older Safari versions: find step 3 in the Develop menu.
+ChapterBar menu bar icon → **Touch Bar 다시 열기 (Reopen Touch Bar)**.
 
-### Troubleshooting
+</details>
 
-- App blocked: System Settings → Privacy & Security → verify the source and allow ChapterBar
-- Permission denied: System Settings → Privacy & Security → Automation → ChapterBar → enable Safari
-- Touch Bar not showing: menu bar icon → Reopen Touch Bar
+<details>
+<summary>Safari connection not working</summary>
 
-Grant Automation permission only to trusted apps.
+ChapterBar menu bar icon → **Safari 연결 설정… (Safari Setup)**.
 
-#### If macOS still blocks the app
+If Automation permission was denied, go to System Settings → Privacy & Security → Automation → ChapterBar and enable Safari.
 
-The app is not notarized, so macOS may block it again after updates. Compare the SHA-256 of the ZIP downloaded from the [official release](https://github.com/dltkddnr04/ChapterBar/releases/latest) with `SHA256SUMS.txt`. Proceed only if you trust the app.
+</details>
+
+<details>
+<summary>App launch blocked</summary>
+
+ChapterBar is not Apple-notarized. Verify the official release ZIP against `SHA256SUMS.txt` and allow the app in System Settings → Privacy & Security only if you trust it.
+
+To remove quarantine only from ChapterBar installed in Applications, run:
 
 ```bash
 codesign --verify --deep --strict /Applications/ChapterBar.app &&
@@ -82,15 +82,22 @@ xattr -dr com.apple.quarantine /Applications/ChapterBar.app &&
 open /Applications/ChapterBar.app
 ```
 
-Do not proceed if signature verification fails or macOS reports malware. This command removes quarantine only from ChapterBar.
+Do not proceed if signature verification fails or macOS reports malware.
 
-## Build from source
+</details>
+
+## Development
+
+<details>
+<summary>Build from source</summary>
 
 Requires Xcode Command Line Tools.
 
-```sh
+```bash
 bash build.sh
 open build/ChapterBar.app
 ```
 
-Uses private macOS APIs. Distributed builds are ad-hoc signed, not notarized; compatibility may vary by macOS version.
+Uses private macOS APIs. Compatibility may vary by macOS version.
+
+</details>
