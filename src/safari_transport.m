@@ -1,25 +1,58 @@
 #import "safari_transport.h"
 #import "raw_apple_events.h"
 #import "interaction.h"
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"",[[s stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"] stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""]]; }
 // Safari's selected tab can differ from the video shown in a fullscreen Space.
-// Only an actually focused, visible fullscreen watch document overrides it.
+// A focused visible fullscreen document is authoritative. A focusless one
+// requires both a unique visible document and a native on-screen fullscreen
+// Safari surface; never infer the active Space from fullscreen flags alone.
 NSString *const fullscreenPredicate=@"!!(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||document.querySelector('video.html5-main-video')?.webkitDisplayingFullscreen)";
-static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expectedDocument){
-    NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if(document.visibilityState!=='visible'||(fs&&!focused)||(%@&&!fs))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false"];
+// CGWindowList's on-screen filter reflects the currently displayed Spaces.
+// Geometry/PID/layer are available without reading window names or pixels.
+// Refuse ambiguous multiple fullscreen surfaces instead of guessing a display.
+static BOOL CBOnscreenSafariFullscreen(void){
+    NSRunningApplication *app=NSWorkspace.sharedWorkspace.frontmostApplication;
+    if(![app.bundleIdentifier isEqualToString:@"com.apple.Safari"])return NO;
+    CGDirectDisplayID displays[32];uint32_t count=0;
+    if(CGGetActiveDisplayList(32,displays,&count)!=kCGErrorSuccess||!count)return NO;
+    NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+    // The frontmost regular Safari surface on each display must occupy that
+    // display. Ignore menu bars, popovers and tiny helper windows.
+    BOOL covered[32]={0};unsigned matches=0;
+    for(NSDictionary *info in windows){
+        if([info[(__bridge NSString *)kCGWindowOwnerPID] intValue]!=app.processIdentifier)continue;
+        NSInteger layer=[info[(__bridge NSString *)kCGWindowLayer] integerValue];
+        if(layer<0||layer>=CGWindowLevelForKey(kCGMainMenuWindowLevelKey))continue;
+        if([info[(__bridge NSString *)kCGWindowAlpha] doubleValue]<=0)continue;
+        id bounds=info[(__bridge NSString *)kCGWindowBounds];CGRect r;
+        if(![bounds isKindOfClass:NSDictionary.class]||!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&r)||CGRectIsEmpty(r))continue;
+        for(uint32_t i=0;i<count;i++){
+            CGRect d=CGDisplayBounds(displays[i]);
+            if(covered[i]||CGRectGetWidth(CGRectIntersection(r,d))<CGRectGetWidth(d)*.5||CGRectGetHeight(CGRectIntersection(r,d))<CGRectGetHeight(d)*.5)continue;
+            covered[i]=YES;
+            if(fabs(CGRectGetMinX(r)-CGRectGetMinX(d))<=4&&fabs(CGRectGetMinY(r)-CGRectGetMinY(d))<=4&&fabs(CGRectGetMaxX(r)-CGRectGetMaxX(d))<=4&&fabs(CGRectGetMaxY(r)-CGRectGetMaxY(d))<=4)matches++;
+        }
+    }
+    return matches==1;
+}
+static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expectedDocument,BOOL allowUnfocused){
+    NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if(document.visibilityState!=='visible'||fs!==%@||(fs&&!focused&&!%@))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false",allowUnfocused?@"true":@"false"];
     if(expectedDocument){
         NSData *data=[NSJSONSerialization dataWithJSONObject:@[expectedDocument] options:0 error:nil];
         NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if(!json)return @"'stale'";
-        return [NSString stringWithFormat:@"%@if((fs&&!focused)||window.__chapterBarDocumentToken!==%@ [0])return 'stale';return (%@);})()",prefix,json,js];
+        return [NSString stringWithFormat:@"%@if(window.__chapterBarDocumentToken!==%@ [0])return 'stale';return (%@);})()",prefix,json,js];
     }
     return [NSString stringWithFormat:@"%@const raw=(%@);if(raw==='__chapterbar_route_miss__')return raw;const state=JSON.parse(raw);if(state.active){if(!window.__chapterBarDocumentToken)window.__chapterBarDocumentToken=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);state.documentToken=window.__chapterBarDocumentToken;state.fullscreenTarget=fs;state.pageFocused=focused;}return JSON.stringify(state);})()",prefix,js];
 }
 // All bridge calls execute on the same serial queue. Cache only the route;
 // every direct request checks the document token and visibility. Fullscreen
-// routes additionally require document focus; ordinary routes address only
-// Safari's current tab of its front window, not keyboard focus.
+// routes additionally require focus or a native/unique fullscreen witness;
+// ordinary routes address only the current tab of Safari's front window.
 static NSInteger cbFullscreenWindow=0,cbFullscreenTab=0;
+static BOOL cbFullscreenUnfocused=NO;
 static double cbLastEmptyDiscovery=0;
 NSString *const cbRouteMiss=@"__chapterbar_route_miss__";
 static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,BOOL residentReader){
@@ -28,7 +61,10 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];if(!json)return cbRouteMiss;
     // The miss sentinel is emitted before the command executes. Never retry
     // an ambiguous Apple Event failure that may have performed a side effect.
-    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||(fs&&!document.hasFocus())||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==11||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument)];
+    // A focusless cached route is read-only until a fresh full scan proves
+    // uniqueness for a command. Focused direct commands keep the fast path.
+    BOOL allowUnfocused=fullscreen&&!expectedDocument&&cbFullscreenUnfocused&&CBOnscreenSafariFullscreen();
+    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||(fs&&!document.hasFocus()&&!%@)||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",allowUnfocused?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==11||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument,allowUnfocused)];
     // The ordinary-window raw route is exactly the F4-tested specifier.
     // Do not replay ambiguous errors; only the explicit pre-execution miss
     // sentinel can trigger the legacy route discovery.
@@ -55,42 +91,46 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
         if(!tb_rediscover_route(expectedDocument!=nil,[result isEqualToString:cbRouteMiss],directFailed)){
             if(failed)*failed=directFailed;return result;
         }
-        cbFullscreenWindow=0;cbFullscreenTab=0;
+        cbFullscreenWindow=0;cbFullscreenTab=0;cbFullscreenUnfocused=NO;
         if(directFailed&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
     }
     NSString *js=bootstrap();
     if(!js.length){if(failed)*failed=YES;return nil;}
+    BOOL nativeFullscreen=CBOnscreenSafariFullscreen();
     NSString *ordinaryCandidate=nil;
     if(!expectedDocument){
-        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||document.visibilityState!=='visible'||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil)];
+        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||document.visibilityState!=='visible'||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil,NO)];
         NSString *error=nil,*result=CBRaw(ordinary,&error,2.0);
         if(!error&&result.length&&![result isEqualToString:cbRouteMiss]){
             NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id payload=data.length<=4*1024*1024?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
             if([payload isKindOfClass:NSDictionary.class]&&[payload[@"active"] isEqual:@YES]){
-                if([payload[@"pageFocused"] boolValue]){cbFullscreenWindow=0;cbFullscreenTab=0;cbLastEmptyDiscovery=0;if(failed)*failed=NO;return result;}
+                if(!nativeFullscreen&&[payload[@"pageFocused"] boolValue]){cbFullscreenWindow=0;cbFullscreenTab=0;cbFullscreenUnfocused=NO;cbLastEmptyDiscovery=0;if(failed)*failed=NO;return result;}
                 // Safari chrome (or a just-activated window) can own keyboard
                 // focus. A visible selected watch tab is still a valid target.
                 // First give a genuinely focused fullscreen Space precedence.
                 ordinaryCandidate=result;
             }
         }
-        // No selected video: scan for a focused fullscreen tab at most once
+        // No selected video: scan for a visible fullscreen tab at most once
         // per second while no previous target is cached. Ordinary tab probes
         // remain responsive at the normal discovery cadence.
         if(error&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
         if(!routeDocument.length&&!error){
             double now=NSProcessInfo.processInfo.systemUptime;
-            if(now-cbLastEmptyDiscovery<.8){if(failed)*failed=NO;return ordinaryCandidate?:@"";}
+            if(now-cbLastEmptyDiscovery<.8){if(failed)*failed=NO;return nativeFullscreen?@"":(ordinaryCandidate?:@"");}
             cbLastEmptyDiscovery=now;
         }
     }
-    NSString *probe=[NSString stringWithFormat:@"(()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&%@&&document.hasFocus()&&document.visibilityState==='visible'?'focused':'other')()",fullscreenPredicate];
+    NSString *probe=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||!%@||document.visibilityState!=='visible')return 'other';return document.hasFocus()?'focused':(%@?'visible':'other');})()",fullscreenPredicate,nativeFullscreen?@"true":@"false"];
     NSString *script=[NSString stringWithFormat:
         @"tell application \"Safari\"\n"
          "with timeout of 2 seconds\n"
          "if (count of windows) is 0 then return \"\"\n"
          "set chosenWindow to 0\n"
          "set chosenIndex to 0\n"
+         "set visibleWindow to 0\n"
+         "set visibleIndex to 0\n"
+         "set visibleCount to 0\n"
          "set scanDeadline to (current date) + 2\n"
          "set winIDs to id of every window\n"
          "repeat with widRef in winIDs\n"
@@ -109,6 +149,10 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
          "if chosenIndex is not 0 then return \"\"\n"
          "set chosenWindow to wid\n"
          "set chosenIndex to ti as integer\n"
+         "else if q is \"visible\" then\n"
+         "set visibleCount to visibleCount + 1\n"
+         "set visibleWindow to wid\n"
+         "set visibleIndex to ti as integer\n"
          "end if\n"
          "on error errMsg number errNum\n"
          "if errNum is not -1728 and errNum is not -1719 then error errMsg number errNum\n"
@@ -123,18 +167,31 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
          "if (current date) > scanDeadline then return \"\"\n"
          "if chosenIndex is not 0 then\n"
          "set responseText to do JavaScript %@ in tab chosenIndex of window id chosenWindow\n"
-         "return {chosenWindow, chosenIndex, responseText}\n"
+         "return {chosenWindow, chosenIndex, responseText, false}\n"
          "end if\n"
+         "if visibleCount > 1 then return \"\"\n"
+         "if visibleCount is 1 then\n"
+         "set responseText to do JavaScript %@ in tab visibleIndex of window id visibleWindow\n"
+         "return {visibleWindow, visibleIndex, responseText, true}\n"
+         "end if\n"
+         "if %@ then return \"\"\n"
          "set responseText to do JavaScript %@ in current tab of front window\n"
-         "return {0, 0, responseText}\n"
+         "return {0, 0, responseText, false}\n"
          "end timeout\n"
-         "end tell",quote(probe),quote(guardedJS(js,YES,expectedDocument)),quote(guardedJS(js,NO,expectedDocument))];
+         "end tell",quote(probe),quote(guardedJS(js,YES,expectedDocument,NO)),quote(guardedJS(js,YES,expectedDocument,YES)),(expectedDocument&&fullscreen)?@"true":@"false",quote(guardedJS(js,NO,expectedDocument,NO))];
     NSDictionary *err=nil; NSAppleEventDescriptor *d=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
     if(failed)*failed=err!=nil;
     if(err) NSLog(@"Safari bridge: %@",err);
-    if(d.numberOfItems==3){
-        cbFullscreenWindow=[d descriptorAtIndex:1].int32Value;cbFullscreenTab=[d descriptorAtIndex:2].int32Value;
-        return [d descriptorAtIndex:3].stringValue;
+    if(d.numberOfItems==4){
+        NSInteger window=[d descriptorAtIndex:1].int32Value,tab=[d descriptorAtIndex:2].int32Value;
+        NSString *result=[d descriptorAtIndex:3].stringValue;
+        BOOL unfocused=[d descriptorAtIndex:4].booleanValue;
+        cbFullscreenWindow=window;cbFullscreenTab=tab;cbFullscreenUnfocused=unfocused;
+        if(window&&result.length){
+            cbLastEmptyDiscovery=0;
+            if(unfocused)NSLog(@"Safari fullscreen recovered without page focus (unique visible tab, on-screen surface)");
+        }
+        return result;
     }
-    cbFullscreenWindow=0;cbFullscreenTab=0;return d.stringValue;
+    cbFullscreenWindow=0;cbFullscreenTab=0;cbFullscreenUnfocused=NO;return d.stringValue;
 }

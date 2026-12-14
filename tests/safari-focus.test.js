@@ -16,7 +16,7 @@ const evalGuard=(js,{focused=false,visible=true,fullscreen=false,token='doc',hos
     fsFlag:fullscreen,document:{hasFocus:()=>focused,visibilityState:visible?'visible':'hidden'},
     window:{__chapterBarDocumentToken:token},location:{hostname:host,pathname:path}
 });
-const direct=(fullscreen=false)=>format('guard','fsFlag',String(fullscreen),'["doc"]','false',miss,'42');
+const direct=(fullscreen=false,witness=false)=>format('guard','fsFlag',String(fullscreen),String(witness),'["doc"]','false',miss,'42');
 assert.equal(evalGuard(direct()),42);
 assert.equal(evalGuard(direct(),{focused:true}),42);
 assert.equal(evalGuard(direct(),{visible:false}),miss);
@@ -24,15 +24,39 @@ assert.equal(evalGuard(direct(),{token:'other'}),miss);
 assert.equal(evalGuard(direct(),{fullscreen:true,focused:true}),miss);
 assert.equal(evalGuard(direct(true),{fullscreen:true}),miss);
 assert.equal(evalGuard(direct(true),{fullscreen:true,focused:true}),42);
+// Reproduction: fullscreen -> another selected Safari tab -> same fullscreen,
+// visible again but no DOM keyboard focus. The native witness enables recovery.
+assert.equal(evalGuard(direct(true,true),{fullscreen:true}),42);
+assert.equal(evalGuard(direct(true,true),{fullscreen:true,visible:false}),miss);
+assert.equal(evalGuard(direct(true,true),{fullscreen:true,token:'other'}),miss);
+assert.equal(evalGuard(direct(true,true),{fullscreen:false}),miss);
 const ordinary=format('ordinary','fsFlag',miss,'42');
 assert.equal(evalGuard(ordinary),42);
 assert.equal(evalGuard(ordinary,{visible:false}),miss);
 assert.equal(evalGuard(ordinary,{fullscreen:true,focused:true}),miss);
 assert.equal(evalGuard(ordinary,{host:'example.com'}),miss);
 assert.equal(evalGuard(ordinary,{path:'/feed'}),miss);
-const prefix=format('prefix','fsFlag','false');
+const prefix=format('prefix','fsFlag','false','false');
 assert.equal(evalGuard(prefix+'return 42;})()'),42);
 assert.equal(evalGuard(prefix+'return 42;})()',{fullscreen:true}), '');
 assert.equal(evalGuard(prefix+'return 42;})()',{visible:false}), '');
-assert.match(source,/if\(\(fs&&!focused\)\|\|window\.__chapterBarDocumentToken/);
-console.log('PASS: visible selected tab needs no keyboard focus; hidden, stale and unfocused fullscreen routes rejected');
+const fullscreenPrefix=format('prefix','fsFlag','true','true');
+assert.equal(evalGuard(fullscreenPrefix+'return 42;})()',{fullscreen:true}),42);
+assert.equal(evalGuard(fullscreenPrefix+'return 42;})()',{fullscreen:true,visible:false}),'');
+assert.equal(evalGuard(fullscreenPrefix+'return 42;})()',{fullscreen:false}),'');
+const probe=(witness)=>format('probe','fsFlag',String(witness));
+assert.equal(evalGuard(probe(false),{fullscreen:true}),'other');
+assert.equal(evalGuard(probe(true),{fullscreen:true}),'visible');
+assert.equal(evalGuard(probe(false),{fullscreen:true,focused:true}),'focused');
+assert.equal(evalGuard(probe(true),{fullscreen:true,visible:false}),'other');
+assert.equal(evalGuard(probe(true),{fullscreen:true,host:'example.com'}),'other');
+assert.equal(evalGuard(probe(true),{fullscreen:false}),'other');
+// The fallback must reject ambiguity, revalidate commands, and never route
+// a fullscreen command through the selected ordinary tab.
+assert.ok(source.includes('if visibleCount > 1 then return'));
+assert.ok(source.includes('if visibleCount is 1 then'));
+assert.ok(source.includes('fullscreen&&!expectedDocument&&cbFullscreenUnfocused&&CBOnscreenSafariFullscreen()'));
+assert.ok(source.includes('(expectedDocument&&fullscreen)?@"true":@"false"'));
+assert.ok(source.includes('kCGWindowListOptionOnScreenOnly'));
+assert.ok(source.includes('if(window.__chapterBarDocumentToken!==%@ [0])'));
+console.log('PASS: focusless fullscreen recovery requires native witness and unique visible target; hidden/stale/mismatched routes rejected');
