@@ -20,6 +20,25 @@ int main(void){
     assert(cb_carousel_center(200,500,20)==0);
     assert(cb_carousel_center(200,500,480)==-300);
     assert(cb_carousel_center(200,500,250)==-150);
+    CBCarouselEdges e=cb_carousel_edges(200,100,50);
+    assert(e.width==0&&e.leftAlpha==0&&e.rightAlpha==0);
+    e=cb_carousel_edges(200,200,0);assert(e.leftAlpha==0&&e.rightAlpha==0);
+    e=cb_carousel_edges(200,500,0);assert(e.leftAlpha==0&&e.rightAlpha==1);
+    e=cb_carousel_edges(200,500,-150);assert(e.leftAlpha==1&&e.rightAlpha==1);
+    e=cb_carousel_edges(200,500,-300);assert(e.leftAlpha==1&&e.rightAlpha==0);
+    e=cb_carousel_edges(200,500,-9);assert(e.leftAlpha==.5&&e.rightAlpha==1);
+    e=cb_carousel_edges(200,500,-291);assert(e.leftAlpha==1&&e.rightAlpha==.5);
+    e=cb_carousel_edges(200,206,-3);assert(e.leftAlpha>0&&e.leftAlpha<1&&e.rightAlpha==e.leftAlpha);
+    e=cb_carousel_edges(8,20,-6);assert(e.width==2&&e.leftAlpha==1&&e.rightAlpha==1);
+    for(int v=1;v<700;v+=7)for(int l=v+1;l<v+100;l+=3){
+        for(int x=0;x<=l-v;x++){
+            e=cb_carousel_edges(v,l,-x);
+            assert(e.width<=v*.25&&e.width<=18&&e.leftAlpha>=0&&e.leftAlpha<=1&&e.rightAlpha>=0&&e.rightAlpha<=1);
+            assert((e.leftAlpha==0)==(x==0));
+            assert((e.rightAlpha==0)==(x==l-v));
+        }
+    }
+    puts("PASS: carousel edge fades follow actual overflow, vanish at boundaries and ramp continuously");
     CBModeMotion m={0};cb_motion_target(&m,100,0,.38,false);
     cb_motion_target(&m,200,1,.38,false);
     assert(cb_motion_value(m,1)==100&&cb_motion_active(m,1.1));

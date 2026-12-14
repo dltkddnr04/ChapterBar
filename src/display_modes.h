@@ -29,6 +29,15 @@ static inline double cb_carousel_offset(double viewport,double length,double ide
 static inline double cb_carousel_center(double viewport,double length,double cardCenter){
     return cb_carousel_offset(viewport,length,viewport*.5-cardCenter);
 }
+// Independent edge indicators are derived from the rendered offset, not
+// the selected chapter or animation target. Ramp in/out near each boundary.
+typedef struct { double width,leftAlpha,rightAlpha; } CBCarouselEdges;
+static inline CBCarouselEdges cb_carousel_edges(double viewport,double length,double offset){
+    if(viewport<=0||length<=viewport)return (CBCarouselEdges){0,0,0};
+    double width=fmin(18,viewport*.25);
+    double left=fmax(0,-offset),right=fmax(0,length+offset-viewport);
+    return (CBCarouselEdges){width,cb_mode_clamp(left/width,0,1),cb_mode_clamp(right/width,0,1)};
+}
 typedef struct { double from,to,start,duration; bool valid; } CBModeMotion;
 static inline double cb_motion_value(CBModeMotion m,double now){
     if(!m.valid)return 0;

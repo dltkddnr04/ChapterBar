@@ -201,6 +201,19 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:CBModeRect(NSMinX(track)+tb_playhead_left(playhead-NSMinX(track),NSWidth(track)),y-1,7,7)] fill];
     [NSGraphicsContext restoreGraphicsState];
 }
+// The static render plane is opaque black. Fade the composed cards (including
+// their text and playback fill) into that background, never the adjacent clock.
+static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
+    if(edges.width<=0||(edges.leftAlpha<=0&&edges.rightAlpha<=0))return;
+    if(edges.leftAlpha>0){
+        NSGradient *gradient=[[NSGradient alloc] initWithStartingColor:[NSColor colorWithWhite:0 alpha:edges.leftAlpha] endingColor:[NSColor colorWithWhite:0 alpha:0]];
+        [gradient drawInRect:CBModeRect(NSMinX(viewport),NSMinY(viewport),edges.width,NSHeight(viewport)) angle:0];
+    }
+    if(edges.rightAlpha>0){
+        NSGradient *gradient=[[NSGradient alloc] initWithStartingColor:[NSColor colorWithWhite:0 alpha:0] endingColor:[NSColor colorWithWhite:0 alpha:edges.rightAlpha]];
+        [gradient drawInRect:CBModeRect(NSMaxX(viewport)-edges.width,NSMinY(viewport),edges.width,NSHeight(viewport)) angle:0];
+    }
+}
 - (void)drawCarouselAt:(double)time duration:(double)d {
     NSRect viewport=self.carouselViewport;
     if(NSIsEmptyRect(viewport)||!self.carouselGeometry.length)return;
@@ -226,6 +239,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
             [NSGraphicsContext restoreGraphicsState];
         }
     }
+    CBModeDrawCarouselEdges(viewport,cb_carousel_edges(NSWidth(viewport),self.carouselLength,self.carouselOffset));
     [NSGraphicsContext restoreGraphicsState];
 }
 - (void)drawAlternateMode {
