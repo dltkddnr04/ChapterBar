@@ -26,7 +26,7 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];if(!json)return cbRouteMiss;
     // The miss sentinel is emitted before the command executes. Never retry
     // an ambiguous Apple Event failure that may have performed a side effect.
-    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||!document.hasFocus()||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==6||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument)];
+    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||!document.hasFocus()||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==7||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument)];
     // The ordinary-window raw route is exactly the F4-tested specifier.
     // Do not replay ambiguous errors; only the explicit pre-execution miss
     // sentinel can trigger the legacy route discovery.

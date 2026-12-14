@@ -181,7 +181,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselScrubStart=a;self.carouselScrubEnd=b;self.carouselExpandedIndex=index;self.carouselScrubbing=YES;
     self.scrubGesture=nil;self.lastScrubSend=0;self.dragVideoID=self.carouselVideoID;
     self.dragging=YES;self.moved=YES;
-    self.dragTime=cb_chapter_seek(self.carouselOriginX,NSWidth(self.carouselViewport),a,b);
+    self.dragTime=cb_chapter_seek(self.carouselOriginX,NSWidth(self.carouselViewport),a,b,index+1<(NSInteger)self.carouselChapters.count);
     CBModeMotion expansion={0};cb_motion_target(&expansion,0,now,0,true);cb_motion_target(&expansion,1,now,.24,false);self.carouselExpandMotion=expansion;
     self.needsDisplay=YES;[self updateTimeFadeTimer:YES];[self sendScrubPreview];
 }
@@ -190,7 +190,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     double now=CACurrentMediaTime();
     if(!self.carouselMoved&&!self.carouselScrubbing)[self activateCarouselHoldAt:now];
     if(self.carouselScrubbing){
-        self.dragTime=cb_chapter_seek(x,NSWidth(self.carouselViewport),self.carouselScrubStart,self.carouselScrubEnd);
+        self.dragTime=cb_chapter_seek(x,NSWidth(self.carouselViewport),self.carouselScrubStart,self.carouselScrubEnd,self.carouselExpandedIndex+1<(NSInteger)self.carouselChapters.count);
         self.needsDisplay=YES;[self sendScrubPreview];return;
     }
     if(fabs(x-self.carouselOriginX)>=5){self.carouselMoved=YES;[self stopCarouselHoldTimer];self.carouselHoldDeadline=0;}

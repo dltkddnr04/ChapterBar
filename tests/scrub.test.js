@@ -23,7 +23,7 @@ function setup(paused=false,ignoreEvents=false){
   const ctx=vm.createContext({URL,window,document,location,MouseEvent,Date:{now:()=>now},setTimeout:fn=>{timers.set(++n,fn);return n;},clearTimeout:i=>timers.delete(i)});
   const execute=vm.runInContext(cmd,ctx);
   const poll=(fast=false)=>JSON.parse(vm.runInContext(state.replace('/*CHAPTERBAR_FAST*/ false',String(fast)),ctx));
-  const send=(op,t=0,g='g')=>execute(op,'abc',t,g);
+  const send=(op,t=0,g='g',bounds=null)=>execute(op,'abc',t,g,bounds);
   const event=(x,extra={})=>({button:0,buttons:1,isPrimary:true,isTrusted:true,pointerId:1,pointerType:'mouse',clientX:x,target:{closest:()=>bar},...extra});
   return {v,get p(){return p;},window,document,location,send,poll,event,seeks,events,timers,scans:()=>scans,setSlider(t){sliderValue=t;},setTip(t){tipValue=t;},advance(ms){now+=ms;},replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
 }
@@ -34,6 +34,16 @@ assert.equal(a.v.currentTime,42);assert.equal(a.poll().scrubbing,false);
 assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.send('scrubPreview',150),'ok');
 assert.equal(a.events.at(-1).clientX,400);assert.equal(a.send('scrubEnd',180),'ok');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,180);assert.deepEqual(a.seeks,[]);assert.equal(a.timers.size,0);
 a=setup(true);a.send('scrubPreview',20);a.send('scrubEnd',30);assert.equal(a.v.paused,true);
+// Reproduce the player's rounded mouse-up crossing a fractional boundary.
+a=setup(true);a.send('scrubPreview',99.75,'bounded',[10,99.75]);
+const boundedSession=a.window.__chapterBarNativeScrubV1;
+const emit=boundedSession.emit;
+boundedSession.emit=(type,point,buttons,over)=>{const result=emit(type,point,buttons,over);if(type==='mouseup')a.v.currentTime=100;return result;};
+assert.equal(a.send('scrubEnd',100,'bounded',[10,99.75]),'ok');
+assert.equal(a.v.currentTime,99.75);assert.equal(a.v.paused,true);
+assert.equal(a.send('scrubEnd',20,'bad',[100,10]),'invalid');
+a=setup();a.send('scrubPreview',50,'bounded',[10,99.75]);a.send('scrubEnd',-1,'bounded',[10,99.75]);assert.equal(a.v.currentTime,10);assert.equal(a.v.paused,false);
+console.log('PASS: bounded carousel scrub commit stays inside chapter despite rounded player mouse-up');
 a=setup();a.send('scrubPreview',20);a.expire();assert.equal(a.v.paused,false);assert.equal(a.timers.size,0);assert.equal(a.v.currentTime,42);
 a=setup();a.send('scrubPreview',20);a.send('scrubCancel');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,42);
 a=setup();a.send('scrubPreview',20);a.window.emit('blur');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,42);

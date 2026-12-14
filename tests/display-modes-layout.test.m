@@ -46,7 +46,11 @@ int main(void){@autoreleasepool{
     assert(v.carouselScrubStart==10&&v.carouselScrubEnd==100);
     double vx=NSWidth(v.carouselViewport);
     [v moveCarouselTo:vx*.5];assert(fabs(v.dragTime-55)<.001);
-    [v endCarouselAt:vx*.75];assert(ends==1&&fabs(target-77.5)<.001&&!v.dragging&&!v.carouselTracking&&!v.carouselScrubbing&&seeks==2);
+    [v moveCarouselTo:vx+20];assert(v.dragTime==99.75&&target<100);
+    [v moveCarouselTo:-20];assert(v.dragTime==10&&target==10);
+    [v moveCarouselTo:vx+20];assert(v.dragTime==99.75);
+    [v updateAlternateLayoutAt:CACurrentMediaTime() time:v.dragTime];assert(v.carouselActive==1);
+    [v endCarouselAt:vx+20];assert(ends==1&&target==99.75&&!v.dragging&&!v.carouselTracking&&!v.carouselScrubbing&&seeks==2);
     [v resetModeLayout];[v updateAlternateLayoutAt:6.5 time:1];
     assert([v beginCarouselAt:cx]);v.carouselHoldDeadline=CACurrentMediaTime()-.01;[v activateCarouselHoldAt:CACurrentMediaTime()];
     [v cancelInput];assert(cancels==1&&ends==1&&!v.carouselScrubbing&&v.carouselExpandedIndex==-1&&!v.carouselHoldTimer);

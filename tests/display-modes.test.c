@@ -39,11 +39,18 @@ int main(void){
         }
     }
     puts("PASS: carousel edge fades follow actual overflow, vanish at boundaries and ramp continuously");
-    assert(cb_chapter_seek(0,400,10,100)==10);
-    assert(cb_chapter_seek(200,400,10,100)==55);
-    assert(cb_chapter_seek(400,400,10,100)==100);
-    assert(cb_chapter_seek(-5,400,10,100)==10&&cb_chapter_seek(405,400,10,100)==100);
-    assert(cb_chapter_seek(NAN,400,10,100)==10&&cb_chapter_seek(10,0,10,100)==10);
+    assert(cb_chapter_seek(0,400,10,100,true)==10);
+    assert(cb_chapter_seek(200,400,10,100,true)==55);
+    assert(cb_chapter_seek(400,400,10,100,true)==99.75);
+    assert(cb_chapter_seek(-5,400,10,100,true)==10&&cb_chapter_seek(405,400,10,100,true)==99.75);
+    assert(cb_chapter_seek(400,400,10,100,false)==100);
+    assert(cb_chapter_seek(NAN,400,10,100,true)==10&&cb_chapter_seek(10,0,10,100,true)==10);
+    for(int k=1;k<10000;k++){
+        double a=k*100.0,b=a+(k%17+1)*.0001;
+        double limit=cb_chapter_seek_limit(a,b,true);
+        assert(limit>=a&&limit<b);
+        assert(cb_chapter_seek(401,400,a,b,true)==limit);
+    }
     // Forward and backward jumps sweep in card-space, including gaps,
     // not in seconds or with independently snapping card percentages.
     CBCarouselFill fill={0};

@@ -1,6 +1,6 @@
 // Drive YouTube's own progress bar, not repeated media seeks.
 // Mouse events are intentionally synthetic: the page may reject them.
-((op,id,t,gesture) => {
+((op,id,t,gesture,bounds=null) => {
   const v=document.querySelector('video.html5-main-video'),p=document.querySelector('#movie_player');
   const same=()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&new URL(location.href).searchParams.get('v')===id&&document.querySelector('video.html5-main-video')===v&&document.querySelector('#movie_player')===p&&!p?.classList.contains('ad-showing')&&(!p?.getVideoData?.()?.video_id||p.getVideoData().video_id===id)&&(!document.querySelector('ytd-watch-flexy')?.getAttribute('video-id')||document.querySelector('ytd-watch-flexy').getAttribute('video-id')===id);
   if(!v||!p||!same()||!Number.isFinite(v.duration)||v.duration<=0)return 'stale';
@@ -20,6 +20,9 @@
   const preview=op==='scrubPreview',ending=op==='scrubEnd';
   if(preview||ending){
     if(!gesture||!Number.isFinite(t))return 'invalid';
+    const bounded=bounds!==null;
+    if(bounded&&(!Array.isArray(bounds)||bounds.length!==2||!bounds.every(Number.isFinite)||bounds[0]<0||bounds[1]<bounds[0]||bounds[1]>v.duration))return 'invalid';
+    if(bounded)t=Math.max(bounds[0],Math.min(bounds[1],t));
     if(s&&s.gesture!==gesture){if(ending)return 'stale';s.release('cancel');s=null;}
     if(!s){
       const bar=p.querySelector('.ytp-progress-bar');
@@ -93,7 +96,15 @@
     };
     const before=evidence();
     if(ending){
-      const delivered=s.release('commit'),after=evidence();
+      const delivered=s.release('commit');
+      // The synthetic pointer is quantized to the full YouTube progress bar.
+      // A chapter-local commit must preserve its exact bounded target even
+      // when that pointer rounds into an adjacent chapter. Only the final
+      // commit uses the media clock; previews remain native UI gestures.
+      if(delivered&&bounded&&same()){
+        try{v.currentTime=t;}catch{return 'error';}
+      }
+      const after=evidence();
       window.__chapterBarCommandEvidence={op,gesture,target:t,delivered,observed:after.media||after.slider||after.seeking,confirmed:delivered&&after.media&&!v.seeking};
       return delivered?'ok':'scrub-ui-unavailable';
     }

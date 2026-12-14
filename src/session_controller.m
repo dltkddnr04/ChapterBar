@@ -103,7 +103,7 @@ static id CBDecodeReply(NSString *text){
     CBBootstrap bootstrap=^NSString *{
         NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
     // Install the command function once, in the same document as the reader.
-        return [NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=6;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
+        return [NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=7;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
     };
     // Full metadata refresh uses the cached raw route too. A missing reader
     // falls back to full discovery without executing a side effect.
@@ -184,7 +184,18 @@ static id CBDecodeReply(NSString *text){
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
     NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;
     if(seek){self.timeline.seekState=CB_SEEK_QUEUED;self.timeline.pendingVideoID=videoID;self.timeline.pendingTime=t;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+5;self.timeline.needsDisplay=YES;}
-    NSData *data=[NSJSONSerialization dataWithJSONObject:@[op,videoID,@(t),gesture?:@""] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    NSMutableArray *commandArgs=[NSMutableArray arrayWithArray:@[op,videoID,@(t),gesture?:@""]];
+    // A carousel-local gesture has a narrower range than the media timeline.
+    // Retain its bounds through scrubEnd, including the collapse animation.
+    if((preview||ending)&&self.timeline.displayMode==CB_MODE_CAROUSEL&&self.timeline.carouselExpandedIndex>=0){
+        double a=self.timeline.carouselScrubStart,b=self.timeline.carouselScrubEnd;
+        BOOL hasNext=self.timeline.carouselExpandedIndex+1<(NSInteger)self.timeline.carouselChapters.count;
+        double upper=cb_chapter_seek_limit(a,b,hasNext);
+        if(isfinite(a)&&isfinite(upper)&&a>=0&&upper>=a&&b>a){
+            [commandArgs addObject:@[@(a),@(upper)]];
+        }
+    }
+    NSData *data=[NSJSONSerialization dataWithJSONObject:commandArgs options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if(!json||!self.scrubJS.length)return;
     NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
     NSData *meta=[NSJSONSerialization dataWithJSONObject:@[known,documentToken,self.timeline.state[@"presentationRevision"]?:@0,self.timeline.state[@"metadataToken"]?:@"",@(routeFullscreen)] options:0 error:nil];
@@ -193,9 +204,9 @@ static id CBDecodeReply(NSString *text){
     BOOL full=CACurrentMediaTime()-self.lastFullPollAt>=2.0;
     // Keep steady-state messages short, just as in the measured F4 path.
     NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV3(window.__chapterBarCommandV3,window.__chapterBarStateReaderV5,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
-    NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV3!=='function'||typeof window.__chapterBarCombinedV3!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
+    NSString *direct=[NSString stringWithFormat:@"(()=>{if(window.__chapterBarProtocol!==7||typeof window.__chapterBarCommandV3!=='function'||typeof window.__chapterBarCombinedV3!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
     // Only a proven pre-execution route miss reaches this bootstrapping path.
-    CBBootstrap bootstrap=^NSString *{return [NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=6;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];};
+    CBBootstrap bootstrap=^NSString *{return [NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=7;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];};
     // Keep at most one running Apple Event and one replaceable latest seek.
     // Check the epoch immediately before dispatching the event, not merely on reply.
     dispatch_block_t start=^{
