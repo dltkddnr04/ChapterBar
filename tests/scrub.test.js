@@ -6,34 +6,47 @@ function eventTarget(obj={}){
   return Object.assign(obj,{addEventListener(k,fn){if(!events.has(k))events.set(k,new Set());events.get(k).add(fn);},removeEventListener(k,fn){events.get(k)?.delete(fn);},emit(k,e={}){for(const fn of [...(events.get(k)||[])])fn(e);}});
 }
 function setup(paused=false){
-  const seeks=[],timers=new Map();let n=0;
+  const seeks=[],events=[],timers=new Map();let n=0,held=false,scans=0;
   const v={duration:300,currentTime:42,paused,ended:false,playbackRate:1,pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();}};
-  const bar={getBoundingClientRect:()=>({left:100,width:600,right:700})};
-  const p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:()=>null,querySelectorAll:()=>[]};
   const window=eventTarget({PointerEvent:function(){}});
-  const document=eventTarget({visibilityState:'visible',querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:null});
+  const bar={getBoundingClientRect:()=>({left:100,top:50,width:600,height:10,right:700}),contains:x=>x===bar,dispatchEvent(e){
+    events.push(e);window.emit(e.type,{...e,target:{closest:()=>bar}});
+    if(e.type==='mousedown'){held=true;v.pause();}
+    if(e.type==='mouseup'&&held){held=false;v.currentTime=(e.clientX-100)/2;}
+    return true;
+  }};
+  const p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:s=>s==='.ytp-progress-bar'?bar:null,querySelectorAll:()=>{scans++;return [];}};
+  const document=eventTarget({visibilityState:'visible',elementFromPoint:()=>bar,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:null});
   const location={hostname:'www.youtube.com',pathname:'/watch',href:'https://www.youtube.com/watch?v=abc'};
-  const ctx=vm.createContext({URL,window,document,location,setTimeout:fn=>{timers.set(++n,fn);return n;},clearTimeout:i=>timers.delete(i)});
+  class MouseEvent{constructor(type,init){Object.assign(this,init,{type,isTrusted:false});}}
+  const ctx=vm.createContext({URL,window,document,location,MouseEvent,setTimeout:fn=>{timers.set(++n,fn);return n;},clearTimeout:i=>timers.delete(i)});
   const execute=vm.runInContext(cmd,ctx);
-  const poll=()=>JSON.parse(vm.runInContext(state,ctx));
+  const poll=(fast=false)=>JSON.parse(vm.runInContext(state.replace('/*CHAPTERBAR_FAST*/ false',String(fast)),ctx));
   const send=(op,t=0,g='g')=>execute(op,'abc',t,g);
-  const event=(x,extra={})=>({button:0,buttons:1,isPrimary:true,pointerId:1,pointerType:'mouse',clientX:x,target:{closest:()=>bar},...extra});
-  return {v,p,window,document,location,send,poll,event,seeks,timers,expire(){for(const fn of [...timers.values()])fn();}};
+  const event=(x,extra={})=>({button:0,buttons:1,isPrimary:true,isTrusted:true,pointerId:1,pointerType:'mouse',clientX:x,target:{closest:()=>bar},...extra});
+  return {v,p,window,document,location,send,poll,event,seeks,events,timers,scans:()=>scans,expire(){for(const fn of [...timers.values()])fn();}};
 }
-let a=setup();
+let a=setup();a.poll();
 assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.v.paused,true);
-assert.equal(a.send('scrubPreview',100),'ok');assert.deepEqual(a.seeks,[100]);
-assert.equal(a.send('scrubPreview',150),'ok');assert.equal(a.send('scrubEnd',180),'ok');assert.equal(a.v.paused,false);assert.deepEqual(a.seeks,[100,150,180]);assert.equal(a.timers.size,0);
+assert.deepEqual(a.events.map(e=>e.type),['mouseover','mousemove','mousedown','mousemove']);
+assert.equal(a.v.currentTime,42);assert.equal(a.poll().scrubbing,false);
+assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.send('scrubPreview',150),'ok');
+assert.equal(a.events.at(-1).clientX,400);assert.equal(a.send('scrubEnd',180),'ok');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,180);assert.deepEqual(a.seeks,[]);assert.equal(a.timers.size,0);
 a=setup(true);a.send('scrubPreview',20);a.send('scrubEnd',30);assert.equal(a.v.paused,true);
 a=setup();a.send('scrubPreview',20);a.expire();assert.equal(a.v.paused,false);assert.equal(a.timers.size,0);
 a=setup();a.send('scrubPreview',20);a.send('scrubCancel');assert.equal(a.v.paused,false);
 a=setup();a.send('scrubPreview',20);a.window.emit('blur');assert.equal(a.v.paused,false);
 a=setup();a.send('scrubPreview',20);a.location.href='https://www.youtube.com/watch?v=other';a.expire();assert.equal(a.v.paused,true);
 a=setup();assert.equal(a.poll().scrubbing,false);a.window.emit('pointermove',a.event(400));assert.equal(a.poll().scrubbing,false);
+a.window.emit('pointerdown',a.event(400,{isTrusted:false}));assert.equal(a.poll().scrubbing,false);
 a.window.emit('pointerdown',a.event(400));let s=a.poll();assert.equal(s.scrubbing,true);assert.equal(s.scrubTime,150);assert.equal(s.time,42);
-a.window.emit('pointermove',a.event(800));assert.equal(a.poll().scrubTime,300);assert.equal(a.send('scrubPreview',80),'browser-owned');assert.deepEqual(a.seeks,[]);
-a.window.emit('pointerup',a.event(800));assert.equal(a.poll().scrubbing,false);
+let count=a.scans();a.window.emit('pointermove',a.event(800));assert.equal(a.poll(true).scrubTime,300);assert.equal(a.scans(),count);
+assert.equal(a.send('scrubPreview',80),'browser-owned');assert.deepEqual(a.seeks,[]);
+a.window.emit('pointerup',a.event(800));assert.equal(a.poll(true).scrubbing,false);
 a.window.emit('pointerdown',a.event(200));a.window.emit('pointercancel',a.event(200));assert.equal(a.poll().scrubbing,false);
 a.send('scrubPreview',50);a.window.emit('pointerdown',a.event(200));assert.equal(a.v.paused,false);assert.equal(a.poll().scrubbing,true);
 a.window.emit('blur');assert.equal(a.poll().scrubbing,false);
-console.log('PASS: live seek, final position, pause restoration, lease, cancellation, browser drag and arbitration');
+a=setup();a.send('scrubEnd',90);assert.equal(a.v.currentTime,90);assert.deepEqual(a.seeks,[]);
+a.send('seek',120,'');assert.deepEqual(a.seeks,[120]);
+a=setup();a.p.querySelector=()=>null;assert.equal(a.send('scrubPreview',20),'scrub-ui-unavailable');assert.deepEqual(a.seeks,[]);
+console.log('PASS: native progress-bar mouse gesture, no repeated seeks, fast polling, hover rejection, ownership and cleanup');

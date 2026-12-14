@@ -49,7 +49,7 @@ Play a YouTube video in Safari.
 
 - **Tap:** Jump to the beginning of a chapter.
 - **Long press:** Seek to the desired playback position. Long-press timing starts at 176.5 ms and adapts to your touch habits.
-- **Drag:** Pause and scrub the video live, then restore its previous playback state. Dragging the YouTube progress bar also updates the Touch Bar.
+- **Drag:** Drive YouTube's own progress-bar scrubbing UI, then restore the previous playback state. Dragging the YouTube progress bar also updates the Touch Bar at an adaptive refresh rate.
 - **Play button:** Play / pause.
 
 Touch learning retains up to 128 valid contacts from the past seven days. Choose **터치 학습 초기화 (Reset Touch Learning)** in the menu bar to restore the 176.5 ms baseline.

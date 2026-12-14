@@ -1,4 +1,5 @@
-// Invoked only in the verified watch document by the native bridge.
+// Drive YouTube's own progress bar, not repeated media seeks.
+// Mouse events are intentionally synthetic: the page may reject them.
 ((op,id,t,gesture) => {
   const v=document.querySelector('video.html5-main-video'),p=document.querySelector('#movie_player');
   const same=()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&new URL(location.href).searchParams.get('v')===id&&document.querySelector('video.html5-main-video')===v&&document.querySelector('#movie_player')===p&&!p?.classList.contains('ad-showing')&&(!p?.getVideoData?.()?.video_id||p.getVideoData().video_id===id)&&(!document.querySelector('ytd-watch-flexy')?.getAttribute('video-id')||document.querySelector('ytd-watch-flexy').getAttribute('video-id')===id);
@@ -15,12 +16,25 @@
     if(s)s.release(true);
     return 'browser-owned';
   }
-  if(op==='scrubPreview'){
+  const preview=op==='scrubPreview',ending=op==='scrubEnd';
+  if(preview||ending){
     if(!gesture||!Number.isFinite(t))return 'invalid';
-    if(s&&s.gesture!==gesture){s.release(true);s=null;}
+    if(s&&s.gesture!==gesture){if(ending)return 'stale';s.release(true);s=null;}
     if(!s){
-      s={id,video:v,gesture,wasPlaying:!v.paused&&!v.ended,timer:null,lastTarget:null};
+      const bar=p.querySelector('.ytp-progress-bar');
+      if(!bar||!p.contains(bar)||typeof MouseEvent!=='function')return 'scrub-ui-unavailable';
+      s={id,video:v,bar,gesture,wasPlaying:!v.paused&&!v.ended,timer:null,lastTarget:null,point:null,down:false};
       const session=s;
+      s.emit=(type,position,buttons,over=false)=>{
+        if(!same()||!p.contains(session.bar))return false;
+        const r=session.bar.getBoundingClientRect();
+        if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.top)||!Number.isFinite(r.width)||!Number.isFinite(r.height)||r.width<=0||r.height<=0)return false;
+        const x=r.left+Math.max(0,Math.min(1,position/v.duration))*r.width,y=r.top+r.height/2;
+        const target=document.elementFromPoint?.(Math.max(r.left+.01,Math.min(r.left+r.width-.01,x)),y);
+        const receiver=target&&session.bar.contains?.(target)?target:session.bar;
+        receiver.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons,relatedTarget:over?null:undefined}));
+        session.point=position;return true;
+      };
       s.release=(restore)=>{
         clearTimeout(session.timer);
         window.removeEventListener('pagehide',session.lost,true);
@@ -29,30 +43,39 @@
         if(window.__chapterBarNativeScrubV1!==session)return;
         delete window.__chapterBarNativeScrubV1;
         if(restore&&same()){
+          // Let YouTube finish its native gesture before correcting playback state.
+          if(session.down&&session.point!==null){
+            session.emit('mouseup',session.point,0);
+            session.emit('mouseout',session.point,0,true);
+          }
           if(session.wasPlaying&&!v.ended){if(v.paused)Promise.resolve(v.play()).catch(()=>{});}
           else if(!v.paused)v.pause();
         }
       };
-      s.lost=()=>s.release(true);
-      s.visibility=()=>{if(document.visibilityState==='hidden')s.release(true);};
+      s.lost=()=>session.release(true);
+      s.visibility=()=>{if(document.visibilityState==='hidden')session.release(true);};
       window.__chapterBarNativeScrubV1=s;
       window.addEventListener('pagehide',s.lost,true);
       window.addEventListener('blur',s.lost,true);
       document.addEventListener('visibilitychange',s.visibility,true);
+      // Prime hover at the requested point so YouTube reveals its own controls.
+      if(!s.emit('mouseover',t,0,true)||!s.emit('mousemove',t,0)||!s.emit('mousedown',t,1)){s.release(true);return 'scrub-ui-unavailable';}
+      s.down=true;
+      s.lastTarget=t;
     }
-    // Refresh even when stationary; do not re-seek an unchanged target.
     clearTimeout(s.timer);
     const session=s;
     s.timer=setTimeout(()=>session.release(true),2000);
-    if(!v.paused)v.pause();
-    if(s.lastTarget!==t){seek();s.lastTarget=t;}
-    if(!v.paused)v.pause();
-    return 'ok';
-  }
-  if(op==='scrubEnd'){
-    if(!gesture||!Number.isFinite(t))return 'invalid';
-    if(s&&s.gesture!==gesture)return 'stale';
-    try{seek();}finally{if(s)s.release(true);}
+    // No seekTo/currentTime writes during preview. Only YouTube's gesture handlers
+    // may update its preview, thumbnail, progress bar, or media position.
+    if(s.lastTarget!==t){
+      if(!s.emit('mousemove',t,1)){s.release(true);return 'scrub-ui-unavailable';}
+      s.lastTarget=t;
+    }else if(ending===false&&s.down&&s.point===t){
+      // The first held move lets handlers enter drag mode even without displacement.
+      if(!s.sentHeldMove){s.emit('mousemove',t,1);s.sentHeldMove=true;}
+    }
+    if(ending){s.release(true);return 'ok';}
     return 'ok';
   }
   if(s)s.release(true);

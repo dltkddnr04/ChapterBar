@@ -4,7 +4,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 static inline double tb_clamp(double x,double low,double high){return fmax(low,fmin(high,x));}
-// Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
+// Choose the highest sustainable browser-scrub rate, bounded 10–60 Hz.
+// Slow bridges remain strictly single-flight, even below the minimum target.
+static inline double tb_scrub_poll_interval(double latency){
+    if(!isfinite(latency)||latency<=0)return 1.0/30.0;
+    return tb_clamp(latency*1.15,1.0/60.0,0.10);
+}
+ // Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
 static inline double tb_bridge_backoff(unsigned int failures){
     return failures?0.5*(1u<<((failures>5?5:failures)-1)):0;
 }

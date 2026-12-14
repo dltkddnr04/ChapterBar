@@ -340,7 +340,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)sendScrubPreview {
     if(!self.dragging||!self.moved||!self.command||![self.dragVideoID isEqualToString:self.state[@"id"]]||[self.state[@"scrubbing"] boolValue])return;
     double now=CACurrentMediaTime();
-    if(self.scrubGesture&&now-self.lastScrubSend<0.10)return;
+    if(self.scrubGesture&&now-self.lastScrubSend<1.0/30.0)return;
     if(!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
     self.lastScrubSend=now;self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
 }
@@ -363,6 +363,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
         NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
         if(self.touchIdentity&&n>0)[self observeTouch:held];
+        if(self.moved&&!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
         self.command(self.scrubGesture?@"scrubEnd":@"seek",target,self.scrubGesture);
     }
     self.scrubGesture=nil;self.dragVideoID=nil;self.needsDisplay=YES;
@@ -643,7 +644,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
 @property(strong) NSString *stateJS,*scrubJS;
-@property double lastPollAt;
+@property double lastPollAt,lastFullPollAt,scrubPollLatency;
 @property BOOL presented, polling, enabled, busy;
 @property BOOL emptyEscapeConfigured;
 @property double reopenNotBefore, bridgeRetryAt;
@@ -823,7 +824,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
     if(showTray&&presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
     else if(presence){presence(trayID,NO);NSLog(@"ChapterBar tray: hidden; menu bar reopen remains available");}
-    self.timer=[NSTimer timerWithTimeInterval:.10 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    self.timer=[NSTimer timerWithTimeInterval:(1.0/60.0) target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
@@ -874,7 +875,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
 - (void)invalidatePresentation {
-    self.presentationEpoch++;self.pendingCommand=nil;
+    self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.scrubPollLatency=0;
     [self.timeline clearState];self.lastStateKey=nil;
     [self hide];[self updatePlaybackButton];
 }
@@ -904,12 +905,15 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline clearPending];NSLog(@"seek confirmation timeout");}
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
-    if(pollNow-self.lastPollAt<([self.timeline.state[@"scrubbing"] boolValue]?.10:.20))return;
-    self.lastPollAt=pollNow;
+    BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue];
+    if(pollNow-self.lastPollAt<(browserScrub?tb_scrub_poll_interval(self.scrubPollLatency):.20))return;
+    BOOL fast=browserScrub&&pollNow-self.lastFullPollAt<.50;
+    self.lastPollAt=pollNow;if(!fast)self.lastFullPollAt=pollNow;
     NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
     NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known] options:0 error:nil];
     NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
     NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
+    if(fast)js=[js stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_FAST*/ false" withString:@"true"];
     self.polling=YES;NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{
         BOOL failed=NO;NSString *result=evalJS(js,&failed,nil);NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];
@@ -917,6 +921,10 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         dispatch_async(dispatch_get_main_queue(),^{
             self.polling=NO;
             if(self.busy||epoch!=self.commandEpoch||presentation!=self.presentationEpoch)return;
+            if(browserScrub&&fast&&!failed){
+                double latency=CACurrentMediaTime()-pollNow;
+                self.scrubPollLatency=self.scrubPollLatency>0?.75*self.scrubPollLatency+.25*latency:latency;
+            }
             [self recordBridgeResult:failed];
             if(!self.enabled||![self safariFront]||!tb_valid_state(obj)){[self invalidatePresentation];return;}
             NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
@@ -978,6 +986,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                     else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}
                 }
                 dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.busy=NO;
+                if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&[result isEqualToString:@"browser-owned"]){[self.timeline cancelInput];}
                 if(next)next();else if(!preview)[self tick:nil];
             });
         }});

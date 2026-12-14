@@ -1,4 +1,4 @@
-((knownHeatToken) => {
+((knownHeatToken, fast) => {
   if (location.hostname !== 'www.youtube.com' || location.pathname !== '/watch') return JSON.stringify({active:false});
   const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
   if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});
@@ -9,7 +9,7 @@
   // A previous video's cached paths/titles must not survive a confirmed SPA switch.
   const session=window.__touchBarVideoSession;
   if(!session||session.id!==id||session.duration!==v.duration){
-    delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__touchBarHeatCache;
+    delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__touchBarHeatCache;delete window.__chapterBarStateSnapshot;
     window.__touchBarVideoSession={id,duration:v.duration};
   }
   // Track actual pointer capture on the progress bar; hover alone never owns playback.
@@ -28,7 +28,7 @@
       b.time=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*v.duration;return true;
     };
     const down=e=>{
-      if(e.button!==0||e.isPrimary===false||b.active)return;
+      if(e.isTrusted===false||e.button!==0||e.isPrimary===false||b.active)return;
       const bar=e.target?.closest?.('.ytp-progress-bar');
       if(!bar||!p.contains(bar)||document.querySelector('#movie_player')!==p||document.querySelector('video.html5-main-video')!==v||p.classList.contains('ad-showing')||new URL(location.href).searchParams.get('v')!==id)return;
       b.bar=bar;if(!sample(e)){stop();return;}
@@ -36,7 +36,7 @@
       if(native)native.release(true);
       b.pointer=usePointer?e.pointerId:0;b.active=true;
     };
-    const matches=e=>b.active&&(!usePointer||e.pointerId===b.pointer);
+    const matches=e=>e.isTrusted!==false&&b.active&&(!usePointer||e.pointerId===b.pointer);
     const move=e=>{if(!matches(e))return;if(e.buttons===0&&e.pointerType!=='touch'){stop();return;}sample(e);};
     const up=e=>{if(matches(e))stop();};
     const visibility=()=>{if(document.visibilityState==='hidden')stop();};
@@ -49,6 +49,15 @@
   }
   const scrubbing=!!browser?.active;
   const scrubTime=scrubbing?Math.max(0,Math.min(v.duration,browser.time)):null;
+  // Fast path: preserve verified chapter metadata and raster identity; update
+  // only the live fields. Full scans still run periodically and on identity changes.
+  const live={time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,scrubbing,scrubTime,rate:v.playbackRate};
+  const snapshot=window.__chapterBarStateSnapshot;
+  if(fast&&snapshot?.id===id&&snapshot.duration===v.duration){
+    const result={...snapshot,...live};
+    if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;
+    return JSON.stringify(result);
+  }
   const text=o=>typeof o==='string'?o:o?.simpleText||o?.runs?.map(x=>x.text).join('')||o?.content||'';
   const clean=s=>String(s??'').trim().replace(/\s+/g,' ');
   const norm=arr=>{if(!Array.isArray(arr)||arr.length<2)return [];const out=arr.map(x=>({start:Number(x?.chapterRenderer?.timeRangeStartMillis??NaN)/1000,title:clean(text(x?.chapterRenderer?.title))}));return out.every((x,i)=>Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&x.title&&(i===0?x.start===0:x.start>out[i-1].start))?out:[];};
@@ -304,6 +313,8 @@
   // cache loss, raster change or native reset therefore sends the full image.
   if(heat.image&&!heat.token)heat.token=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
   const heatToken=heat.image?heat.token:'';
-  const heatImage=heatToken&&knownHeatToken===heatToken?undefined:heat.image;
-  return JSON.stringify({active:true,id,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,scrubbing,scrubTime,rate:v.playbackRate,chapters,source,approximate,heatImage,heatToken,heatSource:heat.source,diagnostics:diag});
-})(/*CHAPTERBAR_HEAT_TOKEN*/ "")
+  const result={active:true,id,...live,chapters,source,approximate,heatImage:heat.image,heatToken,heatSource:heat.source,diagnostics:diag};
+  window.__chapterBarStateSnapshot=result;
+  if(heatToken&&knownHeatToken===heatToken){const copy={...result};delete copy.heatImage;return JSON.stringify(copy);}
+  return JSON.stringify(result);
+})(/*CHAPTERBAR_HEAT_TOKEN*/ "", /*CHAPTERBAR_FAST*/ false)
