@@ -20,7 +20,7 @@ Example video: [3Blue1Brown — Attention in transformers, step-by-step](https:/
 ## Controls
 
 - **Tap (chapter navigation):** Tap a chapter on the timeline to jump to its beginning.
-- **Drag (precise seeking):** Drag along the timeline to seek to any playback position without snapping to chapter boundaries.
+- **Long press / drag (precise seeking):** Hold a position for at least 0.5 seconds or drag along the timeline, then release to seek to that playback position without snapping to chapter boundaries.
 
 ## Install
 

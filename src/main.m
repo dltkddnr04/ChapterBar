@@ -95,7 +95,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) void (^command)(NSString *,double);
 @property double received;
 @property BOOL dragging;
-@property double dragTime, originX;
+@property double dragTime, originX, inputBeganAt;
 @property BOOL moved, pendingSeek;
 @property double pendingTime, pendingSince, pendingDeadline;
 @property(copy) NSString *pendingVideoID;
@@ -280,7 +280,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)beginX:(CGFloat)x {
     NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x))return;
-    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.moved=NO;[self updateDragX:x];
+    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();self.moved=NO;[self updateDragX:x];
 }
 - (void)endX:(CGFloat)x {
     if(!self.dragging)return;
@@ -289,8 +289,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
         NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
         if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
-        double target=tb_target(self.dragTime,self.moved,starts,starts?n:0);free(starts);
-        NSLog(@"input %@ %.3f -> %.3f",self.moved?@"drag":@"tap",self.dragTime,target);
+        BOOL precise=tb_precise_seek(self.moved,CACurrentMediaTime()-self.inputBeganAt);
+        double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
+        NSLog(@"input %@ %.3f -> %.3f",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target);
         self.command(@"seek",target);
     }
     self.dragVideoID=nil;self.needsDisplay=YES;

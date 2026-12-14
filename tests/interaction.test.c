@@ -12,6 +12,17 @@ int main(void){
  assert(!tb_dragged(20,24,false));
  assert(tb_dragged(20,25,false));
  assert(tb_dragged(20,20,true));
+ // Only short stationary taps snap to a chapter; long presses and drags seek precisely.
+ assert(!tb_precise_seek(false,0));
+ assert(!tb_precise_seek(false,0.499));
+ assert(tb_precise_seek(false,0.500));
+ assert(tb_precise_seek(false,1.0));
+ assert(tb_precise_seek(true,0.01));
+ assert(!tb_precise_seek(false,NAN));
+ assert(tb_target(25,tb_precise_seek(false,0.499),starts,4)==12);
+ assert(tb_target(25,tb_precise_seek(false,0.500),starts,4)==25);
+ assert(tb_target(25,tb_precise_seek(true,0.01),starts,4)==25);
+ assert(tb_target(25,tb_precise_seek(false,0.500),NULL,0)==25);
  assert(tb_time(3,555,300)==0);
  assert(tb_time(555,555,300)==300);
  assert(tb_axis_span(520)==517);
@@ -51,5 +62,5 @@ int main(void){
          assert(o.titleWidth==0 || o.timeX>=o.titleX+o.titleWidth+6 || o.timeX+o.timeWidth+6<=o.titleX);
      }
  }
- puts("PASS: 22 existing assertions, 9 overlay cases, exhaustive overlay sweep (63041 combinations)");
+ puts("PASS: interaction, long-press threshold, exact seek, overlay cases and exhaustive overlay sweep (63041 combinations)");
 }
