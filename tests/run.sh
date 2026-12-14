@@ -29,6 +29,17 @@ if [[ $(uname -s) == Darwin ]]; then
   "$tmp/swap" "$tmp/a" "$tmp/b"
   [[ "$(cat "$tmp/a/version")" == old && "$(cat "$tmp/b/version")" == new ]]
   echo "PASS: atomic exchange and rollback"
+  "$tmp/swap" --hold-lock "$tmp/lock" "$tmp/lock-ready" "$" &
+  lock_pid=$!
+  for i in $(seq 1 40); do [[ -f "$tmp/lock-ready" ]] && break; sleep .05; done
+  [[ -f "$tmp/lock-ready" ]]
+  ! "$tmp/swap" --hold-lock "$tmp/lock" "$tmp/second-ready" "$"
+  kill "$lock_pid"; wait "$lock_pid" || true
+  "$tmp/swap" --hold-lock "$tmp/lock" "$tmp/reacquired" "$" &
+  lock_pid=$!
+  for i in $(seq 1 40); do [[ -f "$tmp/reacquired" ]] && break; sleep .05; done
+  [[ -f "$tmp/reacquired" ]]; kill "$lock_pid"; wait "$lock_pid" || true
+  echo "PASS: kernel lock contention and reacquisition after termination"
 else
   echo 'SKIP: Foundation payload validation test (macOS required)'
 fi

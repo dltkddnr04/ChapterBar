@@ -18,6 +18,59 @@ verify_archive(){
     actual=$(shasum -a 256 "$1" | awk '{print $1}') || return 1
     [[ "$actual" == "$expected" ]]
 }
+# Both installer and updater use the same kernel lock. A crashed parent
+# cannot strand the lock. The marker lives in our private temporary directory.
+take_mutation_lock(){
+    local helper="$1" dest="$2" marker="$3" i
+    [[ ! -e "$dest/.chapterbar-mutation.lock" && ! -L "$dest/.chapterbar-mutation.lock" ]] || die "Legacy lock present; confirm no older updater is running before removing it."
+    "$helper" --hold-lock "$dest/.chapterbar-mutation.flock" "$marker" "$" >/dev/null 2>&1 &
+    mutation_pid=$!
+    for i in $(seq 1 40); do
+        if [[ -f "$marker" && ! -L "$marker" ]] && kill -0 "$mutation_pid" 2>/dev/null; then return 0; fi
+        kill -0 "$mutation_pid" 2>/dev/null || break
+        sleep 0.05
+    done
+    release_mutation_lock
+    die "Another installer/update is active or the mutation lock is unavailable."
+}
+release_mutation_lock(){
+    if [[ -n "${mutation_pid:-}" ]]; then kill "$mutation_pid" 2>/dev/null || true; wait "$mutation_pid" 2>/dev/null || true; mutation_pid=; fi
+}
+recovery_bundle_version(){
+    [[ -d "$1" && ! -L "$1" && -x "$1/Contents/MacOS/ChapterBar" ]] || return 1
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" == local.touchbarchapters.app ]] || return 1
+    codesign --verify --deep --strict "$1" >/dev/null 2>&1 || return 1
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist"
+}
+# Caller holds mutation lock. Recovery never replaces a running app, follows a
+# symlink or deletes an unidentified bundle. The installed app wins unless an
+# unacknowledged exchange has a verified previous version and no running app.
+recover_transactions(){
+    local app="$1" helper="$2" running="$3" exclude="$4" d next old target installed saved ack
+    for d in "$(dirname "$app")"/.chapterbar-update.* "$(dirname "$app")"/.chapterbar-install.*; do
+        [[ "$d" != "$exclude" && -d "$d" && ! -L "$d" && -O "$d" && -f "$d/transaction" && ! -L "$d/transaction" ]] || continue
+        old=$(sed -n '1p' "$d/transaction"); target=$(sed -n '2p' "$d/transaction")
+        [[ "$old" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$old" != "$target" ]] || continue
+        if [[ "$(basename "$d")" == .chapterbar-update.* ]]; then
+            [[ -d "$d/unpacked" && ! -L "$d/unpacked" ]] || continue
+            next="$d/unpacked/ChapterBar.app"
+        else next="$d/ChapterBar.app"; fi
+        installed=$(recovery_bundle_version "$app" || true); saved=$(recovery_bundle_version "$next" || true)
+        ack=
+        if [[ -f "$d/ready" && ! -L "$d/ready" ]]; then ack=$(sed -n '1p' "$d/ready"); fi
+        if [[ "$installed" == "$old" && "$saved" == "$target" ]]; then
+            # No exchange occurred, or it already rolled back.
+            rm -rf "$d"
+        elif [[ "$installed" == "$target" && "$saved" == "$old" ]]; then
+            if [[ "$ack" == "$target" || "$running" == "$target" ]]; then rm -rf "$d"
+            elif [[ -z "$running" ]] && ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then
+                "$helper" "$app" "$next" || die "Interrupted update preserved at $d"
+                [[ "$(recovery_bundle_version "$app")" == "$old" ]] || die "Recovery verification failed: $d"
+                rm -rf "$d"
+            fi
+        fi
+    done
+}
 main(){
     if [[ "$#" == 1 && "$1" == --help ]]; then
         say "Usage: bash install.sh [--trust-release]"
@@ -38,7 +91,7 @@ main(){
     local tag url version bundle dest
     finished=0
     work=$(mktemp -d)
-    stage=; backup=; app=; mutation_lock=; swapped=0; swap_attempted=0; swap_helper=
+    stage=; backup=; app=; mutation_pid=; swapped=0; swap_attempted=0; swap_helper=
     cleanup(){
         local rc=$?
         trap - EXIT
@@ -53,7 +106,7 @@ main(){
                 rm -rf "$stage"
             fi
         fi
-        if [[ -n "$mutation_lock" ]]; then rmdir "$mutation_lock" 2>/dev/null || true; fi
+        release_mutation_lock
         rm -rf "$work"
         exit "$rc"
     }
@@ -106,9 +159,7 @@ main(){
     fi
     swap_helper="$work/unpacked/ChapterBar.app/Contents/MacOS/ChapterBarSwap"
     [[ -x "$swap_helper" ]] || die "Atomic installation helper missing."
-    local lockpath="$dest/.chapterbar-mutation.lock"
-    mkdir "$lockpath" 2>/dev/null || die "Another installation/update is active, or a previous one was interrupted: $lockpath"
-    mutation_lock="$lockpath"
+    take_mutation_lock "$swap_helper" "$dest" "$stage/lock-ready"
     say "설치 중…"
     # Stop only ChapterBar processes belonging to this user.
     if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then
@@ -120,9 +171,12 @@ main(){
         done
         if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then die "ChapterBar is still running. Quit it and rerun."; fi
     fi
+    recover_transactions "$app" "$swap_helper" "" "$stage"
     [[ ! -L "$app" ]] || die "Destination changed to a symbolic link."
     if [[ -e "$app" ]]; then
         [[ -d "$app" && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" == local.touchbarchapters.app ]] || die "Destination changed during installation."
+        old_version=$(recovery_bundle_version "$app") || die "Installed bundle failed verification."
+        if [[ "$old_version" != "$version" ]]; then printf '%s\n%s\n' "$old_version" "$version" > "$stage/transaction"; fi
         swap_attempted=1
         "$swap_helper" "$app" "$backup" || die "Atomic replacement failed; installed app unchanged."
         swapped=1

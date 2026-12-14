@@ -21,7 +21,7 @@ id CBObjectCall(id target,SEL sel){
 }
 BOOL CBModalPlacement(id target,SEL sel,id bar,id link){
     @try{NSMethodSignature *sig=[target methodSignatureForSelector:sel];if(!sig||sig.numberOfArguments!=5||strcmp(unqualified(sig.methodReturnType),@encode(void))||!objectType([sig getArgumentTypeAtIndex:2])||!objectType([sig getArgumentTypeAtIndex:4]))return NO;
-        const char *t=unqualified([sig getArgumentTypeAtIndex:3]);if(!strchr("qQlLiIsS",*t)||t[1])return NO;
+        const char *t=unqualified([sig getArgumentTypeAtIndex:3]);if(!*t||!strchr("qQlLiIsS",*t)||t[1])return NO;
         NSInvocation *inv=[NSInvocation invocationWithMethodSignature:sig];inv.target=target;inv.selector=sel;__unsafe_unretained id b=bar,l=link;uint64_t zero=0;[inv setArgument:&b atIndex:2];[inv setArgument:&zero atIndex:3];[inv setArgument:&l atIndex:4];[inv invoke];return YES;
     }@catch(NSException *e){NSLog(@"Private modal placement rejected: %@",e.name);return NO;}
 }

@@ -108,9 +108,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.needsDisplay=YES;
+    [super viewDidMoveToWindow];[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
-- (void)clearPending {self.pendingSeek=NO;self.pendingVideoID=nil;}
+- (void)clearPending {BOOL wasPending=self.pendingSeek;self.pendingSeek=NO;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearState {
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
@@ -124,7 +124,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
-        else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,0,0,YES)){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
+        else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
     }
     NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";
     NSString *encoded=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:nil;

@@ -5,12 +5,13 @@ function eventTarget(obj={}){
   const events=new Map();
   return Object.assign(obj,{addEventListener(k,fn){if(!events.has(k))events.set(k,new Set());events.get(k).add(fn);},removeEventListener(k,fn){events.get(k)?.delete(fn);},emit(k,e={}){for(const fn of [...(events.get(k)||[])])fn({...e,type:k});}});
 }
-function setup(paused=false){
+function setup(paused=false,ignoreEvents=false){
   const seeks=[],events=[],timers=new Map();let n=0,held=false,scans=0,now=10000,sliderValue=null,tipValue=null;
   const v={duration:300,currentTime:42,paused,ended:false,playbackRate:1,pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();}};
   const window=eventTarget({PointerEvent:function(){}});
   let bar={getBoundingClientRect:()=>({left:100,top:50,width:600,height:10,right:700}),contains:x=>x===bar,getAttribute:k=>sliderValue===null?null:({'aria-valuemin':'0','aria-valuemax':'300','aria-valuenow':String(sliderValue)}[k]??null),dispatchEvent(e){
     events.push(e);window.emit(e.type,{...e,target:{closest:()=>bar}});
+    if(ignoreEvents)return true;
     if(e.type==='mousedown'){held=true;v.pause();}
     if(e.type==='mouseup'&&held){held=false;v.currentTime=(e.clientX-100)/2;}
     return true;
@@ -86,3 +87,14 @@ a.window.emit('pointerup',a.event(700));assert.equal(a.poll(true).scrubTime,90);
 a.advance(130);a.v.currentTime=91;a.v.seeking=true;assert.equal(a.poll(true).scrubTime,91);
 a.v.seeking=false;a.document.emit('seeked',{target:a.v});assert.equal(a.poll(true).scrubSettling,false);
 console.log('PASS: actual preview clock, slider, no mouse-up overshoot, bounded settling and authoritative seek');
+
+let ignored=setup(true,true);ignored.poll();
+assert.equal(ignored.send('scrubPreview',200),'ok');
+assert.equal(ignored.window.__chapterBarCommandEvidence.observed,false);
+assert.equal(ignored.send('scrubEnd',200),'ok');
+assert.equal(ignored.window.__chapterBarCommandEvidence.delivered,true);
+assert.equal(ignored.window.__chapterBarCommandEvidence.confirmed,false);
+assert.equal(ignored.v.currentTime,42);
+let verified=setup(true);verified.poll();verified.send('scrubPreview',200);verified.send('scrubEnd',200);
+assert.equal(verified.window.__chapterBarCommandEvidence.confirmed,true);
+console.log('PASS: ignored synthetic events do not masquerade as confirmed seek');

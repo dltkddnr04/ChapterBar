@@ -73,10 +73,9 @@ apply_update(){
     newer "$target" "$current" || die "Invalid version transition."
     [[ "$(dirname "$here")" == "$(cd "$(dirname "$app")" && pwd -P)" && "$(basename "$here")" == .chapterbar-update.* && -O "$here" ]] || die "Invalid staging directory."
     local next="$here/unpacked/ChapterBar.app" i ready_version ready_pid
-    local lockpath="$(dirname "$app")/.chapterbar-mutation.lock"
-    mkdir "$lockpath" 2>/dev/null || die "Another installation/update is active, or a previous one was interrupted: $lockpath"
-    mutation_lock="$lockpath"
-    trap 'rmdir "$mutation_lock" 2>/dev/null || true' EXIT
+    mutation_pid=
+    take_mutation_lock "$here/ChapterBarSwap" "$(dirname "$app")" "$here/lock-ready"
+    trap release_mutation_lock EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     for i in $(seq 1 100); do
@@ -84,6 +83,7 @@ apply_update(){
         sleep 0.1
     done
     ! kill -0 "$parent" 2>/dev/null || die "App did not quit."
+    recover_transactions "$app" "$here/ChapterBarSwap" "" "$here"
     check_app "$app" "$current" || die "Installed app changed during update."
     check_app "$next" "$target" || die "Staged app verification failed."
     [[ -x "$here/ChapterBarSwap" && ! -e "$here/ready" && ! -L "$here/ready" ]] || die "Invalid update staging."
@@ -115,9 +115,22 @@ apply_update(){
     done
     rollback
 }
+recover_on_launch(){
+    local app="$1" current="$2" pid="$3" helper tmp
+    installed_path "$app" || return 0
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || return 0
+    check_app "$app" "$current" || return 0
+    helper="$app/Contents/MacOS/ChapterBarSwap"
+    tmp=$(mktemp -d); mutation_pid=
+    recovery_tmp="$tmp"
+    trap 'release_mutation_lock; rm -rf "$recovery_tmp"' EXIT
+    take_mutation_lock "$helper" "$(dirname "$app")" "$tmp/ready"
+    recover_transactions "$app" "$helper" "$current" ""
+}
 run_updater(){
     [[ "$(uname -s)" == Darwin && "$(id -u)" != 0 ]] || die "Normal macOS user required."
     case "$1" in
+        recover) [[ "$#" == 4 ]] || die "Invalid arguments"; recover_on_launch "$2" "$3" "$4" ;;
         check) [[ "$#" == 1 ]] || die "Invalid arguments"; check_latest ;;
         prepare) [[ "$#" == 4 ]] || die "Invalid arguments"; prepare "$2" "$3" "$4" ;;
         apply) [[ "$#" == 5 ]] || die "Invalid arguments"; apply_update "$2" "$3" "$4" "$5" ;;

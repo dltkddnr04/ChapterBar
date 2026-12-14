@@ -286,6 +286,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(activeSpaceChanged:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
+    NSString *recoveryScript=[NSBundle.mainBundle pathForResource:@"update" ofType:@"sh"];
+    if(recoveryScript.length)runUpdateTask(recoveryScript,@[@"recover",NSBundle.mainBundle.bundlePath,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],[NSString stringWithFormat:@"%d",getpid()]],^(int status,NSString *output){if(status!=0&&output.length)NSLog(@"Update recovery: %@",output);});
     NSArray *args=NSProcessInfo.processInfo.arguments;NSUInteger readyIndex=[args indexOfObject:@"--update-ready"];
     if(readyIndex!=NSNotFound&&readyIndex+1<args.count){
         NSString *stage=[args[readyIndex+1] stringByStandardizingPath],*parent=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent;
@@ -314,7 +316,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         for(NSString *name in @[@"presentSystemModalTouchBar:placement:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:placement:systemTrayItemIdentifier:"])
             if(CBModalPlacement(NSTouchBar.class,NSSelectorFromString(name),self.bar,link)){self.presented=YES;return;}
     }
-    CBCloseBox(YES);
+    CBCloseBox(showClose);
     for(NSString *name in @[@"presentSystemModalTouchBar:systemTrayItemIdentifier:",@"presentSystemModalFunctionBar:systemTrayItemIdentifier:"])
         if(CBVoidCall(NSTouchBar.class,NSSelectorFromString(name),@[self.bar,self.tray?trayID:NSNull.null])){self.presented=YES;return;}
     NSLog(@"System modal API unavailable");self.enabled=NO;[self updateStatusIcon];
@@ -391,7 +393,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [self updatePlaybackButton];
     // A stationary drag still renews the page-side recovery lease.
     [self.timeline sendScrubPreview];
-    if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline clearPending];NSLog(@"seek confirmation timeout");}
+    if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline clearPending];NSLog(@"seek confirmation timeout: actual media position restored");}
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
     BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
