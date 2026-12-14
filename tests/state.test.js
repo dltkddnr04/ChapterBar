@@ -52,9 +52,9 @@ assert.equal(heated.diagnostics.heatMetadataCandidates,1);
 assert.equal(run({data:overlay([marker]),initialID:'old'}).heatImage,'');
 assert.equal(run().heatSource,'none');
 const path={getAttribute:name=>name==='d'?'M0 100C25 25 75 25 100 100Z':null,ownerSVGElement:{viewBox:{baseVal:{x:0,y:0,width:100,height:100}}}};
-const calls=[]; const pixels=new Uint8ClampedArray(1200*100*4);for(let x=0;x<1200;x++)pixels[(90*1200+x)*4+3]=255;
+const calls=[]; const rasterPixels=(w,h)=>{const pixels=new Uint8ClampedArray(w*h*4);for(let x=0;x<w;x++)pixels[((h-10)*w+x)*4+3]=255;return pixels;};
 class PathMock{constructor(d){this.d=d;}}
-const canvas={getContext:()=>({setTransform:(...a)=>calls.push(['scale',...a]),save(){},restore(){},beginPath(){},rect:(...a)=>calls.push(['clipRect',...a]),clip(){},transform:(...a)=>calls.push(['matrix',...a]),fill:(p,r)=>calls.push(['fill',p.d,r]),getImageData:()=>({data:pixels})}),toDataURL:()=> 'data:image/png;base64,TEST'};
+const canvas={getContext:()=>({setTransform:(...a)=>calls.push(['scale',...a]),save(){},restore(){},beginPath(){},rect:(...a)=>calls.push(['clipRect',...a]),clip(){},transform:(...a)=>calls.push(['matrix',...a]),fill:(p,r)=>calls.push(['fill',p.d,r]),getImageData:(_x,_y,w,h)=>({data:rasterPixels(w,h)})}),toDataURL:()=> 'data:image/png;base64,TEST'};
 const win2={};const raster=run({svgPath:path,canvas,Path2DImpl:PathMock,windowState:win2});
 assert.equal(raster.heatSource,'none');
 assert.equal(raster.heatImage,'');
@@ -207,3 +207,16 @@ console.log('PASS: acknowledged metadata delta and full recovery');
   assert.ok(changed.heatImage);
 }
 console.log('PASS: periodic heat retry, retained calibrated graph, resend, restart and new-video isolation');
+
+// Regression: stale raster expires instead of surviving a missing graph forever.
+{
+  const w={};const args={windowState:w,canvas,Path2DImpl:PathMock,progressRect:{left:100,top:90,width:1000,height:5}};
+  assert.ok(run({...args,svgPath:screenPath,now:10000}).heatToken);
+  assert.equal(run({...args,now:311000}).heatSource,'none');
+}
+// Fast reader must follow chapter transitions without waiting for a full scan.
+{
+ const w={};run({windowState:w,data:overlay([manual]),now:10000});
+ const fast=run({windowState:w,v:{...video,currentTime:150},fast:true,now:10100});
+ assert.equal(fast.diagnostics.activeIndex,1);assert.equal(fast.diagnostics.activeTitle,'2부');
+}

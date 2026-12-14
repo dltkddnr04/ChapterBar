@@ -60,6 +60,10 @@
         delete window.__chapterBarNativeScrubV1;
         let released=false;
         if(mode&&same()){
+          // A genuine resume during the gesture is newer than the initial
+          // playback snapshot. Do not undo it when a synthetic mouse-up
+          // happens to restore a paused state.
+          const resumedDuringGesture=!v.paused;
           // No public cancel primitive: release at origin, not preview, and
           // restore media only while the exact original player is current.
           const cancel=mode!=='commit';
@@ -71,7 +75,7 @@
           if(cancel&&Number.isFinite(session.initialTime)&&Math.abs(v.currentTime-session.initialTime)>.25){
             try{const original=Math.max(0,Math.min(v.duration,session.initialTime));if(typeof p.seekTo==='function')p.seekTo(original,true);else v.currentTime=original;}catch{}
           }
-          if(session.wasPlaying&&!v.ended){if(v.paused)Promise.resolve(v.play()).catch(()=>{});}
+          if((session.wasPlaying||resumedDuringGesture)&&!v.ended){if(v.paused)Promise.resolve(v.play()).catch(()=>{});}
           else if(!v.paused)v.pause();
         }
         return released;

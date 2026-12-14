@@ -26,9 +26,10 @@ class PromotionTest(unittest.TestCase):
                    path=".github/workflows/ci.yml", head_branch="fix/example", head_sha=COMMIT,
                    head_repository={"full_name": REPO}, repository={"full_name": REPO})
         self.assertTrue(eligible(run, REPO, 5))
+        self.assertTrue(eligible(dict(run, head_branch="main"), REPO, 5))
         for key, value in [
             ("event", "pull_request"), ("status", "in_progress"), ("conclusion", "failure"),
-            ("workflow_id", 6), ("run_attempt", 0), ("path", ".github/workflows/other.yml"), ("head_branch", "main"),
+            ("workflow_id", 6), ("run_attempt", 0), ("path", ".github/workflows/other.yml"), ("head_branch", "unverified/example"),
             ("head_sha", "bad"), ("head_repository", {"full_name": "fork/ChapterBar"}),
             ("repository", {"full_name": "other/ChapterBar"}), ("head_repository", None),
         ]:

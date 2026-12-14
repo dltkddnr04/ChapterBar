@@ -26,7 +26,8 @@ int main(void){
     assert(tb_presentation_retry(true,false,false,2.61,3));
     assert(tb_presentation_retry(true,false,false,5.21,4));
     assert(tb_presentation_retry(true,false,false,5.21,5));
-    assert(!tb_presentation_retry(true,false,false,100,TB_PRESENTATION_RETRY_LIMIT));
+    assert(tb_presentation_retry(true,false,false,100,TB_PRESENTATION_RETRY_LIMIT));
+    assert(!tb_presentation_retry(true,false,false,1,TB_PRESENTATION_RETRY_LIMIT));
     assert(!tb_presentation_retry(true,true,false,.7,0));
     assert(!tb_presentation_retry(true,false,true,.7,0));
     puts("PASS: fullscreen/tab rearm and read-only route recovery");return 0;

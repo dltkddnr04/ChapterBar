@@ -29,6 +29,13 @@
 @property(strong) NSMutableDictionary<NSArray *,NSValue *> *modeMarquees;
 @property(strong) NSMutableSet<NSArray *> *modeMarqueeVisible;
 @property BOOL modeMarqueeAnimating;
+@property double modeWakeAt;
+@property(strong) NSTimer *modeWakeTimer;
+@property(copy) NSArray *wideGeometryChapters;
+@property(copy) NSData *wideGeometrySegments;
+@property(strong) NSBezierPath *wideGeometryMask,*wideGeometryBars;
+@property NSRect wideGeometryRect;
+@property double wideGeometryDuration;
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
 @property(copy) NSString *heatImageKey;
@@ -86,6 +93,7 @@
 - (void)persistTouchModel;
 - (void)resetTouchLearning;
 - (void)expireTouchLearning;
+- (void)observeTouch:(double)held;
 - (void)cancelInput;
 @end
 #endif

@@ -12,7 +12,7 @@ static id CBDecodeReply(NSString *text){
 @implementation Delegate (Session)
 - (void)invalidatePresentation {
     BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
-    self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.playbackRequest=nil;
+    self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.deferredOp=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.playbackRequest=nil;
     // Cancel input without dispatching a command to a departing document.
     self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);[self.timeline clearState];self.lastStateKey=nil;
     if(hadTarget)[self dismissModal];
@@ -27,7 +27,7 @@ static id CBDecodeReply(NSString *text){
         [self invalidatePresentation];
         if(!hadTarget)[self dismissModal];
         [self resetBridgeBackoff];
-        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.20);
+        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+CB_SPACE_SETTLE_SECONDS);
     });
 }
 - (void)acceptSafariState:(NSDictionary *)obj {
@@ -40,9 +40,14 @@ static id CBDecodeReply(NSString *text){
     BOOL sameRevision=[old[@"presentationRevision"] isEqual:obj[@"presentationRevision"]];
     if(tb_rearm_presentation(old!=nil,sameDocument,sameMode,sameRevision,self.targetUncertain)){
         NSLog(@"Safari presentation context changed: doc=%d mode=%d revision=%d",sameDocument,sameMode,sameRevision);
+        // An uncertain target may recover in the same document and revision.
+        // Preserve only an unsent intent in that exact context, never a command
+        // already handed to Safari or a gesture from a departed context.
+        BOOL preserveDeferred=self.deferredOp&&self.deferredPresentation==self.presentationEpoch&&sameDocument&&sameMode&&sameRevision&&self.targetUncertain;
         self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.playbackRequest=nil;self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);
+        if(preserveDeferred)self.deferredPresentation=self.presentationEpoch;else self.deferredOp=nil;
         [self dismissModal];[self.timeline clearPending];
-        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.12);
+        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+CB_PRESENTATION_REOPEN_SECONDS);
     }
     self.targetUncertainSince=0;
     if(self.playbackRequest&&self.playbackDelivered){
@@ -53,6 +58,15 @@ static id CBDecodeReply(NSString *text){
         }
     }
     [self.timeline acceptState:obj];self.targetState=cb_target_transition(self.targetState,CB_TARGET_ACCEPT);[self updatePlaybackButton];[self show];
+    // A not-yet-dispatched intent may survive a short backoff, but only if
+    // a fresh read verifies the exact original context. Never replay an AE.
+    if(self.deferredOp&&!self.busy){
+        NSString *op=self.deferredOp,*gesture=self.deferredGesture;double time=self.deferredTime;
+        BOOL same=self.deferredPresentation==self.presentationEpoch&&[self.deferredDocument isEqual:obj[@"documentToken"]]&&[self.deferredVideo isEqual:obj[@"id"]]&&[self.deferredRevision isEqual:obj[@"presentationRevision"]];
+        self.deferredOp=nil;
+        if(tb_deferred_intent_valid(CACurrentMediaTime(),self.deferredDeadline,same,YES)&&tb_session_can_send([self sessionPhase]))[self send:op time:time gesture:gesture];
+        else NSLog(@"Deferred input expired or target changed");
+    }
 }
 - (void)frontApplicationChanged:(NSNotification *)note {
     NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
@@ -66,7 +80,7 @@ static id CBDecodeReply(NSString *text){
             BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
             [self invalidatePresentation];
             if(!hadTarget)[self dismissModal];
-            self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.12);
+            self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+CB_PRESENTATION_REOPEN_SECONDS);
             NSLog(@"Safari activated: re-arm Touch Bar presentation");
         }
         [self resetBridgeBackoff];[self tick:nil];
@@ -180,7 +194,21 @@ static id CBDecodeReply(NSString *text){
     }
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
-    if(!tb_session_can_send([self sessionPhase]))return;
+    TBSessionPhase phase=[self sessionPhase];
+    if(!tb_session_can_send(phase)){
+        BOOL terminal=[op isEqual:@"seek"]||[op isEqual:@"scrubEnd"]||[op isEqual:@"scrubCancel"];
+        NSDictionary *state=self.timeline.state;
+        // Only a verified, still-current target may retain an unsent intent.
+        // Chapter-local scrub bounds must remain live, so do not defer those.
+        if(terminal&&(phase==TB_SESSION_BACKOFF||phase==TB_SESSION_UNCERTAIN)&&state[@"documentToken"]&&self.timeline.displayMode!=CB_MODE_CAROUSEL){
+            self.deferredOp=op;self.deferredGesture=gesture;self.deferredTime=t;
+            self.deferredDocument=state[@"documentToken"];self.deferredVideo=state[@"id"];self.deferredRevision=state[@"presentationRevision"];
+            self.deferredPresentation=self.presentationEpoch;self.deferredDeadline=CACurrentMediaTime()+5;
+            NSLog(@"Input deferred until target revalidation: %@",op);
+        }else if(terminal)NSLog(@"Input rejected while target unavailable: %@",op);
+        return;
+    }
+    if(![op isEqual:@"scrubPreview"])self.deferredOp=nil;
     NSString *videoID=self.timeline.state[@"id"],*documentToken=self.timeline.state[@"documentToken"];if(!videoID||!documentToken.length||!self.enabled||![self safariFront]||!isfinite(t))return;
     BOOL preview=[op isEqualToString:@"scrubPreview"], ending=[op isEqualToString:@"scrubEnd"], cancel=[op isEqualToString:@"scrubCancel"];
     BOOL seek=[op isEqualToString:@"seek"]||ending,toggle=[op isEqualToString:@"toggle"];
@@ -198,8 +226,11 @@ static id CBDecodeReply(NSString *text){
         self.lastPreviewAt=now;self.lastPreviewTarget=t;self.lastPreviewGesture=gesture;
     }
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
+    // A cancel from an older gesture must not invalidate a queued final seek.
+    if(cancel&&self.busy&&self.pendingCommand&&self.timeline.pendingSeek)return;
     NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;
     if(seek){self.timeline.seekState=CB_SEEK_QUEUED;self.timeline.pendingVideoID=videoID;self.timeline.pendingTime=t;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+5;self.timeline.needsDisplay=YES;}
+
     NSMutableArray *commandArgs=[NSMutableArray arrayWithArray:@[op,videoID,@(t),gesture?:@""]];
     // A carousel-local gesture has a narrower range than the media timeline.
     // Retain its bounds through scrubEnd, including the collapse animation.
@@ -273,11 +304,11 @@ static id CBDecodeReply(NSString *text){
                 // Keep the local drag alive so the verified release can use
                 // the media-clock fallback. Identity/ownership errors still cancel.
                 if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&![commandResult isEqualToString:@"ok"]&&![commandResult isEqualToString:@"scrub-ui-unavailable"]){NSLog(@"input cancel: preview result=%@",commandResult);[self.timeline cancelInput];}
-                if(next&&!self.targetUncertain&&CACurrentMediaTime()>=self.bridgeRetryAt)next();
-                else {if(next)[self.timeline clearPending];if(preview&&!failed&&reply&&[commandResult isEqual:@"ok"])[self.timeline sendScrubPreview];[self updatePlaybackButton];[self tick:nil];}
+                if(next&&!self.targetUncertain&&CACurrentMediaTime()>=self.bridgeRetryAt&&CACurrentMediaTime()<=self.pendingCommandDeadline)next();
+                else {if(next){NSLog(@"Unsent queued command cancelled: target changed, bridge unavailable or deadline expired");[self.timeline clearPending];}if(preview&&!failed&&reply&&[commandResult isEqual:@"ok"])[self.timeline sendScrubPreview];[self updatePlaybackButton];[self tick:nil];}
             });
         }});
     };
-    if(self.busy)self.pendingCommand=start;else start();
+    if(self.busy){self.pendingCommand=start;self.pendingCommandDeadline=CACurrentMediaTime()+5;}else start();
 }
 @end

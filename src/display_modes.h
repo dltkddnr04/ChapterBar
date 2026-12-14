@@ -70,7 +70,7 @@ typedef struct {double offset,last,holdUntil;bool atEnd,valid;} CBMarquee;
 static inline double cb_marquee_step(CBMarquee *m,double natural,double width,double now){
     double overflow=fmax(0,natural-width);
     if(width<=0||overflow<=.5||!isfinite(now)){*m=(CBMarquee){0};return 0;}
-    if(!m->valid||now<m->last||now-m->last>.5){
+    if(!m->valid||now<m->last||(now-m->last>.5&&m->last>=m->holdUntil&&!m->atEnd)){
         *m=(CBMarquee){.last=now,.holdUntil=now+CB_MARQUEE_DWELL,.valid=true};return 0;
     }
     double dt=fmax(0,now-fmax(m->last,m->holdUntil));
@@ -97,13 +97,13 @@ static inline bool cb_wide_fade_step(CBWideFade *f,bool same,double now){
     if(!f->valid){*f=(CBWideFade){.alpha=1,.last=now,.valid=true};return true;}
     double dt=fmax(0,now-f->last);f->last=now;
     if(f->phase==CB_WIDE_OUT){
-        f->alpha=fmax(0,f->alpha-dt/CB_FADE_OUT_SECONDS);
+        f->alpha=cb_fade_alpha_step(f->alpha,dt,false);
         if(same){f->phase=CB_WIDE_IN;return false;}
         if(f->alpha<=1e-9){f->alpha=0;f->phase=CB_WIDE_IN;return true;}
         return false;
     }
     if(f->phase==CB_WIDE_IN){
-        f->alpha=fmin(1,f->alpha+dt/CB_FADE_IN_SECONDS);
+        f->alpha=cb_fade_alpha_step(f->alpha,dt,true);
         if(f->alpha>=1-1e-9){f->alpha=1;f->phase=CB_WIDE_STABLE;}
     }
     if(!same)f->phase=CB_WIDE_OUT;
@@ -151,7 +151,7 @@ static inline long cb_card_at(const CBCardGeometry *cards,size_t n,double positi
 // Scale the margin down for very short chapters.
 static inline double cb_chapter_seek_limit(double start,double end,bool hasNext){
     if(end<=start||!hasNext)return end;
-    return fmax(start,fmin(nextafter(end,start),end-fmin(.25,(end-start)*.1)));
+    return fmax(start,fmin(nextafter(end,start),end-fmin(.05,(end-start)*.01)));
 }
 static inline double cb_chapter_seek(double x,double viewport,double start,double end,bool hasNext){
     if(!isfinite(x)||viewport<=0||end<=start)return start;

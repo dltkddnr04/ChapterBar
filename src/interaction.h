@@ -41,17 +41,17 @@ static inline double tb_scheduler_interval(TBSessionPhase phase,bool paused,bool
     if(phase==TB_SESSION_BACKGROUND||phase==TB_SESSION_DISABLED||phase==TB_SESSION_SETUP)return .25;
     if(phase==TB_SESSION_BACKOFF||phase==TB_SESSION_DISCOVERY)return .10;
     if(phase==TB_SESSION_IDLE&&paused&&!outstanding)return .05;
-    return 1.0/60.0;
+    return CB_ANIMATION_FRAME_INTERVAL;
 }
 static inline bool tb_session_can_send(TBSessionPhase phase){return phase==TB_SESSION_IDLE||phase==TB_SESSION_INTERACTIVE;}
 // Retry slowly after the initial activation window, without permanently
 // suppressing recovery after two missed requests or spinning the modal API.
 #define TB_PRESENTATION_RETRY_LIMIT 6u
 static inline double tb_presentation_retry_delay(unsigned attempts){
-    return .65*(1u<<(attempts>4?3:attempts>1?attempts-1:0));
+    return CB_PRESENTATION_RETRY_SECONDS*(1u<<(attempts>4?3:attempts>1?attempts-1:0));
 }
 static inline bool tb_presentation_retry(bool requested,bool attached,bool busy,double elapsed,unsigned attempts){
-    return requested&&!attached&&!busy&&attempts<TB_PRESENTATION_RETRY_LIMIT&&elapsed>=tb_presentation_retry_delay(attempts);
+    return requested&&!attached&&!busy&&elapsed>=tb_presentation_retry_delay(attempts);
 }
 // Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
 static inline double tb_bridge_backoff(unsigned int failures){
@@ -112,7 +112,9 @@ static inline double tb_display_time(double actual,double duration,double rate,d
     double delta=(!paused&&!seeking&&isfinite(rate)&&isfinite(elapsed))?tb_clamp(elapsed,0,1.5)*rate:0;
     return tb_clamp(actual+delta,0,duration);
 }
-static inline bool tb_seek_confirmed(double actual,double target,double elapsed,double rate,bool paused){double predicted=target+(paused?0:fmax(0,elapsed)*rate);return fabs(actual-target)<=0.8||fabs(actual-predicted)<=0.8;}
+static inline bool tb_seek_confirmed(double actual,double target,double elapsed,double rate,bool paused){double predicted=target+(paused?0:fmax(0,elapsed)*rate);return fabs(actual-target)<=CB_SEEK_CONFIRM_SECONDS||fabs(actual-predicted)<=CB_SEEK_CONFIRM_SECONDS;}
+// A deferred intent is never a replay of a possibly executed Apple Event.
+static inline bool tb_deferred_intent_valid(double now,double deadline,bool sameContext,bool verified){return isfinite(now)&&now<=deadline&&sameContext&&verified;}
 // Place the chapter first, without reserving space for the time label.
 typedef enum { TB_TIME_HIDDEN=0, TB_TIME_RIGHT, TB_TIME_LEFT } TBTimeSide;
 typedef struct { double titleX,titleWidth,timeX,timeWidth; TBTimeSide side; } TBOverlayLayout;
@@ -137,9 +139,9 @@ static inline bool tb_time_fade_step(TBTimeFade *f,TBTimeSide desired,double now
     // Time before a new request is not part of its animation.
     if(desired!=f->desired){f->desired=desired;dt=0;}
     if(f->side!=desired){
-        f->alpha=fmax(0,f->alpha-dt/CB_FADE_OUT_SECONDS);
+        f->alpha=cb_fade_alpha_step(f->alpha,dt,false);
         if(f->alpha<=1e-9){f->alpha=0;f->side=desired;}
-    }else if(desired!=TB_TIME_HIDDEN){f->alpha=fmin(1,f->alpha+dt/CB_FADE_IN_SECONDS);}
+    }else if(desired!=TB_TIME_HIDDEN){f->alpha=cb_fade_alpha_step(f->alpha,dt,true);}
     else f->alpha=0;
     return f->side!=desired||(f->side!=TB_TIME_HIDDEN&&f->alpha<1);
 }
@@ -176,10 +178,10 @@ static inline bool tb_chapter_step(TBChapterFade *f,TBChapterKey desired,double 
     double dt=fmax(0,now-f->last);f->last=now;
     // Complete the current exchange. Rapid seeks coalesce to the most recent desired key.
     if(f->phase==TB_CHAPTER_OUT){
-        f->alpha=fmax(0,f->alpha-dt/CB_FADE_OUT_SECONDS);
+        f->alpha=cb_fade_alpha_step(f->alpha,dt,false);
         if(f->alpha<=1e-9){TBChapterKey old=f->shown;f->shown=f->other;f->other=old;f->alpha=0;f->phase=TB_CHAPTER_IN;}
     }else if(f->phase==TB_CHAPTER_IN){
-        f->alpha=fmin(1,f->alpha+dt/CB_FADE_IN_SECONDS);
+        f->alpha=cb_fade_alpha_step(f->alpha,dt,true);
         if(f->alpha>=1-1e-9){f->alpha=1;f->phase=TB_CHAPTER_STABLE;}
     }
     if(f->phase==TB_CHAPTER_STABLE&&!tb_chapter_equal(f->shown,desired)){

@@ -40,6 +40,11 @@ int main(void){
  assert(tb_seek_confirmed(102,100,2,1,false));
  assert(tb_seek_confirmed(100,100,2,1,true));
  assert(!tb_seek_confirmed(103,100,2,1,true));
+ assert(!tb_seek_confirmed(100.5,100,0,1,true));
+ assert(tb_deferred_intent_valid(10,11,true,true));
+ assert(!tb_deferred_intent_valid(12,11,true,true));
+ assert(!tb_deferred_intent_valid(10,11,false,true));
+ assert(!tb_deferred_intent_valid(10,11,true,false));
  TBOverlayLayout o=tb_overlay_layout(3,513,100,80,62,6);
  assert(o.side==TB_TIME_RIGHT && o.timeX==454 && o.titleX==60);
  o=tb_overlay_layout(3,513,500,100,62,6);

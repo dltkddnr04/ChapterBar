@@ -64,6 +64,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.modeTrackRect=NSZeroRect;self.modeInputRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     self.wideRenderedLayout=(CBWideLayout){0};
     self.wideTitleFade=(CBWideFade){0};self.wideShownTitleKey=nil;
+    self.wideGeometryChapters=nil;self.wideGeometrySegments=nil;self.wideGeometryMask=nil;self.wideGeometryBars=nil;
     self.carouselChapters=nil;self.carouselGeometry=nil;self.carouselLength=0;self.carouselCachedWidth=0;
     self.carouselOffset=0;self.carouselActive=-1;self.carouselBrowseUntil=0;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;
@@ -72,10 +73,12 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
 }
 - (double)marqueeOffsetFor:(NSArray *)key natural:(double)natural width:(double)width now:(double)now {
     if(width<=0||natural-width<=.5){[self.modeMarquees removeObjectForKey:key];return 0;}
-    [self.modeMarqueeVisible addObject:key];self.modeMarqueeAnimating=YES;
+    [self.modeMarqueeVisible addObject:key];
     CBMarquee m={0};NSValue *saved=self.modeMarquees[key];
     if(saved)[saved getValue:&m size:sizeof(m)];
     double offset=cb_marquee_step(&m,natural,width,now);
+    if(m.holdUntil>now){if(self.modeWakeAt<=0||m.holdUntil<self.modeWakeAt)self.modeWakeAt=m.holdUntil;}
+    else self.modeMarqueeAnimating=YES;
     self.modeMarquees[key]=[NSValue valueWithBytes:&m objCType:@encode(CBMarquee)];
     return offset;
 }
@@ -138,11 +141,12 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
             cards[i]=(CBCardGeometry){x,width};x+=width+(i+1<cs.count?5:0);
         }
         self.carouselGeometry=geometry;self.carouselChapters=cs;self.carouselCachedWidth=viewport;self.carouselLength=x;
-        self.carouselBrowseUntil=0;
+        // Clamp the browsed offset to the rebuilt geometry without forcing
+        // the active chapter back to center before the user's dwell expires.
+        if(self.carouselBrowseUntil>now){CBModeMotion held=self.carouselMotion;cb_motion_target(&held,cb_carousel_offset(viewport,x,self.carouselOffset),now,0,true);self.carouselMotion=held;}
     }
     NSUInteger i=CBActive(cs,time);const CBCardGeometry *cards=self.carouselGeometry.bytes;
     double desired=cb_carousel_center(viewport,self.carouselLength,cards[i].left+cards[i].width*.5);
-    BOOL changed=self.carouselActive!=(NSInteger)i;
     if(self.carouselExpandedIndex>=0&&!self.carouselScrubbing&&!cb_motion_active(self.carouselExpandMotion,now)){self.carouselExpandedIndex=-1;self.carouselExpandMotion=(CBModeMotion){0};}
     self.carouselActive=(NSInteger)i;
     double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
@@ -154,7 +158,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(self.carouselLength<=viewport){
         self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,0,true);
     }else if(!self.carouselTracking&&self.carouselExpandedIndex<0){
-        if(rebuilt||changed||now>=self.carouselBrowseUntil){
+        if(now>=self.carouselBrowseUntil){
             self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,CB_CAROUSEL_SLIDE_SECONDS,rebuilt);
         }
     }
@@ -173,7 +177,8 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(self.carouselExpandedIndex>=0&&cb_motion_active(self.carouselExpandMotion,now))return NO;
     if(NSIsEmptyRect(self.carouselViewport)||self.carouselExpandedIndex>=0)[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
     if(!isfinite(x)||x<NSMinX(self.carouselViewport)||x>=NSMaxX(self.carouselViewport)||NSIsEmptyRect(self.carouselViewport)||!self.carouselGeometry.length||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue])return NO;
-    self.carouselTracking=YES;self.carouselMoved=NO;self.carouselOriginX=x;self.carouselOriginOffset=self.carouselOffset;
+    [self expireTouchLearning];self.inputBeganAt=now;
+    self.moved=NO;self.carouselTracking=YES;self.carouselMoved=NO;self.carouselOriginX=x;self.carouselOriginOffset=self.carouselOffset;
     self.carouselVideoID=self.state[@"id"];self.carouselDocumentToken=self.state[@"documentToken"];
     self.carouselPressedIndex=cb_card_at(self.carouselGeometry.bytes,self.carouselChapters.count,x-self.carouselOffset);
     CBModeMotion m=self.carouselMotion;cb_motion_target(&m,self.carouselOffset,now,0,true);self.carouselMotion=m;
@@ -216,6 +221,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     double now=CACurrentMediaTime();
     if(!self.carouselMoved&&!self.carouselScrubbing)[self activateCarouselHoldAt:now];
     if(self.carouselScrubbing){
+        if(fabs(x-self.carouselOriginX)>=5)self.carouselMoved=YES;
         self.dragTime=cb_chapter_seek(x,NSWidth(self.carouselViewport),self.carouselScrubStart,self.carouselScrubEnd,self.carouselExpandedIndex+1<(NSInteger)self.carouselChapters.count);
         self.needsDisplay=YES;[self sendScrubPreview];return;
     }
@@ -239,6 +245,9 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselPressedIndex=-1;
     self.carouselVideoID=nil;self.carouselDocumentToken=nil;
     double now=CACurrentMediaTime();
+    // Learn from real stationary contact durations, not the classifier's
+    // tap/hold decision. Do not train on scrolling or scrub movement.
+    if(self.touchIdentity&&same&&pressed>=0&&!moved){BOOL prior=self.moved;self.moved=NO;[self observeTouch:now-self.inputBeganAt];self.moved=prior;}
     if(precise){
         double target=self.dragTime;NSString *gesture=self.scrubGesture?:NSUUID.UUID.UUIDString;
         self.carouselScrubbing=NO;self.dragging=NO;self.moved=NO;self.scrubGesture=nil;self.dragVideoID=nil;
@@ -274,16 +283,28 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     [NSGraphicsContext saveGraphicsState];NSRectClip(track);
     double x=NSMinX(track)+tb_axis_left(),span=tb_axis_span(NSWidth(track)),y=11,playhead=x+span*time/d;
     NSArray *cs=CBModeChapters(self.state);
-    NSBezierPath *heatMask=[NSBezierPath bezierPath],*bars=[NSBezierPath bezierPath],*fill=[NSBezierPath bezierPath];
+    if(!self.wideGeometrySegments||!NSEqualRects(self.wideGeometryRect,track)||self.wideGeometryDuration!=d||![self.wideGeometryChapters isEqualToArray:cs]){
+        NSMutableData *data=[NSMutableData dataWithLength:cs.count*sizeof(TBSegment)];
+        TBSegment *segments=data.mutableBytes;
+        NSBezierPath *mask=[NSBezierPath bezierPath],*bars=[NSBezierPath bezierPath];
+        for(NSUInteger i=0;i<cs.count;i++){
+            double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
+            double prev=i?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
+            TBSegment seg=tb_segment(x,span,d,a,b,prev,next);segments[i]=seg;
+            if(seg.width<=0)continue;
+            [mask appendBezierPathWithRect:CBModeRect(seg.left,y+7,seg.width,11)];
+            [bars appendBezierPathWithRoundedRect:CBModeRect(seg.left,y,seg.width,5) xRadius:2 yRadius:2];
+        }
+        self.wideGeometrySegments=data;self.wideGeometryMask=mask;self.wideGeometryBars=bars;
+        self.wideGeometryRect=track;self.wideGeometryDuration=d;self.wideGeometryChapters=cs;
+    }
+    const TBSegment *segments=self.wideGeometrySegments.bytes;
+    NSBezierPath *heatMask=self.wideGeometryMask,*bars=self.wideGeometryBars,*fill=[NSBezierPath bezierPath];
     NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.alignment=NSTextAlignmentCenter;style.lineBreakMode=NSLineBreakByTruncatingTail;
     NSDictionary *small=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1],NSParagraphStyleAttributeName:style};
     for(NSUInteger i=0;i<cs.count;i++){
-        double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        double prev=i?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
-        TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
+        TBSegment seg=segments[i];
         if(seg.width<=0)continue;
-        [heatMask appendBezierPathWithRect:CBModeRect(seg.left,y+7,seg.width,11)];
-        [bars appendBezierPathWithRoundedRect:CBModeRect(seg.left,y,seg.width,5) xRadius:2 yRadius:2];
         double filled=tb_segment_fill(seg,playhead);
         if(filled>0)[fill appendBezierPathWithRoundedRect:CBModeRect(seg.left,y,filled,5) xRadius:2 yRadius:2];
         if(seg.width>8){NSString *label=CBCardTitle(cs,i,NO);[label drawInRect:CBModeRect(seg.left,0,seg.width,10) withAttributes:small];}
@@ -376,7 +397,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     [self updateAlternateLayoutAt:now time:t];
     if(!self.modeMarquees)self.modeMarquees=[NSMutableDictionary dictionary];
     if(!self.modeMarqueeVisible)self.modeMarqueeVisible=[NSMutableSet set];
-    [self.modeMarqueeVisible removeAllObjects];self.modeMarqueeAnimating=NO;
+    [self.modeMarqueeVisible removeAllObjects];self.modeMarqueeAnimating=NO;self.modeWakeAt=0;
     if(self.displayMode==CB_MODE_WIDE)[self drawWideAt:t duration:d now:now];else [self drawCarouselAt:t duration:d now:now];
     // Reset a title after it leaves the screen, and bound retained state to
     // visible cards. Both color passes use the exact same sampled offset.
@@ -385,7 +406,17 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     double cw=fmin(w,self.modeClockWidth);
     CBModeDrawText(clock,CBModeRect(w-cw,0,cw,h),CBModeClock(),YES,NO,cw,0);
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
-    BOOL animate=self.displayMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||self.carouselBrowseUntil>now||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now));
-    [self updateTimeFadeTimer:advancing||animate||self.dragging||self.modeMarqueeAnimating];
+    BOOL animate=self.displayMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now));
+    BOOL continuous=advancing||animate||self.dragging||self.modeMarqueeAnimating;
+    if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
+    [self updateTimeFadeTimer:continuous];
+    [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;
+    if(!continuous&&self.window&&self.modeWakeAt>now){
+        __weak Timeline *weakSelf=self;
+        self.modeWakeTimer=[NSTimer timerWithTimeInterval:fmax(.001,self.modeWakeAt-now) repeats:NO block:^(NSTimer *timer){
+            Timeline *view=weakSelf;if(view.modeWakeTimer!=timer)return;view.modeWakeTimer=nil;view.needsDisplay=YES;
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:self.modeWakeTimer forMode:NSRunLoopCommonModes];
+    }
 }
 @end

@@ -53,7 +53,7 @@ static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expecte
 // ordinary routes address only the current tab of Safari's front window.
 static NSInteger cbFullscreenWindow=0,cbFullscreenTab=0;
 static BOOL cbFullscreenUnfocused=NO;
-static double cbLastEmptyDiscovery=0;
+static double cbLastEmptyDiscovery=0,cbLastFullscreenAudit=0;
 NSString *const cbRouteMiss=@"__chapterbar_route_miss__";
 static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,BOOL residentReader){
     if(!routeDocument.length||(fullscreen&&(cbFullscreenWindow<=0||cbFullscreenTab<=0)))return cbRouteMiss;
@@ -83,7 +83,14 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
 }
 NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS) {
     double started=NSProcessInfo.processInfo.systemUptime;
-    if(routeDocument.length){
+    // A selected-tab fast path cannot prove that a separate fullscreen Space
+    // is not now active. Re-audit periodically on reads and before a command
+    // if the native window server reports a fullscreen Safari surface.
+    BOOL audit=NO;
+    if(routeDocument.length&&!fullscreen&&(expectedDocument||started-cbLastFullscreenAudit>=.8)){
+        cbLastFullscreenAudit=started;audit=CBOnscreenSafariFullscreen();
+    }
+    if(routeDocument.length&&!audit){
         BOOL directFailed=NO;
         NSString *result=evalDirectJS(fastJS?:bootstrap(),&directFailed,expectedDocument,routeDocument,fullscreen,fastJS!=nil);
         // Read-only recovery may rediscover after any transport failure.

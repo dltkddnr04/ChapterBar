@@ -96,7 +96,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     return self;
 }
 - (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
-- (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil; }
+- (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;[self.modeWakeTimer invalidate];self.modeWakeTimer=nil; }
 - (void)updateTimeFadeTimer:(BOOL)needed {
     if(!needed||!self.window){[self stopTimeFadeTimer];return;}
     if(self.timeFadeTimer)return;
@@ -138,7 +138,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         else [stable removeObjectForKey:@"metadataToken"];
         obj=stable;
     }else if(!contact&&[oldState[@"chapters"] count]!=[obj[@"chapters"] count]){
-        [self resetChapterFade];[self resetModeLayout];
+        // The geometry cache rebuilds on demand. Keep the alternate mode's
+        // animation and browse position rather than simulating a new video.
+        [self resetChapterFade];
     }
     if(browserActive){
         if(self.dragging||self.carouselTracking)NSLog(@"input cancel: trusted browser scrub");

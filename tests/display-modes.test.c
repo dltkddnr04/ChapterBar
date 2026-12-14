@@ -62,6 +62,8 @@ int main(void){
     for(int i=45;i<=56;i++)assert(cb_marquee_step(&shortText,175,100,i*.25)<1e-8);
     assert(fabs(cb_marquee_step(&shortText,175,100,14.25)-3.75)<1e-8);
     assert(cb_marquee_step(&shortText,150,200,14.5)==0&&!shortText.valid);
+    CBMarquee sleeping={0};assert(cb_marquee_step(&sleeping,175,100,0)==0);
+    assert(cb_marquee_step(&sleeping,175,100,3)==0);assert(fabs(cb_marquee_step(&sleeping,175,100,3.1)-1.5)<1e-8);
     // Different overflow lengths still produce the same point velocity.
     CBMarquee loop={0};double prev=0;int jumps=0;
     for(int i=0;i<=3600;i++){
@@ -96,8 +98,8 @@ int main(void){
     puts("PASS: carousel edge fades follow actual overflow, vanish at boundaries and ramp continuously");
     assert(cb_chapter_seek(0,400,10,100,true)==10);
     assert(cb_chapter_seek(200,400,10,100,true)==55);
-    assert(cb_chapter_seek(400,400,10,100,true)==99.75);
-    assert(cb_chapter_seek(-5,400,10,100,true)==10&&cb_chapter_seek(405,400,10,100,true)==99.75);
+    assert(cb_chapter_seek(400,400,10,100,true)==99.95);
+    assert(cb_chapter_seek(-5,400,10,100,true)==10&&cb_chapter_seek(405,400,10,100,true)==99.95);
     assert(cb_chapter_seek(400,400,10,100,false)==100);
     assert(cb_chapter_seek(NAN,400,10,100,true)==10&&cb_chapter_seek(10,0,10,100,true)==10);
     for(int k=1;k<10000;k++){

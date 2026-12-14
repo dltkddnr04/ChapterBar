@@ -40,6 +40,11 @@
 @property double reopenNotBefore, bridgeRetryAt;
 @property unsigned int bridgeFailures;
 @property(copy) dispatch_block_t pendingCommand;
+@property double pendingCommandDeadline;
+@property(copy) NSString *deferredOp,*deferredGesture,*deferredDocument,*deferredVideo;
+@property(strong) NSNumber *deferredRevision;
+@property double deferredTime,deferredDeadline;
+@property NSUInteger deferredPresentation;
 @property(copy) NSString *lastStateKey;
 @property(strong) dispatch_queue_t queue;
 - (BOOL)safariFront;

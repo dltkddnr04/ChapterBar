@@ -22,7 +22,7 @@ def eligible(run, repository, workflow_id):
         and type(run.get("run_attempt")) is int and run["run_attempt"] >= 1
         and (run.get("head_repository") or {}).get("full_name") == repository
         and (run.get("repository") or {}).get("full_name") == repository
-        and str(run.get("head_branch") or "").startswith("fix/")
+        and (run.get("head_branch") == "main" or str(run.get("head_branch") or "").startswith("fix/"))
         and re.fullmatch(r"[0-9a-f]{40}", run.get("head_sha") or "") is not None
     )
 

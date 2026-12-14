@@ -100,7 +100,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     NSString *label=[NSString stringWithFormat:@"%@ — %@",[self versionLabel],self.enabled?@"On":@"Off"];
     button.title=@"";button.imagePosition=NSImageOnly;
     button.image=chapterBarStatusImage(self.enabled);
-    button.toolTip=label;button.accessibilityLabel=label;
+    button.toolTip=nil;button.accessibilityLabel=label;
     [self updateStatusMenu];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
@@ -205,7 +205,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
     if(showTray){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];if(CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"addSystemTrayItem:"),@[self.tray]))CBTrayPresence(trayID,YES);else self.tray=nil;}
     else CBTrayPresence(trayID,NO);
-    self.timer=[NSTimer timerWithTimeInterval:(1.0/60.0) target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    self.timer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(activeSpaceChanged:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
@@ -217,9 +217,24 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         NSString *stage=[args[readyIndex+1] stringByStandardizingPath],*parent=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent;
         struct stat st={0};
         if([stage.stringByDeletingLastPathComponent isEqualToString:parent]&&([stage.lastPathComponent hasPrefix:@".chapterbar-update."]||[stage.lastPathComponent hasPrefix:@".chapterbar-install."])&&lstat(stage.fileSystemRepresentation,&st)==0&&S_ISDIR(st.st_mode)&&st.st_uid==getuid()){
-            NSString *marker=[stage stringByAppendingPathComponent:@"ready"];
-            int fd=open(marker.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
-            if(fd>=0){NSString *ready=[NSString stringWithFormat:@"%@\n%d",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],getpid()];const char *value=ready.UTF8String;if(value)write(fd,value,strlen(value));close(fd);}
+            // Prove the initialized app can service the main run loop, not
+            // merely that launch reached this line. Safari need not be running.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                struct stat receiptDir={0};
+                if(lstat(stage.fileSystemRepresentation,&receiptDir)!=0||!S_ISDIR(receiptDir.st_mode)||receiptDir.st_uid!=getuid()||receiptDir.st_ino!=st.st_ino||receiptDir.st_dev!=st.st_dev)return;
+                if(!self.timer.isValid||!self.timeline||!self.bar||!self.status.button||!self.playButton||!self.queue||
+                   !self.stateJS.length||!self.sessionJS.length||!self.scrubJS.length||!self.combinedJS.length||!recoveryScript.length){
+                    NSLog(@"Startup health check failed; update receipt withheld");return;
+                }
+                NSString *marker=[stage stringByAppendingPathComponent:@"ready"];
+                int fd=open(marker.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+                if(fd>=0){
+                    NSString *ready=[NSString stringWithFormat:@"%@\n%d",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],getpid()];
+                    const char *value=ready.UTF8String;size_t n=value?strlen(value):0;
+                    BOOL ok=n&&write(fd,value,n)==(ssize_t)n&&fsync(fd)==0;close(fd);
+                    if(!ok)unlink(marker.fileSystemRepresentation);
+                }
+            });
         }
     }
 }
@@ -229,7 +244,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     double now=CACurrentMediaTime();
     if(now<self.reopenNotBefore)return;
     if(tb_presentation_retry(self.presented,self.panelAttached,self.busy||self.timeline.dragging||self.timeline.carouselTracking,now-self.lastShowAt,self.presentationRetries)){
-        self.presentationRetries++;NSLog(@"Touch Bar presentation retry %u (panel unattached)",self.presentationRetries);[self dismissModal];self.reopenNotBefore=now+.12;return;
+        if(self.presentationRetries<TB_PRESENTATION_RETRY_LIMIT)self.presentationRetries++;NSLog(@"Touch Bar presentation retry %u (panel unattached)",self.presentationRetries);[self dismissModal];self.reopenNotBefore=now+CB_PRESENTATION_REOPEN_SECONDS;return;
     }
     if(self.presented)return;self.lastShowAt=now;
     NSArray *args=NSProcessInfo.processInfo.arguments;

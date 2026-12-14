@@ -1,5 +1,7 @@
 #ifndef CB_ANIMATION_H
 #define CB_ANIMATION_H
+#include <math.h>
+#include <stdbool.h>
 // Central UI motion policy. All durations are in seconds, speed in pt/s.
 // Keep distinct movement roles, but share the opacity timing across modes.
 #define CB_FADE_OUT_SECONDS 0.200
@@ -13,4 +15,13 @@
 #define CB_CLOCK_PREFLIGHT_SECONDS 0.300
 #define CB_CLOCK_WARMUP_SECONDS 0.50
 #define CB_ANIMATION_FRAME_INTERVAL (1.0/60.0)
+#define CB_PRESENTATION_REOPEN_SECONDS .12
+#define CB_SPACE_SETTLE_SECONDS .20
+#define CB_PRESENTATION_RETRY_SECONDS .65
+#define CB_SEEK_CONFIRM_SECONDS .25
+// Shared opacity integrator; callers own their mode-specific label snapshots.
+static inline double cb_fade_alpha_step(double alpha,double elapsed,bool fadeIn){
+    double dt=fmax(0,elapsed);
+    return fadeIn?fmin(1,alpha+dt/CB_FADE_IN_SECONDS):fmax(0,alpha-dt/CB_FADE_OUT_SECONDS);
+}
 #endif

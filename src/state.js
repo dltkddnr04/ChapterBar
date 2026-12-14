@@ -201,7 +201,10 @@
   const heatNow=Date.now(),heatAge=heatNow-(window.__chapterBarHeatCheckedAt??-Infinity);
   if(fast&&snapshot?.id===id&&snapshot.duration===v.duration&&heatAge>=0&&heatAge<2000){
     const diagnostic=snapshot.diagnostics||{};
-    const result={...snapshot,...live,diagnostics:{activeIndex:diagnostic.activeIndex,activeTitle:diagnostic.activeTitle,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration}};
+    const chapters=snapshot.chapters||[];let index=chapters.length?0:null;
+    if(index!==null)while(index+1<chapters.length&&chapters[index+1].start<=live.time)index++;
+    const title=index===null?null:chapters[index].title||null;
+    const result={...snapshot,...live,diagnostics:{activeIndex:index,activeTitle:title,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration}};
     if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;
     if(result.metadataToken&&result.metadataToken===knownMetadataToken)delete result.chapters;
     return JSON.stringify(result);
@@ -322,10 +325,14 @@
   // A hidden/rebuilding controls DOM may temporarily expose no chapter data.
   // Keep previously validated metadata for the same video only when there is
   // no conflicting geometry or competing current metadata.
-  if(!chosen&&!candidates.length&&previous?.id===id&&previous.duration===v.duration&&valid(previous.chapters)&&geometryMatches(previous.chapters)){
-    chosen={chapters:previous.chapters,source:previous.source,key:previous.key};
+  // A conflicting candidate is not automatically better than a previously
+  // verified set. Preserve it briefly only when current geometry agrees or
+  // there is no geometry and the current label does not contradict it.
+  const previousAge=Date.now()-(previous?.verifiedAt??-Infinity);
+  if(!chosen&&previous?.id===id&&previous.duration===v.duration&&valid(previous.chapters)&&geometryMatches(previous.chapters)&&(!candidates.length||(previousAge>=0&&previousAge<15000&&(dom||titleMatches(previous.chapters))))){
+    chosen={chapters:previous.chapters,source:previous.source,key:previous.key,retained:true};
   }
-  if(chosen)window.__touchBarVerifiedChapters={id,duration:v.duration,signature:signature(chosen.chapters),chapters:chosen.chapters,source:chosen.source,key:chosen.key};
+  if(chosen&&!chosen.retained)window.__touchBarVerifiedChapters={id,duration:v.duration,signature:signature(chosen.chapters),chapters:chosen.chapters,source:chosen.source,key:chosen.key,verifiedAt:Date.now()};
   let chapters=chosen?.chapters||[],source=chosen?.source||'none',approximate=false;
   // If no trustworthy metadata matches, reproduce the visible geometry without inventing titles.
   // All unknown titles remain blank. Never import unrelated key moments or description timestamps.
@@ -350,6 +357,8 @@
   // Render the actual SVG path(s) using the browser's own Path2D engine.
   // Do not estimate the outline with bins, normalize intensities or substitute
   // server heat markers: these can differ from the displayed Bézier curve.
+  const HEAT_CACHE_MAX_AGE=5*60*1000;
+  const heatCacheFresh=entry=>!!entry&&Number.isFinite(entry.verifiedAt)&&heatNow>=entry.verifiedAt&&heatNow-entry.verifiedAt<=HEAT_CACHE_MAX_AGE;
   function svgHeat(){
     const paths=[...(p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[])];
     const groups=new Map();
@@ -375,7 +384,7 @@
         if(segments.every(Boolean)&&chapters.length===segments.length){
           const starts=chapters.map(c=>c.start/v.duration).concat(1);
           const key=JSON.stringify([identity,starts]);
-          if(cached?.key===key)return cached.heat;
+          if(cached?.key===key){cached.verifiedAt=heatNow;return cached.heat;}
           const canvas=document.createElement('canvas');canvas.width=2400;canvas.height=100;
           const ctx=canvas.getContext('2d');if(!ctx)return null;
           ctx.fillStyle='#858585';
@@ -387,9 +396,13 @@
             ctx.transform(width/bw,0,0,canvas.height/bh,left-bx*width/bw,-by*canvas.height/bh);
             ctx.fill(new Path2D(d),'nonzero');ctx.restore();
           }
+          // Validate aggregate alpha coverage just as for the full-video SVG.
+          const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+          let columns=0;for(let x=0;x<canvas.width;x++){for(let y=0;y<canvas.height;y++){if(pixels[(y*canvas.width+x)*4+3]>0){columns++;break;}}}
+          if(columns<canvas.width*.5)return null;
           const png=canvas.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))return null;
           const heat={source:'player-svg-raster',image:png.slice(22),count:segments.length,geometry:{mode:'chapter-local',count:segments.length,starts,approximate}};
-          window.__touchBarHeatCache={key,identity,heat};return heat;
+          window.__touchBarHeatCache={key,identity,heat,verifiedAt:heatNow};return heat;
         }
         diag.heatCalibration={mode:'chapter-local',segments:segments.length,valid:segments.filter(Boolean).length,chapters:chapters.length};
         return null; // Never stretch one chapter across the whole video.
@@ -412,7 +425,7 @@
         const cached=window.__touchBarHeatCache;
         if(!screen){
           diag.heatCalibration={svgRect:!!validRect(rect),axis:!!axis,ctm:!!selected.every(o=>o.path.getScreenCTM?.())};
-          if(cached?.identity===identity&&cached.heat.geometry.mode==='screen-ctm')return cached.heat;
+          if(heatCacheFresh(cached)&&cached.identity===identity&&cached.heat.geometry.mode==='screen-ctm')return cached.heat;
           continue;
         }
         const root=svg.getCTM?.();
@@ -424,11 +437,15 @@
         });
         const geometry={mode:'screen-ctm',left:axis.left,top:rect.top,width:axis.width,height:rect.height,svgLeft:rect.left,svgWidth:rect.width};
         // If the overlay is temporarily hidden, retain the last screen-calibrated raster for this video.
-        const key=JSON.stringify([identity,geometry,shapes]);
-        if(cached?.key===key)return cached.heat;
+        // Absolute screen translation is immaterial to the calibrated raster.
+        // Express path matrices and clipping in normalized progress coordinates.
+        const sx=1200/geometry.width,sy=100/geometry.height;
+        const round=n=>Math.round(n*1e8)/1e8;
+        const normalized=shapes.map(o=>({d:o.d,rule:o.rule,m:[o.m[0]*sx,o.m[1]*sy,o.m[2]*sx,o.m[3]*sy,(o.m[4]-geometry.left)*sx,(o.m[5]-geometry.top)*sy].map(round)}));
+        const key=JSON.stringify([identity,round((rect.left-geometry.left)*sx),round(rect.width*sx),normalized]);
+        if(cached?.key===key){cached.verifiedAt=heatNow;return cached.heat;}
         const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=100;
         const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)continue;
-        const sx=canvas.width/geometry.width,sy=canvas.height/geometry.height;
         ctx.setTransform(sx,0,0,sy,-geometry.left*sx,-geometry.top*sy);
         // Clip to the actual SVG viewport when it is narrower than the progress axis.
         if(screen){ctx.beginPath();ctx.rect(rect.left,rect.top,rect.width,rect.height);ctx.clip();}
@@ -440,7 +457,7 @@
         if(columns<canvas.width*.50)continue;
         const png=canvas.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))continue;
         const heat={source:'player-svg-raster',image:png.slice(22),count:shapes.length,geometry};
-        window.__touchBarHeatCache={key,identity,heat};return heat;
+        window.__touchBarHeatCache={key,identity,heat,verifiedAt:heatNow};return heat;
       }catch(e){diag.heatError=String(e);}
     }
     return null;
@@ -457,7 +474,7 @@
     let identity=null;try{identity=JSON.parse(entry?.identity||'null');}catch{}
     const sameVideo=Array.isArray(identity)&&identity[0]===id&&identity[1]===v.duration;
     const geometry=cached?.geometry;
-    if(sameVideo&&cached.image&&(geometry?.mode==='screen-ctm'||(geometry?.mode==='chapter-local'&&JSON.stringify(geometry.starts)===JSON.stringify(starts)&&geometry.approximate===approximate))){
+    if(sameVideo&&heatCacheFresh(entry)&&cached.image&&(geometry?.mode==='screen-ctm'||(geometry?.mode==='chapter-local'&&JSON.stringify(geometry.starts)===JSON.stringify(starts)&&geometry.approximate===approximate))){
       heat=cached;diag.heatRetained=true;
     }
   }
