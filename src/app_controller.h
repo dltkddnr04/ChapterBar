@@ -22,7 +22,8 @@
 @property double playbackDeadline;
 @property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
-@property(strong) NSString *stateJS,*scrubJS,*combinedJS;
+@property(strong) NSString *stateJS,*scrubJS,*combinedJS,*sessionJS;
+@property(copy) NSString *bridgeOwner;
 @property double lastPollAt,lastFullPollAt,targetUncertainSince;
 @property double lastPreviewAt,lastPreviewTarget;
 @property(copy) NSString *lastPreviewGesture;

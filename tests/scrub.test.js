@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const cmd=fs.readFileSync(require('node:path').join(__dirname,'../src/scrub.js'),'utf8');
 const state=fs.readFileSync(require('node:path').join(__dirname,'../src/state.js'),'utf8');
+const session=fs.readFileSync(require('node:path').join(__dirname,'../src/session.js'),'utf8');
 function eventTarget(obj={}){
   const events=new Map();
   return Object.assign(obj,{addEventListener(k,fn){if(!events.has(k))events.set(k,new Set());events.get(k).add(fn);},removeEventListener(k,fn){events.get(k)?.delete(fn);},emit(k,e={}){for(const fn of [...(events.get(k)||[])])fn({...e,type:k});}});
@@ -25,7 +26,8 @@ function setup(paused=false,ignoreEvents=false){
   const poll=(fast=false)=>JSON.parse(vm.runInContext(state.replace('/*CHAPTERBAR_FAST*/ false',String(fast)),ctx));
   const send=(op,t=0,g='g',bounds=null)=>execute(op,'abc',t,g,bounds);
   const event=(x,extra={})=>({button:0,buttons:1,isPrimary:true,isTrusted:true,pointerId:1,pointerType:'mouse',clientX:x,target:{closest:()=>bar},...extra});
-  return {v,get p(){return p;},window,document,location,send,poll,event,seeks,events,timers,scans:()=>scans,setSlider(t){sliderValue=t;},setTip(t){tipValue=t;},advance(ms){now+=ms;},replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
+  const claim=vm.runInContext(session,ctx);
+  return {v,get p(){return p;},window,document,location,send,poll,claim,event,seeks,events,timers,scans:()=>scans,setSlider(t){sliderValue=t;},setTip(t){tipValue=t;},advance(ms){now+=ms;},replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
 }
 let a=setup();a.poll();
 assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.v.paused,true);
@@ -142,3 +144,53 @@ console.log('PASS: missing/replaced UI fallback, no preview media writes and no 
   x.v.play=()=>{x.v.paused=false;return Promise.resolve();};assert.equal(x.send('toggle',0,'play-2'),'ok');await new Promise(resolve=>setImmediate(resolve));assert.equal(x.poll(true).playback.status,'delivered');assert.equal(x.poll(true).paused,false);
   console.log('PASS: scrub cancellation, replaced player cleanup and asynchronous playback receipts');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+ // Native restarts must dispose old closures and cancel an abandoned gesture.
+{
+  const r=setup();
+  assert.equal(r.claim('process-A'),true);
+  r.poll();const browser=r.window.__chapterBarBrowserScrubV1;
+  const revision=r.window.__chapterBarPresentationV1;
+  r.window.__chapterBarDocumentToken='document';
+  assert.equal(r.send('scrubPreview',120),'ok');
+  const native=r.window.__chapterBarNativeScrubV1;
+  r.claim('process-A');
+  assert.equal(r.window.__chapterBarNativeScrubV1,native);
+  assert.equal(r.window.__chapterBarBrowserScrubV1,browser);
+  assert.equal(r.timers.size,1);
+  r.claim('process-B');
+  assert.equal(r.window.__chapterBarNativeScrubV1,undefined);
+  assert.equal(r.window.__chapterBarBrowserScrubV1,undefined);
+  assert.equal(r.window.__chapterBarStateSnapshot,undefined);
+  assert.equal(r.window.__chapterBarDocumentToken,'document');
+  assert.equal(r.timers.size,0);
+  assert.equal(r.v.currentTime,42);
+  assert.equal(r.v.paused,false);
+  r.poll();assert.notEqual(r.window.__chapterBarBrowserScrubV1,browser);
+  assert.notEqual(r.window.__chapterBarPresentationV1,revision);
+  const oldRevision=revision.value;
+  r.document.emit('fullscreenchange');
+  assert.equal(revision.value,oldRevision);
+  assert.equal(r.window.__chapterBarPresentationV1.value,1);
+  r.window.emit('pointerdown',r.event(400));
+  assert.equal(r.poll(true).scrubbing,true);
+  assert.equal(browser.active,false);
+  r.claim('process-C');r.poll();
+  assert.equal(r.poll(true).scrubbing,false);
+  r.window.emit('pointerdown',r.event(400));
+  assert.equal(r.poll(true).scrubTime,150);
+  r.window.emit('pointerup',r.event(400));
+  assert.equal(r.poll(true).scrubbing,false);
+  assert.equal(r.send('scrubPreview',70,'new'),'ok');
+  assert.equal(r.send('scrubEnd',100,'new'),'ok');
+  assert.equal(r.v.currentTime,100);
+}
+{
+  const r=setup();let released=null;
+  const legacyRevision={value:3};
+  r.window.__chapterBarPresentationV1=legacyRevision;
+  r.window.__chapterBarNativeScrubV1={release:mode=>{released=mode;}};
+  r.claim('migration');assert.equal(released,false);
+  r.poll();assert.equal(r.window.__chapterBarPresentationV1,legacyRevision);
+}
+console.log('PASS: native process generation isolation, abandoned gesture cleanup, listener disposal, migration and bidirectional recovery');

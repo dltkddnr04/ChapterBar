@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+node --check src/session.js
 node --check src/state.js
 node tests/state.test.js
 node --check src/scrub.js

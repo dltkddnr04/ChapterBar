@@ -17,12 +17,15 @@
     const revision={value:0};
     const changed=()=>{revision.value++;};
     window.__chapterBarPresentationV1=revision;
+    const events=['visibilitychange','fullscreenchange','webkitfullscreenchange','webkitbeginfullscreen','webkitendfullscreen'];
     if(typeof document.addEventListener==='function'){
-      document.addEventListener('visibilitychange',changed,true);
-      for(const event of ['fullscreenchange','webkitfullscreenchange','webkitbeginfullscreen','webkitendfullscreen'])
-        document.addEventListener(event,changed,true);
+      for(const event of events)document.addEventListener(event,changed,true);
     }
     if(typeof window.addEventListener==='function')window.addEventListener('pageshow',changed,true);
+    revision.dispose=()=>{
+      for(const event of events)document.removeEventListener?.(event,changed,true);
+      window.removeEventListener?.('pageshow',changed,true);
+    };
   }
   // A previous video's cached paths/titles must not survive a confirmed SPA switch.
   const session=window.__touchBarVideoSession;

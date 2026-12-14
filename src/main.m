@@ -110,10 +110,13 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.instanceFD=open([[dir stringByAppendingPathComponent:@"instance.lock"] fileSystemRepresentation],O_CREAT|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600);
     if(self.instanceFD<0||flock(self.instanceFD,LOCK_EX|LOCK_NB)!=0){if(self.instanceFD>=0)close(self.instanceFD);self.instanceFD=-1;[NSApp terminate:nil];return;}
     self.queue=dispatch_queue_create("local.touchbarchapters.safari",DISPATCH_QUEUE_SERIAL);
+    self.bridgeOwner=NSUUID.UUID.UUIDString;
+    self.sessionJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"session" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    NSLog(@"bridge startup generation=%@ build=%@ pid=%d",self.bridgeOwner,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],getpid());
     self.stateJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"state" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.combinedJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"combined" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
-    if(!self.stateJS.length||!self.scrubJS.length||!self.combinedJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
+    if(!self.stateJS.length||!self.scrubJS.length||!self.combinedJS.length||!self.sessionJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
     self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     self.timeline.displayMode=cb_display_mode([NSUserDefaults.standardUserDefaults integerForKey:@"displayModeV1"]);
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
