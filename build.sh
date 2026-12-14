@@ -23,7 +23,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 PLIST
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-xcrun swift tools/render-icon.swift assets/chapterbar-icon.svg "$tmp/ChapterBar.iconset"
+xcrun swift tools/render-icon.swift assets/chapterbar-heatmap.svg "$tmp/ChapterBar.iconset"
 iconutil -c icns "$tmp/ChapterBar.iconset" -o "$app/Contents/Resources/ChapterBar.icns"
 test -s "$app/Contents/Resources/ChapterBar.icns"
 for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do

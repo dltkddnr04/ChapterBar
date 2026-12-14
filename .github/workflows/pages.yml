@@ -5,7 +5,7 @@ on:
     paths:
       - install.sh
       - site/**
-      - assets/chapterbar-icon.svg
+      - assets/chapterbar-heatmap.svg
       - .github/workflows/pages.yml
   workflow_dispatch:
 permissions:
@@ -34,8 +34,8 @@ jobs:
           bash tests/install.test.sh
           mkdir -p _site
           cp site/index.html _site/index.html
-          cp assets/chapterbar-icon.svg _site/chapterbar-icon.svg
-          test -s _site/chapterbar-icon.svg
+          cp assets/chapterbar-heatmap.svg _site/chapterbar-heatmap.svg
+          test -s _site/chapterbar-heatmap.svg
           cp install.sh _site/i
           cp install.sh _site/install.sh
           touch _site/.nojekyll

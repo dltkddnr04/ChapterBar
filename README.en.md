@@ -1,6 +1,4 @@
-<img src="assets/chapterbar-icon.svg" width="96" height="96" alt="ChapterBar icon">
-
-# ChapterBar
+<h1 align="center"><img src="assets/chapterbar-heatmap.svg" width="112" height="112" alt="ChapterBar"><br>ChapterBar</h1>
 
 [한국어](README.md) | **English**
 
@@ -51,9 +49,9 @@ Play a YouTube video in Safari.
 
 - **Tap:** Jump to the beginning of a chapter.
 - **Long press / drag:** Seek to the desired playback position. Long-press timing starts at 176.5 ms and adapts to your touch habits.
-
-To reset learning, choose **터치 학습 초기화 (Reset Touch Learning)** in the menu bar.
 - **Play button:** Play / pause.
+
+Touch learning retains up to 128 valid contacts from the past seven days. Choose **터치 학습 초기화 (Reset Touch Learning)** in the menu bar to restore the 176.5 ms baseline.
 
 ## Troubleshooting
 

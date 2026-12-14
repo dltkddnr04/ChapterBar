@@ -1,6 +1,4 @@
-<img src="assets/chapterbar-icon.svg" width="96" height="96" alt="ChapterBar icon">
-
-# ChapterBar
+<h1 align="center"><img src="assets/chapterbar-heatmap.svg" width="112" height="112" alt="ChapterBar"><br>ChapterBar</h1>
 
 **한국어** | [English](README.en.md)
 
@@ -51,9 +49,9 @@ Safari에서 YouTube 영상을 재생하세요.
 
 - **탭:** 챕터 시작 지점으로 이동
 - **롱터치 / 드래그:** 원하는 재생 위치로 이동 (초기 176.5ms, 터치 습관에 맞춰 자동 조정)
-
-터치 학습을 초기화하려면 메뉴 막대의 **터치 학습 초기화**를 선택하세요.
 - **재생 버튼:** 재생 / 일시 정지
+
+터치 학습 데이터는 최근 7일간 최대 128개의 유효 터치만 보관합니다. 메뉴 막대의 **터치 학습 초기화**를 선택하면 기본값 176.5 ms로 돌아갑니다.
 
 ## 문제 해결
 
