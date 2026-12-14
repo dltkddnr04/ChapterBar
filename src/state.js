@@ -12,6 +12,43 @@
     delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__touchBarHeatCache;
     window.__touchBarVideoSession={id,duration:v.duration};
   }
+  // Track actual pointer capture on the progress bar; hover alone never owns playback.
+  let browser=window.__chapterBarBrowserScrubV1;
+  if(browser&&(browser.id!==id||browser.player!==p||browser.video!==v)){
+    browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;
+  }
+  if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
+    browser={id,player:p,video:v,active:false,time:0,pointer:null,bar:null};
+    const b=browser, usePointer=typeof window.PointerEvent==='function';
+    const downName=usePointer?'pointerdown':'mousedown',moveName=usePointer?'pointermove':'mousemove',upName=usePointer?'pointerup':'mouseup';
+    const stop=()=>{b.active=false;b.pointer=null;b.bar=null;};
+    const sample=e=>{
+      const r=b.bar?.getBoundingClientRect?.();
+      if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0||!Number.isFinite(e.clientX))return false;
+      b.time=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*v.duration;return true;
+    };
+    const down=e=>{
+      if(e.button!==0||e.isPrimary===false||b.active)return;
+      const bar=e.target?.closest?.('.ytp-progress-bar');
+      if(!bar||!p.contains(bar)||document.querySelector('#movie_player')!==p||document.querySelector('video.html5-main-video')!==v||p.classList.contains('ad-showing')||new URL(location.href).searchParams.get('v')!==id)return;
+      b.bar=bar;if(!sample(e)){stop();return;}
+      const native=window.__chapterBarNativeScrubV1;
+      if(native)native.release(true);
+      b.pointer=usePointer?e.pointerId:0;b.active=true;
+    };
+    const matches=e=>b.active&&(!usePointer||e.pointerId===b.pointer);
+    const move=e=>{if(!matches(e))return;if(e.buttons===0&&e.pointerType!=='touch'){stop();return;}sample(e);};
+    const up=e=>{if(matches(e))stop();};
+    const visibility=()=>{if(document.visibilityState==='hidden')stop();};
+    window.addEventListener(downName,down,true);window.addEventListener(moveName,move,true);window.addEventListener(upName,up,true);
+    if(usePointer)window.addEventListener('pointercancel',up,true);
+    window.addEventListener('blur',stop,true);window.addEventListener('pagehide',stop,true);
+    document.addEventListener('visibilitychange',visibility,true);
+    b.dispose=()=>{stop();window.removeEventListener(downName,down,true);window.removeEventListener(moveName,move,true);window.removeEventListener(upName,up,true);if(usePointer)window.removeEventListener('pointercancel',up,true);window.removeEventListener('blur',stop,true);window.removeEventListener('pagehide',stop,true);document.removeEventListener('visibilitychange',visibility,true);};
+    window.__chapterBarBrowserScrubV1=b;
+  }
+  const scrubbing=!!browser?.active;
+  const scrubTime=scrubbing?Math.max(0,Math.min(v.duration,browser.time)):null;
   const text=o=>typeof o==='string'?o:o?.simpleText||o?.runs?.map(x=>x.text).join('')||o?.content||'';
   const clean=s=>String(s??'').trim().replace(/\s+/g,' ');
   const norm=arr=>{if(!Array.isArray(arr)||arr.length<2)return [];const out=arr.map(x=>({start:Number(x?.chapterRenderer?.timeRangeStartMillis??NaN)/1000,title:clean(text(x?.chapterRenderer?.title))}));return out.every((x,i)=>Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&x.title&&(i===0?x.start===0:x.start>out[i-1].start))?out:[];};
@@ -268,5 +305,5 @@
   if(heat.image&&!heat.token)heat.token=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
   const heatToken=heat.image?heat.token:'';
   const heatImage=heatToken&&knownHeatToken===heatToken?undefined:heat.image;
-  return JSON.stringify({active:true,id,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,rate:v.playbackRate,chapters,source,approximate,heatImage,heatToken,heatSource:heat.source,diagnostics:diag});
+  return JSON.stringify({active:true,id,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,scrubbing,scrubTime,rate:v.playbackRate,chapters,source,approximate,heatImage,heatToken,heatSource:heat.source,diagnostics:diag});
 })(/*CHAPTERBAR_HEAT_TOKEN*/ "")

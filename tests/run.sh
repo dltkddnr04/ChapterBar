@@ -5,6 +5,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 node --check src/state.js
 node tests/state.test.js
+node --check src/scrub.js
+node tests/scrub.test.js
 bash -n build.sh
 bash -n install.sh
 bash tests/install.test.sh

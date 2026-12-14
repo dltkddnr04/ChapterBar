@@ -94,7 +94,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
 @property(copy) NSString *heatImageKey;
-@property(copy) void (^command)(NSString *,double);
+@property(copy) void (^command)(NSString *,double,NSString *);
+@property(copy) NSString *scrubGesture;
+@property double lastScrubSend;
+- (void)sendScrubPreview;
 @property double received;
 @property BOOL dragging;
 @property double dragTime, originX, inputBeganAt;
@@ -187,6 +190,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     double now=CACurrentMediaTime();
     if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
     else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];}
+    if([obj[@"scrubbing"] boolValue]){[self cancelInput];[self clearPending];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
         else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
@@ -211,7 +215,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     NSDictionary *dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
     if(w<8){[self stopTimeFadeTimer];return;}
     if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
-    BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]; double time=self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],CACurrentMediaTime()-self.received,paused,seeking);time=tb_clamp(time,0,d);
+    BOOL externalScrub=[self.state[@"scrubbing"] boolValue];
+    BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub; double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],CACurrentMediaTime()-self.received,paused,seeking);time=tb_clamp(time,0,d);
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
     // The time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
@@ -247,7 +252,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
         double filled=tb_segment_fill(seg,activeCenter); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
         BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
-        if(current){currentChapter=i;activeChapter=[c[@"title"] isKindOfClass:NSString.class]?c[@"title"]:@""; if(!activeChapter.length&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
+        if(current){currentChapter=i;activeChapter=[c[@"title"] isKindOfClass:NSString.class]?c[@"title"]:@""; if(!activeChapter.length&&!externalScrub&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
     }
     // Keep both text snapshots while exchanging the active/inactive roles.
     long activeLabelIndex=([self.state[@"chapters"] count]>0&&currentChapter!=NSNotFound)?(long)currentChapter:-1;
@@ -332,9 +337,17 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
 }
 - (void)updateDragX:(CGFloat)x {if(!isfinite(x))return;double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
+- (void)sendScrubPreview {
+    if(!self.dragging||!self.moved||!self.command||![self.dragVideoID isEqualToString:self.state[@"id"]]||[self.state[@"scrubbing"] boolValue])return;
+    double now=CACurrentMediaTime();
+    if(self.scrubGesture&&now-self.lastScrubSend<0.10)return;
+    if(!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
+    self.lastScrubSend=now;self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
+}
 - (void)beginX:(CGFloat)x {
     NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
-    if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x))return;
+    if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
+    self.scrubGesture=nil;self.lastScrubSend=0;
     [self expireTouchLearning];
     self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();self.inputThreshold=self.touchIdentity?tb_touch_threshold(&_touchModel):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
 }
@@ -350,11 +363,15 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
         NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
         if(self.touchIdentity&&n>0)[self observeTouch:held];
-        self.command(@"seek",target);
+        self.command(self.scrubGesture?@"scrubEnd":@"seek",target,self.scrubGesture);
     }
-    self.dragVideoID=nil;self.needsDisplay=YES;
+    self.scrubGesture=nil;self.dragVideoID=nil;self.needsDisplay=YES;
 }
-- (void)cancelInput {self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;}
+- (void)cancelInput {
+    NSString *gesture=self.scrubGesture;self.scrubGesture=nil;
+    self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;
+    if(gesture&&self.command)self.command(@"scrubCancel",0,gesture);
+}
 - (void)touchesBeganWithEvent:(NSEvent *)event {
     if(self.touchIdentity)return;
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseBegan inView:self]){
@@ -363,14 +380,14 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
 }
 - (void)touchesMovedWithEvent:(NSEvent *)event {
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&self.dragging)[self updateDragX:[t locationInView:self].x];
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&self.dragging){[self updateDragX:[t locationInView:self].x];[self sendScrubPreview];}
 }
 - (void)touchesEndedWithEvent:(NSEvent *)event {
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
 }
 - (void)touchesCancelledWithEvent:(NSEvent *)event {[self cancelInput];}
 - (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
-- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&self.dragging)[self updateDragX:[self convertPoint:e.locationInWindow fromView:nil].x];}
+- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&self.dragging){[self updateDragX:[self convertPoint:e.locationInWindow fromView:nil].x];[self sendScrubPreview];}}
 - (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:CACurrentMediaTime()];}
 
 @end
@@ -625,7 +642,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property BOOL updating;
 @property(strong) CBSetupWizard *setupWizard;
 @property(strong) NSTimer *timer;
-@property(strong) NSString *stateJS;
+@property(strong) NSString *stateJS,*scrubJS;
+@property double lastPollAt;
 @property BOOL presented, polling, enabled, busy;
 @property BOOL emptyEscapeConfigured;
 @property double reopenNotBefore, bridgeRetryAt;
@@ -720,10 +738,11 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     if([NSProcessInfo.processInfo.arguments containsObject:@"--probe-native"]){nativeProbe();[NSApp terminate:nil];return;}
     self.queue=dispatch_queue_create("local.touchbarchapters.safari",DISPATCH_QUEUE_SERIAL);
     self.stateJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"state" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
-    if(!self.stateJS.length){NSLog(@"Missing state.js; rebuild the application");[NSApp terminate:nil];return;}
+    self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    if(!self.stateJS.length||!self.scrubJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
     self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
-    __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t){[weakSelf send:op time:t];};
+    __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t,NSString *gesture){[weakSelf send:op time:t gesture:gesture];};
     self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];
     // Use AVKit's own private button factory, retaining the originating scrubber.
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--appkit-button"]){ @try {
@@ -804,7 +823,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
     if(showTray&&presence&&[NSTouchBarItem respondsToSelector:add]){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];((void(*)(id,SEL,id))objc_msgSend)(NSTouchBarItem.class,add,self.tray);presence(trayID,YES);}
     else if(presence){presence(trayID,NO);NSLog(@"ChapterBar tray: hidden; menu bar reopen remains available");}
-    self.timer=[NSTimer timerWithTimeInterval:.20 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    self.timer=[NSTimer timerWithTimeInterval:.10 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
@@ -880,8 +899,13 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         return;
     }
     self.timeline.needsDisplay=YES;[self updatePlaybackButton];
+    // A stationary drag still renews the page-side recovery lease.
+    [self.timeline sendScrubPreview];
     if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline clearPending];NSLog(@"seek confirmation timeout");}
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
+    double pollNow=CACurrentMediaTime();
+    if(pollNow-self.lastPollAt<([self.timeline.state[@"scrubbing"] boolValue]?.10:.20))return;
+    self.lastPollAt=pollNow;
     NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
     NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known] options:0 error:nil];
     NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
@@ -902,10 +926,10 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         });
     }});
 }
-- (void)togglePlayback:(id)sender {[self send:@"toggle" time:0];}
+- (void)togglePlayback:(id)sender {[self send:@"toggle" time:0 gesture:nil];}
 - (void)updatePlaybackButton {
     BOOL active=[self.timeline.state[@"active"] boolValue], paused=[self.timeline.state[@"paused"] boolValue];
-    self.playButton.enabled=active&&!self.busy;
+    self.playButton.enabled=active&&!self.busy&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
     if(!active)return;
     NSImage *image=paused?self.playIcon:self.pauseIcon;
     // Both normal and alternate images agree; the native button's internal
@@ -921,16 +945,19 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         NSLog(@"playback icon: %@ (Safari paused=%d, asset=%@)",paused?@"play":@"pause",paused,image?@"available":@"missing");
     }
 }
-- (void)send:(NSString *)op time:(double)t {
+- (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
     if(self.setupWizard.isRunning)return;
     NSString *videoID=self.timeline.state[@"id"],*documentToken=self.timeline.state[@"documentToken"];if(!videoID||!documentToken.length||!self.enabled||![self safariFront]||!isfinite(t))return;
-    BOOL seek=[op isEqualToString:@"seek"];if(self.busy&&!seek)return;
-    if(seek)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
+    BOOL preview=[op isEqualToString:@"scrubPreview"], ending=[op isEqualToString:@"scrubEnd"], cancel=[op isEqualToString:@"scrubCancel"];
+    BOOL seek=[op isEqualToString:@"seek"]||ending;
+    if(self.busy&&!seek&&!preview&&!cancel)return;
+    if(preview&&([self.timeline.state[@"scrubbing"] boolValue]||self.busy||self.polling))return;
+    if(seek||preview)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
     NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;
     if(seek){self.timeline.pendingSeek=YES;self.timeline.pendingVideoID=videoID;self.timeline.pendingTime=t;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+5;self.timeline.needsDisplay=YES;}
-    NSData *data=[NSJSONSerialization dataWithJSONObject:@[videoID] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    NSString *action=[op isEqualToString:@"toggle"]?@"if(v.paused)v.play().catch(()=>{});else v.pause();return v.paused?'paused':'playing';":[NSString stringWithFormat:@"const t=%.6f;const p=document.querySelector('#movie_player');if(typeof p?.seekTo==='function')p.seekTo(t,true);else v.currentTime=t;",t];
-    NSString *js=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==%@ [0])return 'stale';const v=document.querySelector('video.html5-main-video');if(!v||!Number.isFinite(v.duration)||v.duration<=0||document.querySelector('#movie_player.ad-showing'))return 'missing';const flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');if(flexID&&flexID!==%@ [0])return 'stale';const actualID=document.querySelector('#movie_player')?.getVideoData?.()?.video_id;if(actualID&&actualID!==%@ [0])return 'stale';%@return 'ok';})()",json,json,json,action];
+    NSData *data=[NSJSONSerialization dataWithJSONObject:@[op,videoID,@(t),gesture?:@""] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if(!json||!self.scrubJS.length)return;
+    NSString *js=[NSString stringWithFormat:@"(%@)(...%@)",self.scrubJS,json];
     // Keep at most one running Apple Event and one replaceable latest seek.
     // Check the epoch immediately before dispatching the event, not merely on reply.
     dispatch_block_t start=^{
@@ -951,7 +978,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                     else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}
                 }
                 dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.busy=NO;
-                if(next)next();else [self tick:nil];
+                if(next)next();else if(!preview)[self tick:nil];
             });
         }});
     };

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 if [[ $(uname -s) != Darwin ]]; then echo 'macOS with Xcode Command Line Tools required' >&2; exit 1; fi
 app="$PWD/build/ChapterBar.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp src/state.js src/update.sh install.sh "$app/Contents/Resources/"
+cp src/state.js src/scrub.js src/update.sh install.sh "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -15,8 +15,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>48</string>
-<key>CFBundleShortVersionString</key><string>0.1.47</string>
+<key>CFBundleVersion</key><string>49</string>
+<key>CFBundleShortVersionString</key><string>0.1.48</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Read and control the active YouTube video in Safari.</string>
 </dict></plist>

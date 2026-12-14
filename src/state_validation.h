@@ -15,6 +15,8 @@ static inline BOOL tb_valid_state(id payload) {
     for(NSString *k in @[@"duration",@"time",@"rate",@"paused",@"seeking"])if(!tb_finite_number(s[k]))return NO;
     double d=[s[@"duration"] doubleValue],t=[s[@"time"] doubleValue];
     if(d<=0||d>1e12||t<0||t>d)return NO;
+    if(s[@"scrubbing"]&&!tb_finite_number(s[@"scrubbing"]))return NO;
+    if([s[@"scrubbing"] boolValue]&&(!tb_finite_number(s[@"scrubTime"])||[s[@"scrubTime"] doubleValue]<0||[s[@"scrubTime"] doubleValue]>d))return NO;
     if(![s[@"chapters"] isKindOfClass:NSArray.class]||![s[@"diagnostics"] isKindOfClass:NSDictionary.class])return NO;
     double previous=-1;
     for(id c in s[@"chapters"]){
