@@ -13,7 +13,18 @@ int main(void){@autoreleasepool{
     [v acceptState:state(chapters,1)];v.displayMode=CB_MODE_WIDE;
     [v updateAlternateLayoutAt:1 time:1];double first=v.modeTrackRect.size.width;
     [v updateAlternateLayoutAt:2 time:11];assert(fabs(v.modeTrackRect.size.width-first)<.01);
-    [v updateAlternateLayoutAt:3 time:11];assert(v.modeTrackRect.size.width<first&&v.modeTrackRect.size.width>=50);
+    assert([v.wideShownTitleKey.lastObject isEqual:@"Intro"]&&v.wideTitleFade.alpha==1);
+    [v updateAlternateLayoutAt:2+CB_FADE_OUT_SECONDS*.5 time:11];assert(fabs(v.wideTitleFade.alpha-.5)<1e-8);
+    assert([v.wideShownTitleKey.lastObject isEqual:@"Intro"]);
+    [v updateAlternateLayoutAt:2+CB_FADE_OUT_SECONDS time:11];assert(v.wideTitleFade.alpha==0);
+    assert([v.wideShownTitleKey.lastObject isEqual:chapters[1][@"title"]]);
+    [v updateAlternateLayoutAt:3 time:11];assert(v.wideTitleFade.alpha==1&&v.modeTrackRect.size.width<first&&v.modeTrackRect.size.width>=50);
+    // A rapid seek during fade-out swaps directly to the latest title.
+    [v updateAlternateLayoutAt:3.1 time:1];
+    [v updateAlternateLayoutAt:3.2 time:101];
+    [v updateAlternateLayoutAt:3.31 time:101];assert(v.wideTitleFade.alpha==0&&[v.wideShownTitleKey.lastObject isEqual:@"End"]);
+    // Restore the long-title geometry before the existing input checks.
+    [v resetModeLayout];[v updateAlternateLayoutAt:3.5 time:11];
     __block int seeks=0;__block double target=-1;v.command=^(NSString *op,double t,NSString *g){(void)g;if([op isEqual:@"seek"]){seeks++;target=t;}};
     [v beginX:0];assert(!v.dragging);
     double mid=NSMidX(v.modeTrackRect);[v beginX:mid];assert(v.dragging);

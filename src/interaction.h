@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "animation.h"
 static inline double tb_clamp(double x,double low,double high){return fmax(low,fmin(high,x));}
 // Discover browser-side activity by polling, then follow completions at the
 // sustainable rate. Native input uses the latest coordinate and a lease.
@@ -122,10 +123,6 @@ static inline TBOverlayLayout tb_overlay_layout(double x,double span,double cent
     return o;
 }
 // Sequential fade: a side change is only committed at zero opacity.
-#define TB_TIME_FADE_OUT 0.200
-#define TB_TIME_FADE_IN 0.200
-#define TB_TIME_PREFLIGHT 0.300
-#define TB_TIME_WARMUP 0.50
 typedef struct { TBTimeSide side,desired; double alpha,last; bool initialized; } TBTimeFade;
 static inline void tb_time_fade_reset(TBTimeFade *f){*f=(TBTimeFade){0};}
 static inline bool tb_time_fade_step(TBTimeFade *f,TBTimeSide desired,double now){
@@ -134,9 +131,9 @@ static inline bool tb_time_fade_step(TBTimeFade *f,TBTimeSide desired,double now
     // Time before a new request is not part of its animation.
     if(desired!=f->desired){f->desired=desired;dt=0;}
     if(f->side!=desired){
-        f->alpha=fmax(0,f->alpha-dt/TB_TIME_FADE_OUT);
+        f->alpha=fmax(0,f->alpha-dt/CB_FADE_OUT_SECONDS);
         if(f->alpha<=1e-9){f->alpha=0;f->side=desired;}
-    }else if(desired!=TB_TIME_HIDDEN){f->alpha=fmin(1,f->alpha+dt/TB_TIME_FADE_IN);}
+    }else if(desired!=TB_TIME_HIDDEN){f->alpha=fmin(1,f->alpha+dt/CB_FADE_IN_SECONDS);}
     else f->alpha=0;
     return f->side!=desired||(f->side!=TB_TIME_HIDDEN&&f->alpha<1);
 }
@@ -163,8 +160,6 @@ static inline TBOverlayLayout tb_overlay_during_fade(TBOverlayLayout o,TBTimeFad
     return o;
 }
 // Chapter title exchange: two labels share one opacity and switch roles at zero.
-#define TB_CHAPTER_FADE_OUT 0.200
-#define TB_CHAPTER_FADE_IN 0.200
 typedef struct { long index; unsigned long titleKey; } TBChapterKey;
 typedef enum { TB_CHAPTER_STABLE=0, TB_CHAPTER_OUT, TB_CHAPTER_IN } TBChapterPhase;
 typedef struct { TBChapterKey shown, other; TBChapterPhase phase; double alpha,last; bool initialized; } TBChapterFade;
@@ -175,10 +170,10 @@ static inline bool tb_chapter_step(TBChapterFade *f,TBChapterKey desired,double 
     double dt=fmax(0,now-f->last);f->last=now;
     // Complete the current exchange. Rapid seeks coalesce to the most recent desired key.
     if(f->phase==TB_CHAPTER_OUT){
-        f->alpha=fmax(0,f->alpha-dt/TB_CHAPTER_FADE_OUT);
+        f->alpha=fmax(0,f->alpha-dt/CB_FADE_OUT_SECONDS);
         if(f->alpha<=1e-9){TBChapterKey old=f->shown;f->shown=f->other;f->other=old;f->alpha=0;f->phase=TB_CHAPTER_IN;}
     }else if(f->phase==TB_CHAPTER_IN){
-        f->alpha=fmin(1,f->alpha+dt/TB_CHAPTER_FADE_IN);
+        f->alpha=fmin(1,f->alpha+dt/CB_FADE_IN_SECONDS);
         if(f->alpha>=1-1e-9){f->alpha=1;f->phase=TB_CHAPTER_STABLE;}
     }
     if(f->phase==TB_CHAPTER_STABLE&&!tb_chapter_equal(f->shown,desired)){

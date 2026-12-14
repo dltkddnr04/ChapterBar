@@ -103,7 +103,7 @@
     double delta=fabs(event.scrollingDeltaX)>fabs(event.scrollingDeltaY)?event.scrollingDeltaX:event.scrollingDeltaY;
     self.carouselOffset=cb_carousel_offset(NSWidth(self.carouselViewport),self.carouselLength,self.carouselOffset+delta);
     CBModeMotion motion=self.carouselMotion;cb_motion_target(&motion,self.carouselOffset,now,0,true);self.carouselMotion=motion;
-    self.carouselBrowseUntil=now+1.6;self.needsDisplay=YES;[self updateTimeFadeTimer:YES];
+    self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;self.needsDisplay=YES;[self updateTimeFadeTimer:YES];
 }
 - (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:CACurrentMediaTime()];}
 

@@ -63,6 +63,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselFill=(CBCarouselFill){0};self.carouselFillEdge=0;
     self.modeTrackRect=NSZeroRect;self.modeInputRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     self.wideRenderedLayout=(CBWideLayout){0};
+    self.wideTitleFade=(CBWideFade){0};self.wideShownTitleKey=nil;
     self.carouselChapters=nil;self.carouselGeometry=nil;self.carouselLength=0;self.carouselCachedWidth=0;
     self.carouselOffset=0;self.carouselActive=-1;self.carouselBrowseUntil=0;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;
@@ -105,10 +106,19 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     }
     double clock=fmin(w,self.modeClockWidth);
     if(self.displayMode==CB_MODE_WIDE){
+        // Exchange only at zero alpha; use the latest request rather than
+        // queueing intermediate chapters during a seek.
+        NSArray *requested=@[@(CBActive(CBModeChapters(self.state),time)),[self wideTitleAt:time]?:@""];
+        CBWideFade fade=self.wideTitleFade;
+        if(cb_wide_fade_step(&fade,[self.wideShownTitleKey isEqualToArray:requested],now)){
+            self.wideShownTitleKey=requested;
+            [self.modeMarquees removeAllObjects];
+        }
+        self.wideTitleFade=fade;
         // Freeze the actual displayed mapping for the entire touch gesture.
         if(self.dragging&&!NSIsEmptyRect(self.modeInputRect))return;
-        double desired=cb_wide_title_target(w,clock,[self modeTitleWidth:[self wideTitleAt:time]]);
-        CBModeMotion m=self.wideMotion;cb_motion_target(&m,desired,now,.38,false);self.wideMotion=m;
+        double desired=cb_wide_title_target(w,clock,[self modeTitleWidth:self.wideShownTitleKey.lastObject]);
+        CBModeMotion m=self.wideMotion;cb_motion_target(&m,desired,now,CB_WIDE_RESIZE_SECONDS,false);self.wideMotion=m;
         CBWideLayout layout=cb_wide_layout(w,clock,cb_motion_value(m,now));self.wideRenderedLayout=layout;
         self.modeTrackRect=CBModeRect(layout.trackX,0,layout.trackWidth,h);
         return;
@@ -198,7 +208,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.scrubGesture=nil;self.lastScrubSend=0;self.dragVideoID=self.carouselVideoID;
     self.dragging=YES;self.moved=YES;
     self.dragTime=cb_chapter_seek(self.carouselOriginX,NSWidth(self.carouselViewport),a,b,index+1<(NSInteger)self.carouselChapters.count);
-    CBModeMotion expansion={0};cb_motion_target(&expansion,0,now,0,true);cb_motion_target(&expansion,1,now,.24,false);self.carouselExpandMotion=expansion;
+    CBModeMotion expansion={0};cb_motion_target(&expansion,0,now,0,true);cb_motion_target(&expansion,1,now,CB_CAROUSEL_EXPAND_SECONDS,false);self.carouselExpandMotion=expansion;
     self.needsDisplay=YES;[self updateTimeFadeTimer:YES];[self sendScrubPreview];
 }
 - (void)moveCarouselTo:(CGFloat)x {
@@ -232,11 +242,11 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(precise){
         double target=self.dragTime;NSString *gesture=self.scrubGesture?:NSUUID.UUID.UUIDString;
         self.carouselScrubbing=NO;self.dragging=NO;self.moved=NO;self.scrubGesture=nil;self.dragVideoID=nil;
-        CBModeMotion expansion=self.carouselExpandMotion;cb_motion_target(&expansion,0,now,.24,false);self.carouselExpandMotion=expansion;
+        CBModeMotion expansion=self.carouselExpandMotion;cb_motion_target(&expansion,0,now,CB_CAROUSEL_EXPAND_SECONDS,false);self.carouselExpandMotion=expansion;
         self.carouselBrowseUntil=0;
         if(self.command&&same)self.command(@"scrubEnd",target,gesture);
         else if(self.command)self.command(@"scrubCancel",0,gesture);
-    }else if(moved&&self.carouselLength>NSWidth(self.carouselViewport))self.carouselBrowseUntil=now+1.6;
+    }else if(moved&&self.carouselLength>NSWidth(self.carouselViewport))self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;
     else {
         self.carouselBrowseUntil=0;
         if(!moved&&same&&self.command&&pressed>=0&&pressed<(NSInteger)self.carouselChapters.count&&x>=NSMinX(self.carouselViewport)&&x<NSMaxX(self.carouselViewport)){
@@ -252,10 +262,13 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
 }
 - (void)drawWideAt:(double)time duration:(double)d now:(double)now {
     CBWideLayout l=self.wideRenderedLayout;
-    NSString *title=[self wideTitleAt:time];
+    NSString *title=self.wideShownTitleKey.lastObject;
     double natural=[self modeTitleWidth:title];
-    double offset=[self marqueeOffsetFor:@[@(CBActive(CBModeChapters(self.state),time)),title] natural:natural width:l.titleWidth now:now];
-    CBModeDrawText(title,CBModeRect(l.titleX,0,l.titleWidth,NSHeight(self.bounds)),CBModeText(NSColor.whiteColor),NO,YES,natural,offset);
+    double offset=[self marqueeOffsetFor:self.wideShownTitleKey natural:natural width:l.titleWidth now:now];
+    if(self.wideTitleFade.alpha>0){
+        NSColor *color=[NSColor.whiteColor colorWithAlphaComponent:self.wideTitleFade.alpha];
+        CBModeDrawText(title,CBModeRect(l.titleX,0,l.titleWidth,NSHeight(self.bounds)),CBModeText(color),NO,YES,natural,offset);
+    }
     NSRect track=self.modeTrackRect;
     if(NSWidth(track)<8)return;
     [NSGraphicsContext saveGraphicsState];NSRectClip(track);
@@ -372,7 +385,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     double cw=fmin(w,self.modeClockWidth);
     CBModeDrawText(clock,CBModeRect(w-cw,0,cw,h),CBModeClock(),YES,NO,cw,0);
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
-    BOOL animate=self.displayMode==CB_MODE_WIDE?(!self.dragging&&cb_motion_active(self.wideMotion,now)):(cb_motion_active(self.carouselMotion,now)||self.carouselBrowseUntil>now||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now));
+    BOOL animate=self.displayMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||self.carouselBrowseUntil>now||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now));
     [self updateTimeFadeTimer:advancing||animate||self.dragging||self.modeMarqueeAnimating];
 }
 @end

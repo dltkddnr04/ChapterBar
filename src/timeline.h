@@ -15,6 +15,8 @@
 @property BOOL carouselScrubbing;
 @property NSRect modeTrackRect,modeInputRect,carouselViewport;
 @property CBWideLayout wideRenderedLayout;
+@property CBWideFade wideTitleFade;
+@property(copy) NSArray *wideShownTitleKey;
 @property double modeClockWidth,modeClockDuration;
 @property(copy) NSString *modeClockTotal;
 @property(copy) NSArray *carouselChapters;

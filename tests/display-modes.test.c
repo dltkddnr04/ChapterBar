@@ -2,6 +2,28 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    CBWideFade fade={0};
+    assert(cb_wide_fade_step(&fade,false,0)&&fade.alpha==1&&!cb_wide_fade_active(fade));
+    assert(!cb_wide_fade_step(&fade,false,1)&&fade.phase==CB_WIDE_OUT&&fade.alpha==1);
+    assert(!cb_wide_fade_step(&fade,false,1+CB_FADE_OUT_SECONDS*.5)&&fabs(fade.alpha-.5)<1e-8);
+    assert(cb_wide_fade_step(&fade,false,1+CB_FADE_OUT_SECONDS)&&fade.alpha==0);
+    assert(!cb_wide_fade_step(&fade,true,1+CB_FADE_OUT_SECONDS+CB_FADE_IN_SECONDS*.5)&&fabs(fade.alpha-.5)<1e-8);
+    assert(!cb_wide_fade_step(&fade,true,1+CB_FADE_OUT_SECONDS+CB_FADE_IN_SECONDS)&&fade.alpha==1&&!cb_wide_fade_active(fade));
+    // Reversal before swap preserves the displayed title, and a later request
+    // may interrupt the incoming fade without flashing at full opacity.
+    assert(!cb_wide_fade_step(&fade,false,2));
+    assert(!cb_wide_fade_step(&fade,true,2+CB_FADE_OUT_SECONDS*.5)&&fade.phase==CB_WIDE_IN);
+    assert(!cb_wide_fade_step(&fade,false,2+CB_FADE_OUT_SECONDS*.5)&&fabs(fade.alpha-.5)<1e-8);
+    assert(cb_wide_fade_step(&fade,false,2+CB_FADE_OUT_SECONDS)&&fade.alpha==0);
+    int shown=0;fade=(CBWideFade){0};
+    for(int i=0;i<5000;i++){
+        int requested=(i/7)%13;bool initial=!fade.valid;
+        if(cb_wide_fade_step(&fade,shown==requested,i*CB_ANIMATION_FRAME_INTERVAL)){
+            assert(initial||fade.alpha==0);shown=requested;
+        }
+        assert(fade.alpha>=0&&fade.alpha<=1);
+    }
+    puts("PASS: wide sequential fade, cancellation, interruption and rapid seeks");
     assert(cb_display_mode(-1)==CB_MODE_TIMELINE&&cb_display_mode(3)==CB_MODE_TIMELINE);
     assert(cb_display_mode(1)==CB_MODE_WIDE&&cb_display_mode(2)==CB_MODE_CAROUSEL);
     for(int w=0;w<=700;w+=7)for(int clock=0;clock<=200;clock+=13)for(int title=0;title<=800;title+=17){
@@ -103,10 +125,10 @@ int main(void){
     assert(cb_carousel_fill_step(&fill,192,2,4.1,false)==192);
     assert(!cb_carousel_fill_active(fill,4.1));
     puts("PASS: carousel fill sweeps across cards, reverses continuously and bypasses interpolation during scrub");
-    CBModeMotion m={0};cb_motion_target(&m,100,0,.38,false);
-    cb_motion_target(&m,200,1,.38,false);
+    CBModeMotion m={0};cb_motion_target(&m,100,0,CB_WIDE_RESIZE_SECONDS,false);
+    cb_motion_target(&m,200,1,CB_WIDE_RESIZE_SECONDS,false);
     assert(cb_motion_value(m,1)==100&&cb_motion_active(m,1.1));
-    double at=cb_motion_value(m,1.2);cb_motion_target(&m,40,1.2,.38,false);
+    double at=cb_motion_value(m,1.2);cb_motion_target(&m,40,1.2,CB_WIDE_RESIZE_SECONDS,false);
     assert(fabs(cb_motion_value(m,1.2)-at)<1e-8&&cb_motion_value(m,2)==40);
     assert(!cb_motion_active(m,2));
     CBCardGeometry cards[]={{0,40},{46,54},{106,30}};

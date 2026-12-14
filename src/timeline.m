@@ -101,7 +101,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(!needed||!self.window){[self stopTimeFadeTimer];return;}
     if(self.timeFadeTimer)return;
     __weak Timeline *weakSelf=self;
-    self.timeFadeTimer=[NSTimer timerWithTimeInterval:1.0/60.0 repeats:YES block:^(NSTimer *timer){
+    self.timeFadeTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
         Timeline *view=weakSelf;if(!view||!view.window){[timer invalidate];if(view.timeFadeTimer==timer)view.timeFadeTimer=nil;return;}view.needsDisplay=YES;
     }];
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
@@ -292,16 +292,16 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(!paused&&!seeking&&!self.dragging&&!self.pendingSeek&&rate>0&&currentChapter!=NSNotFound&&currentChapter+1<cs.count){
         NSUInteger next=currentChapter+1;double a=[cs[next][@"start"] doubleValue];
         double until=(a-time)/rate;
-        if(until>=0&&until<=TB_TIME_WARMUP){
+        if(until>=0&&until<=CB_CLOCK_WARMUP_SECONDS){
             NSString *nextTitle=cs[next][@"title"]?:@"";
             double nextWidth=[self cachedTitleWidth:nextTitle attributes:white];
             TBOverlayLayout nextOverlay=tb_overlay_layout(x,span,x+span*a/d,nextWidth,timeWidth,6);
-            if(nextOverlay.side!=overlay.side){warmup=YES;if(until<=TB_TIME_PREFLIGHT)desired=TB_TIME_HIDDEN;}
+            if(nextOverlay.side!=overlay.side){warmup=YES;if(until<=CB_CLOCK_PREFLIGHT_SECONDS)desired=TB_TIME_HIDDEN;}
         }
     }
     // The title follows the playhead; begin the clock fade before its moving bounds collide.
     if(!paused&&!seeking&&!self.dragging&&!self.pendingSeek&&rate>0&&titleWidth>0){
-        double ahead=fmin(d,time+rate*TB_TIME_PREFLIGHT);
+        double ahead=fmin(d,time+rate*CB_CLOCK_PREFLIGHT_SECONDS);
         TBOverlayLayout predicted=tb_overlay_layout(x,span,x+span*ahead/d,titleWidth,timeWidth,6);
         if(predicted.side!=overlay.side)desired=TB_TIME_HIDDEN;
     }

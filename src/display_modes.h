@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <math.h>
 #include <stddef.h>
+#include "animation.h"
 typedef enum { CB_MODE_TIMELINE=0, CB_MODE_WIDE=1, CB_MODE_CAROUSEL=2 } CBDisplayMode;
 static inline CBDisplayMode cb_display_mode(long value){return value>=0&&value<=2?(CBDisplayMode)value:CB_MODE_TIMELINE;}
 static inline double cb_mode_clamp(double v,double lo,double hi){return fmax(lo,fmin(hi,v));}
@@ -64,8 +65,7 @@ static inline double cb_carousel_card_width(double viewport,double natural){
 }
 // Reveal the title in reading order at a constant point velocity.
 // Hold the first and last positions, then jump directly back to the start.
-#define CB_MARQUEE_SPEED 15.0
-#define CB_MARQUEE_DWELL 3.0
+
 typedef struct {double offset,last,holdUntil;bool atEnd,valid;} CBMarquee;
 static inline double cb_marquee_step(CBMarquee *m,double natural,double width,double now){
     double overflow=fmax(0,natural-width);
@@ -89,7 +89,27 @@ static inline double cb_marquee_step(CBMarquee *m,double natural,double width,do
     }
     return m->offset;
 }
-#define CB_CAROUSEL_SLIDE_SECONDS .42
+// Wide has a single title snapshot, unlike the timeline's paired labels.
+// Return true only when the caller should replace the snapshot.
+typedef enum {CB_WIDE_STABLE=0,CB_WIDE_OUT,CB_WIDE_IN} CBWideFadePhase;
+typedef struct {double alpha,last;CBWideFadePhase phase;bool valid;} CBWideFade;
+static inline bool cb_wide_fade_step(CBWideFade *f,bool same,double now){
+    if(!f->valid){*f=(CBWideFade){.alpha=1,.last=now,.valid=true};return true;}
+    double dt=fmax(0,now-f->last);f->last=now;
+    if(f->phase==CB_WIDE_OUT){
+        f->alpha=fmax(0,f->alpha-dt/CB_FADE_OUT_SECONDS);
+        if(same){f->phase=CB_WIDE_IN;return false;}
+        if(f->alpha<=1e-9){f->alpha=0;f->phase=CB_WIDE_IN;return true;}
+        return false;
+    }
+    if(f->phase==CB_WIDE_IN){
+        f->alpha=fmin(1,f->alpha+dt/CB_FADE_IN_SECONDS);
+        if(f->alpha>=1-1e-9){f->alpha=1;f->phase=CB_WIDE_STABLE;}
+    }
+    if(!same)f->phase=CB_WIDE_OUT;
+    return false;
+}
+static inline bool cb_wide_fade_active(CBWideFade f){return f.valid&&f.phase!=CB_WIDE_STABLE;}
 typedef struct {double left,width;} CBCardGeometry;
 // Progress lives in strip coordinates, not media seconds. Chapters with
 // different durations still have a continuous spatial fill boundary.
