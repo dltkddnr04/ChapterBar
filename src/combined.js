@@ -1,0 +1,14 @@
+// One transaction: execute exactly one command, then read authoritative state.
+// A read failure after a side effect must not trigger command replay.
+((command, read, args, known, fullscreen, token, fast=true) => {
+  if(window.__chapterBarDocumentToken!==token)return JSON.stringify({result:'stale',state:null});
+  let result='error', state=null;
+  try {result=command(...args);} catch {}
+  try {
+    const s=JSON.parse(read(known,fast));
+    if(s.active&&s.id===args[1]&&window.__chapterBarDocumentToken===token){
+      s.documentToken=token;s.fullscreenTarget=!!fullscreen;state=s;
+    }
+  } catch {}
+  return JSON.stringify({result,state});
+})

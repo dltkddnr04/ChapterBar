@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx={window:{__chapterBarDocumentToken:'doc'}};
+const run=vm.runInNewContext(fs.readFileSync(__dirname+'/../src/combined.js','utf8'),ctx);
+let n=0,position=0;
+const args=['scrubPreview','video',42,'gesture'];
+const command=(op,id,t)=>{n++;position=t;return 'ok';};
+const read=()=>JSON.stringify({active:true,id:'video',time:position});
+let r=JSON.parse(run(command,read,args,'',false,'doc'));
+assert.equal(n,1);assert.equal(r.result,'ok');assert.equal(r.state.time,42);assert.equal(r.state.documentToken,'doc');
+r=JSON.parse(run(command,()=>{throw Error('read failed');},args,'',true,'doc'));
+assert.equal(n,2);assert.equal(r.result,'ok');assert.equal(r.state,null);
+r=JSON.parse(run(command,()=>JSON.stringify({active:true,id:'other'}),args,'',false,'doc'));assert.equal(r.state,null);
+const before=n;r=JSON.parse(run(command,read,args,'',false,'wrong'));assert.equal(r.state,null);assert.equal(r.result,'stale');assert.equal(n,before);
+r=JSON.parse(run(()=>{throw Error('command failed');},read,args,'',true,'doc'));assert.equal(r.result,'error');assert.equal(r.state.fullscreenTarget,true);
+console.log('PASS: combined request, command before state, no replay on read failure, identity validation');

@@ -2,9 +2,11 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
-    assert(fabs(tb_scrub_poll_interval(0)-1.0/30.0)<1e-9);
-    assert(fabs(tb_scrub_poll_interval(.001)-1.0/60.0)<1e-9);
-    assert(fabs(tb_scrub_poll_interval(.04)-.046)<1e-9);
-    assert(fabs(tb_scrub_poll_interval(.5)-.10)<1e-9);
-    puts("PASS: adaptive scrub polling bounds");return 0;
+    assert(tb_poll_interval(true,false,true,false)==0);
+    assert(tb_poll_interval(true,false,true,true)==0);
+    assert(tb_poll_interval(true,false,false,false)==.05);
+    assert(tb_poll_interval(true,false,false,true)==.10);
+    assert(tb_poll_interval(false,false,false,false)==.20);
+    assert(tb_poll_interval(true,true,true,false)==.05);
+    puts("PASS: completion-driven scheduling and idle detection");return 0;
 }

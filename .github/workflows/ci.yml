@@ -44,16 +44,9 @@ jobs:
           bash build.sh
           xcrun lipo build/ChapterBar.app/Contents/MacOS/ChapterBar -verify_arch x86_64 arm64
           codesign --verify --deep --strict --verbose=2 build/ChapterBar.app
-          appex=build/ChapterBar.app/Contents/PlugIns/ChapterBarLiveBridge.appex
-          plutil -lint "$appex/Contents/Info.plist"
-          xcrun lipo "$appex/Contents/MacOS/ChapterBarLiveBridge" -verify_arch x86_64 arm64
-          for arch in x86_64 arm64; do
-            xcrun otool -arch "$arch" -hv "$appex/Contents/MacOS/ChapterBarLiveBridge" | grep -w EXECUTE
-          done
-          # Verify registration in this disposable macOS runner's user domain.
-          pluginkit -a "$appex"
-          pluginkit -mAvvv -p com.apple.Safari.web-extension -i local.touchbarchapters.app.livebridge | tee /tmp/chapterbar-plugin.txt
-          grep -F local.touchbarchapters.app.livebridge /tmp/chapterbar-plugin.txt
+          test ! -d build/ChapterBar.app/Contents/PlugIns
+          test ! -e build/ChapterBar.app/Contents/Resources/live_page.js
+          test -s build/ChapterBar.app/Contents/Resources/combined.js
       - name: Package
         id: package
         shell: bash
@@ -114,3 +107,32 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS.txt)
           gh release create "$tag" dist/ChapterBar-macOS-universal.zip dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ChapterBar $tag" --generate-notes
+
+  retire-experiments:
+    name: Archive and retire completed experiment branches
+    needs: [build, release]
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.version == '0.3.0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Archive exact heads and delete only unchanged branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          retire() {
+            local branch="$1" sha="$2" tag="archive/$1" actual archived
+            actual=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+            archived=$(git ls-remote origin "refs/tags/$tag" | cut -f1)
+            if [[ -z "$actual" && "$archived" == "$sha" ]]; then return; fi
+            if [[ "$actual" != "$sha" || ( -n "$archived" && "$archived" != "$sha" ) ]]; then
+              echo "Preserving $branch: head or archive changed"; return
+            fi
+            git push --atomic --force-with-lease="refs/heads/$branch:$sha" origin "$sha:refs/tags/$tag" ":refs/heads/$branch"
+          }
+          retire demo/touch-duration dd99346f59c849c5feaba0dfd596fa2437f57628
+          retire test/direct-websocket-safari ec42114df1bc76c727e5ccfab13c131b45c845b9
+          retire test/transport-benchmark e8e5f7b85c1d80ab9bb6802a206523200dc7384a

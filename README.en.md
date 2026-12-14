@@ -43,9 +43,9 @@ Follow the Safari setup wizard when the app opens.
 
 </details>
 
-### 0.2.0 live connection (optional)
+### Connection
 
-In Safari Settings → Developer, allow unsigned extensions, then enable **ChapterBar Live Bridge** under Extensions and grant YouTube access. The bridge uses a local WebSocket, not an external server. If it is not connected, the existing Apple Events path remains available. Signed distribution that avoids the developer setting is not yet supported.
+Only Safari JavaScript from Apple Events and macOS Automation permission are required. No extension, WebSocket or local server. Ordinary windows use raw Apple Events with combined command/state transactions; fullscreen routing retains the existing AppleScript path. Transport is demand-driven and independent of rendering. After upgrading from 0.2.x, reload YouTube once.
 
 ## Controls
 

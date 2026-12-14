@@ -1,1 +1,0 @@
-for(const id of ['run','clear']) document.getElementById(id).onclick=async()=>{try{const [tab]=await browser.tabs.query({active:true,currentWindow:true}); const r=await browser.tabs.sendMessage(tab.id,{op:id});document.getElementById('status').textContent=r.message;}catch(e){document.getElementById('status').textContent=String(e);}};
