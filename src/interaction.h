@@ -25,6 +25,14 @@ static inline bool tb_rearm_presentation(bool hadState,bool sameDocument,bool sa
 // Explicit scheduling policy: the session can be blocked, discovering,
 // uncertain, idle, or actively following a gesture. The queue owns in-flight
 // transactions; transitions do not cancel an already-dispatched side effect.
+// Finder can own keyboard focus while WebKit fullscreen owns the display.
+typedef enum { TB_SAFARI_NONE,TB_SAFARI_FOREGROUND,TB_SAFARI_FULLSCREEN_ONLY } TBSafariContext;
+static inline TBSafariContext tb_safari_context(bool safariFront,bool finderFront,bool surface){
+    return safariFront?TB_SAFARI_FOREGROUND:(finderFront&&surface?TB_SAFARI_FULLSCREEN_ONLY:TB_SAFARI_NONE);
+}
+static inline bool tb_safari_target_allowed(TBSafariContext context,bool fullscreen){
+    return context==TB_SAFARI_FOREGROUND||(context==TB_SAFARI_FULLSCREEN_ONLY&&fullscreen);
+}
 typedef enum { TB_SESSION_DISABLED,TB_SESSION_BACKGROUND,TB_SESSION_SETUP,TB_SESSION_BACKOFF,TB_SESSION_UNCERTAIN,TB_SESSION_DISCOVERY,TB_SESSION_IDLE,TB_SESSION_INTERACTIVE } TBSessionPhase;
 static inline TBSessionPhase tb_session_phase(bool enabled,bool foreground,bool setup,bool backoff,bool uncertain,bool target,bool interactive){
     if(!enabled)return TB_SESSION_DISABLED;

@@ -160,7 +160,7 @@ static id CBDecodeReply(NSString *text){
                 if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
             }
             NSDictionary *obj=tb_expand_state(rawState,self.timeline.state);
-            if(!tb_valid_state(obj)){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
+            if(!tb_valid_state(obj)||!tb_safari_target_allowed(CBCurrentSafariContext(),[obj[@"fullscreenTarget"] boolValue])){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
             BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
             if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;}
             if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]){
@@ -226,6 +226,7 @@ static id CBDecodeReply(NSString *text){
         self.lastPreviewAt=now;self.lastPreviewTarget=t;self.lastPreviewGesture=gesture;
     }
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
+    if(!tb_safari_target_allowed(CBCurrentSafariContext(),routeFullscreen))return;
     // A cancel from an older gesture must not invalidate a queued final seek.
     if(cancel&&self.busy&&self.pendingCommand&&self.timeline.pendingSeek)return;
     NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;

@@ -2,6 +2,16 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    // Recorded failure: Finder frontmost, unobscured Safari fullscreen.
+    assert(tb_safari_context(false,true,true)==TB_SAFARI_FULLSCREEN_ONLY);
+    assert(tb_safari_target_allowed(TB_SAFARI_FULLSCREEN_ONLY,true));
+    assert(!tb_safari_target_allowed(TB_SAFARI_FULLSCREEN_ONLY,false));
+    assert(tb_session_phase(true,tb_safari_context(false,true,true)!=TB_SAFARI_NONE,false,false,false,false,false)==TB_SESSION_DISCOVERY);
+    assert(tb_safari_context(false,true,false)==TB_SAFARI_NONE);
+    assert(tb_safari_context(false,false,true)==TB_SAFARI_NONE);
+    assert(tb_safari_context(true,false,false)==TB_SAFARI_FOREGROUND);
+    assert(tb_safari_target_allowed(TB_SAFARI_FOREGROUND,false));
+    assert(!tb_safari_target_allowed(TB_SAFARI_NONE,true));
     assert(!tb_rearm_presentation(false,false,false,false,false));
     assert(!tb_rearm_presentation(true,true,true,true,false));
     assert(tb_rearm_presentation(true,true,false,true,false));

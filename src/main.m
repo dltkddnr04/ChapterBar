@@ -238,7 +238,10 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         }
     }
 }
-- (BOOL)safariFront {return [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.Safari"];}
+- (BOOL)safariFront {
+    // Session eligibility reflects the displayed context, not keyboard focus.
+    return CBCurrentSafariContext()!=TB_SAFARI_NONE;
+}
 - (void)restoreTray {if(self.tray)CBTrayPresence(trayID,YES);}
 - (void)show {
     double now=CACurrentMediaTime();

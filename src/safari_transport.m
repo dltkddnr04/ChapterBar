@@ -13,8 +13,14 @@ NSString *const fullscreenPredicate=@"!!(document.fullscreenElement||document.we
 // Geometry/PID/layer are available without reading window names or pixels.
 // Refuse ambiguous multiple fullscreen surfaces instead of guessing a display.
 static BOOL CBOnscreenSafariFullscreen(void){
-    NSRunningApplication *app=NSWorkspace.sharedWorkspace.frontmostApplication;
-    if(![app.bundleIdentifier isEqualToString:@"com.apple.Safari"])return NO;
+    NSRunningApplication *front=NSWorkspace.sharedWorkspace.frontmostApplication;
+    BOOL safariFront=[front.bundleIdentifier isEqualToString:@"com.apple.Safari"];
+    BOOL finderFront=[front.bundleIdentifier isEqualToString:@"com.apple.finder"];
+    if(!safariFront&&!finderFront)return NO;
+    NSArray<NSRunningApplication *> *instances=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Safari"];
+    if(instances.count!=1)return NO;
+    NSRunningApplication *app=instances.firstObject;
+    if(app.terminated||app.hidden)return NO;
     CGDirectDisplayID displays[32];uint32_t count=0;
     if(CGGetActiveDisplayList(32,displays,&count)!=kCGErrorSuccess||!count)return NO;
     NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
@@ -22,7 +28,8 @@ static BOOL CBOnscreenSafariFullscreen(void){
     // display. Ignore menu bars, popovers and tiny helper windows.
     BOOL covered[32]={0};unsigned matches=0;
     for(NSDictionary *info in windows){
-        if([info[(__bridge NSString *)kCGWindowOwnerPID] intValue]!=app.processIdentifier)continue;
+        BOOL safariOwned=[info[(__bridge NSString *)kCGWindowOwnerPID] intValue]==app.processIdentifier;
+        if(!safariOwned&&!finderFront)continue;
         NSInteger layer=[info[(__bridge NSString *)kCGWindowLayer] integerValue];
         if(layer<0||layer>=CGWindowLevelForKey(kCGMainMenuWindowLevelKey))continue;
         if([info[(__bridge NSString *)kCGWindowAlpha] doubleValue]<=0)continue;
@@ -30,15 +37,30 @@ static BOOL CBOnscreenSafariFullscreen(void){
         if(![bounds isKindOfClass:NSDictionary.class]||!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&r)||CGRectIsEmpty(r))continue;
         for(uint32_t i=0;i<count;i++){
             CGRect d=CGDisplayBounds(displays[i]);
-            if(covered[i]||CGRectGetWidth(CGRectIntersection(r,d))<CGRectGetWidth(d)*.5||CGRectGetHeight(CGRectIntersection(r,d))<CGRectGetHeight(d)*.5)continue;
+            CGRect overlap=CGRectIntersection(r,d);
+            if(covered[i]||CGRectIsNull(overlap)||CGRectIsEmpty(overlap))continue;
+            // Inspect the full Z-order for the Finder exception. Substantial
+            // regular windows in front of Safari block recovery.
+            if(!safariOwned){
+                if(CGRectGetWidth(overlap)>=64&&CGRectGetHeight(overlap)>=64)covered[i]=YES;
+                continue;
+            }
+            if(CGRectGetWidth(overlap)<CGRectGetWidth(d)*.5||CGRectGetHeight(overlap)<CGRectGetHeight(d)*.5)continue;
             covered[i]=YES;
             if(fabs(CGRectGetMinX(r)-CGRectGetMinX(d))<=4&&fabs(CGRectGetMinY(r)-CGRectGetMinY(d))<=4&&fabs(CGRectGetMaxX(r)-CGRectGetMaxX(d))<=4&&fabs(CGRectGetMaxY(r)-CGRectGetMaxY(d))<=4)matches++;
         }
     }
-    return matches==1;
+    // In the exceptional Finder context, fail closed on multiple displays.
+    return matches==1&&(!finderFront||count==1);
+}
+TBSafariContext CBCurrentSafariContext(void){
+    NSString *front=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
+    BOOL safari=[front isEqualToString:@"com.apple.Safari"];
+    BOOL finder=[front isEqualToString:@"com.apple.finder"];
+    return tb_safari_context(safari,finder,finder&&CBOnscreenSafariFullscreen());
 }
 static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expectedDocument,BOOL allowUnfocused){
-    NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if(document.visibilityState!=='visible'||fs!==%@||(fs&&!focused&&!%@))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false",allowUnfocused?@"true":@"false"];
+    NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if((document.hidden===true||document.visibilityState!=='visible')||fs!==%@||(fs&&!focused&&!%@))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false",allowUnfocused?@"true":@"false"];
     if(expectedDocument){
         NSData *data=[NSJSONSerialization dataWithJSONObject:@[expectedDocument] options:0 error:nil];
         NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
@@ -64,7 +86,7 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     // A focusless cached route is read-only until a fresh full scan proves
     // uniqueness for a command. Focused direct commands keep the fast path.
     BOOL allowUnfocused=fullscreen&&!expectedDocument&&cbFullscreenUnfocused&&CBOnscreenSafariFullscreen();
-    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||(fs&&!document.hasFocus()&&!%@)||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",allowUnfocused?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==11||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument,allowUnfocused)];
+    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||(document.hidden===true||document.visibilityState!=='visible')||(fs&&!document.hasFocus()&&!%@)||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",allowUnfocused?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==11||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument,allowUnfocused)];
     // The ordinary-window raw route is exactly the F4-tested specifier.
     // Do not replay ambiguous errors; only the explicit pre-execution miss
     // sentinel can trigger the legacy route discovery.
@@ -83,6 +105,11 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
 }
 NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS) {
     double started=NSProcessInfo.processInfo.systemUptime;
+    TBSafariContext context=CBCurrentSafariContext();
+    if(context==TB_SAFARI_NONE||(expectedDocument&&!tb_safari_target_allowed(context,fullscreen))){
+        if(failed)*failed=NO;return cbRouteMiss;
+    }
+    BOOL fullscreenOnly=context==TB_SAFARI_FULLSCREEN_ONLY;
     // A selected-tab fast path cannot prove that a separate fullscreen Space
     // is not now active. Re-audit periodically on reads and before a command
     // if the native window server reports a fullscreen Safari surface.
@@ -90,7 +117,8 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
     if(routeDocument.length&&!fullscreen&&(expectedDocument||started-cbLastFullscreenAudit>=.8)){
         cbLastFullscreenAudit=started;audit=CBOnscreenSafariFullscreen();
     }
-    if(routeDocument.length&&!audit){
+    if(routeDocument.length&&!audit&&(!fullscreenOnly||(fullscreen&&!expectedDocument))){
+        if(CBCurrentSafariContext()!=context){if(failed)*failed=NO;return @"";}
         BOOL directFailed=NO;
         NSString *result=evalDirectJS(fastJS?:bootstrap(),&directFailed,expectedDocument,routeDocument,fullscreen,fastJS!=nil);
         // Read-only recovery may rediscover after any transport failure.
@@ -104,9 +132,10 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
     NSString *js=bootstrap();
     if(!js.length){if(failed)*failed=YES;return nil;}
     BOOL nativeFullscreen=CBOnscreenSafariFullscreen();
+    if(fullscreenOnly&&!nativeFullscreen){if(failed)*failed=NO;return @"";}
     NSString *ordinaryCandidate=nil;
-    if(!expectedDocument){
-        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||document.visibilityState!=='visible'||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil,NO)];
+    if(!expectedDocument&&!fullscreenOnly){
+        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||(document.hidden===true||document.visibilityState!=='visible')||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil,NO)];
         NSString *error=nil,*result=CBRaw(ordinary,&error,2.0);
         if(!error&&result.length&&![result isEqualToString:cbRouteMiss]){
             NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id payload=data.length<=4*1024*1024?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
@@ -128,7 +157,12 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
             cbLastEmptyDiscovery=now;
         }
     }
-    NSString *probe=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||!%@||document.visibilityState!=='visible')return 'other';return document.hasFocus()?'focused':(%@?'visible':'other');})()",fullscreenPredicate,nativeFullscreen?@"true":@"false"];
+    if(fullscreenOnly&&!expectedDocument&&!routeDocument.length){
+        double now=NSProcessInfo.processInfo.systemUptime;
+        if(now-cbLastEmptyDiscovery<.20){if(failed)*failed=NO;return @"";}
+        cbLastEmptyDiscovery=now;
+    }
+    NSString *probe=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||!%@||(document.hidden===true||document.visibilityState!=='visible'))return 'other';return document.hasFocus()?'focused':(%@?'visible':'other');})()",fullscreenPredicate,nativeFullscreen?@"true":@"false"];
     NSString *script=[NSString stringWithFormat:
         @"tell application \"Safari\"\n"
          "with timeout of 2 seconds\n"
@@ -185,7 +219,9 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
          "set responseText to do JavaScript %@ in current tab of front window\n"
          "return {0, 0, responseText, false}\n"
          "end timeout\n"
-         "end tell",quote(probe),quote(guardedJS(js,YES,expectedDocument,NO)),quote(guardedJS(js,YES,expectedDocument,YES)),(expectedDocument&&fullscreen)?@"true":@"false",quote(guardedJS(js,NO,expectedDocument,NO))];
+         "end tell",quote(probe),quote(guardedJS(js,YES,expectedDocument,NO)),quote(guardedJS(js,YES,expectedDocument,YES)),(fullscreenOnly||(expectedDocument&&fullscreen))?@"true":@"false",quote(guardedJS(js,NO,expectedDocument,NO))];
+    // Recheck native eligibility immediately before the discovery/command AE.
+    if(CBCurrentSafariContext()!=context){if(failed)*failed=NO;return @"";}
     NSDictionary *err=nil; NSAppleEventDescriptor *d=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
     if(failed)*failed=err!=nil;
     if(err) NSLog(@"Safari bridge: %@",err);
