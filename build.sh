@@ -15,8 +15,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>55</string>
-<key>CFBundleShortVersionString</key><string>0.2.2</string>
+<key>CFBundleVersion</key><string>56</string>
+<key>CFBundleShortVersionString</key><string>0.2.3</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Read and control the active YouTube video in Safari.</string>
 </dict></plist>
@@ -36,7 +36,7 @@ mkdir -p "$appex/Contents/MacOS" "$appex/Contents/Resources"
 cp bridge-extension/Info.plist "$appex/Contents/"
 cp bridge-extension/manifest.json bridge-extension/background.js bridge-extension/content.js "$appex/Contents/Resources/"
 for target in x86_64-apple-macos11.0 arm64-apple-macos11.0; do
-  xcrun clang -target "$target" -fobjc-arc -fapplication-extension -bundle -framework Foundation -framework SafariServices bridge-extension/handler.m -o "$tmp/extension-$target"
+  xcrun clang -target "$target" -fobjc-arc -fapplication-extension -Xlinker -e -Xlinker _NSExtensionMain -framework Foundation -framework SafariServices bridge-extension/handler.m -o "$tmp/extension-$target"
 done
 xcrun lipo -create "$tmp/extension-x86_64-apple-macos11.0" "$tmp/extension-arm64-apple-macos11.0" -output "$appex/Contents/MacOS/ChapterBarLiveBridge"
 codesign --force --sign - --entitlements bridge-extension/entitlements.plist "$appex"

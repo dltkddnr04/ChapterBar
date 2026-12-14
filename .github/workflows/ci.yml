@@ -44,6 +44,16 @@ jobs:
           bash build.sh
           xcrun lipo build/ChapterBar.app/Contents/MacOS/ChapterBar -verify_arch x86_64 arm64
           codesign --verify --deep --strict --verbose=2 build/ChapterBar.app
+          appex=build/ChapterBar.app/Contents/PlugIns/ChapterBarLiveBridge.appex
+          plutil -lint "$appex/Contents/Info.plist"
+          xcrun lipo "$appex/Contents/MacOS/ChapterBarLiveBridge" -verify_arch x86_64 arm64
+          for arch in x86_64 arm64; do
+            xcrun otool -arch "$arch" -hv "$appex/Contents/MacOS/ChapterBarLiveBridge" | grep -w EXECUTE
+          done
+          # Verify registration in this disposable macOS runner's user domain.
+          pluginkit -a "$appex"
+          pluginkit -mAvvv -p com.apple.Safari.web-extension -i local.touchbarchapters.app.livebridge | tee /tmp/chapterbar-plugin.txt
+          grep -F local.touchbarchapters.app.livebridge /tmp/chapterbar-plugin.txt
       - name: Package
         id: package
         shell: bash

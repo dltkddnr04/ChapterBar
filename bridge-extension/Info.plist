@@ -6,11 +6,12 @@
 <key>CFBundleDisplayName</key><string>ChapterBar Live Bridge</string>
 <key>CFBundleExecutable</key><string>ChapterBarLiveBridge</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
-<key>CFBundleVersion</key><string>55</string>
-<key>CFBundleShortVersionString</key><string>0.2.2</string>
+<key>CFBundleVersion</key><string>56</string>
+<key>CFBundleShortVersionString</key><string>0.2.3</string>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSExtension</key><dict>
 <key>NSExtensionPointIdentifier</key><string>com.apple.Safari.web-extension</string>
 <key>NSExtensionPrincipalClass</key><string>CBExtensionHandler</string>
+<key>SFSafariWebExtensionManifestPath</key><string>Resources/manifest.json</string>
 </dict>
 </dict></plist>
