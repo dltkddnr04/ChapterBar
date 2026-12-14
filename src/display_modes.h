@@ -54,7 +54,37 @@ static inline void cb_motion_target(CBModeMotion *m,double target,double now,dou
     double value=cb_motion_value(*m,now);
     *m=(CBModeMotion){value,target,now,duration,true};
 }
+#define CB_CAROUSEL_SLIDE_SECONDS .42
 typedef struct {double left,width;} CBCardGeometry;
+// Progress lives in strip coordinates, not media seconds. Chapters with
+// different durations still have a continuous spatial fill boundary.
+typedef struct {
+    CBModeMotion correction;
+    double rendered;
+    long chapter;
+    bool valid;
+} CBCarouselFill;
+static inline double cb_carousel_fill_progress(CBCardGeometry card,double edge){
+    return card.width>0?cb_mode_clamp((edge-card.left)/card.width,0,1):0;
+}
+static inline double cb_carousel_fill_step(CBCarouselFill *f,double target,long chapter,double now,bool instant){
+    if(!f->valid||instant){
+        *f=(CBCarouselFill){.rendered=target,.chapter=chapter,.valid=true};
+        return target;
+    }
+    if(f->chapter!=chapter){
+        // Retarget from the last painted edge even when the previous slide
+        // was interrupted. The correction decays on the same easing curve
+        // as the carousel; live playback can advance the true target.
+        f->correction=(CBModeMotion){f->rendered-target,0,now,CB_CAROUSEL_SLIDE_SECONDS,true};
+        f->chapter=chapter;
+    }
+    f->rendered=target+cb_motion_value(f->correction,now);
+    return f->rendered;
+}
+static inline bool cb_carousel_fill_active(CBCarouselFill f,double now){
+    return f.valid&&cb_motion_active(f.correction,now);
+}
 static inline long cb_card_at(const CBCardGeometry *cards,size_t n,double position){
     for(size_t i=0;i<n;i++)if(position>=cards[i].left&&position<cards[i].left+cards[i].width)return (long)i;
     return -1;

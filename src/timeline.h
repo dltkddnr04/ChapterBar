@@ -7,6 +7,8 @@
 @interface Timeline : NSView
 @property(nonatomic) CBDisplayMode displayMode;
 @property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
+@property CBCarouselFill carouselFill;
+@property double carouselFillEdge;
 @property(strong) NSTimer *carouselHoldTimer;
 @property double carouselHoldDeadline,carouselScrubStart,carouselScrubEnd;
 @property NSInteger carouselPressedIndex,carouselExpandedIndex;

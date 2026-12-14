@@ -44,6 +44,25 @@ int main(void){
     assert(cb_chapter_seek(400,400,10,100)==100);
     assert(cb_chapter_seek(-5,400,10,100)==10&&cb_chapter_seek(405,400,10,100)==100);
     assert(cb_chapter_seek(NAN,400,10,100)==10&&cb_chapter_seek(10,0,10,100)==10);
+    // Forward and backward jumps sweep in card-space, including gaps,
+    // not in seconds or with independently snapping card percentages.
+    CBCarouselFill fill={0};
+    CBCardGeometry strip[]={{0,40},{45,100},{150,50}};
+    assert(cb_carousel_fill_step(&fill,20,0,1,false)==20);
+    assert(cb_carousel_fill_step(&fill,175,2,2,false)==20);
+    assert(cb_carousel_fill_active(fill,2.1));
+    double edge=cb_carousel_fill_step(&fill,175,2,2.21,false);
+    assert(fabs(edge-97.5)<1e-8);
+    assert(cb_carousel_fill_progress(strip[0],edge)==1);
+    assert(fabs(cb_carousel_fill_progress(strip[1],edge)-.525)<1e-8);
+    assert(cb_carousel_fill_progress(strip[2],edge)==0);
+    assert(fabs(cb_carousel_fill_step(&fill,10,0,2.21,false)-edge)<1e-8);
+    assert(fabs(cb_carousel_fill_step(&fill,10,0,3,false)-10)<1e-8);
+    assert(!cb_carousel_fill_active(fill,3));
+    assert(cb_carousel_fill_step(&fill,190,2,4,true)==190);
+    assert(cb_carousel_fill_step(&fill,192,2,4.1,false)==192);
+    assert(!cb_carousel_fill_active(fill,4.1));
+    puts("PASS: carousel fill sweeps across cards, reverses continuously and bypasses interpolation during scrub");
     CBModeMotion m={0};cb_motion_target(&m,100,0,.38,false);
     cb_motion_target(&m,200,1,.38,false);
     assert(cb_motion_value(m,1)==100&&cb_motion_active(m,1.1));

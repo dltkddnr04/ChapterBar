@@ -54,7 +54,16 @@ int main(void){@autoreleasepool{
     [v endCarouselAt:cx+20];assert(ends==1&&seeks==2);
     NSMutableArray *many=[NSMutableArray array];for(int i=0;i<20;i++)[many addObject:ch(i*10,[NSString stringWithFormat:@"Chapter %d with title",i])];
     [v acceptState:state(many,1)];[v updateAlternateLayoutAt:7 time:1];assert(v.carouselOffset==0);
-    [v updateAlternateLayoutAt:8 time:195];[v updateAlternateLayoutAt:9 time:195];assert(fabs(v.carouselOffset-(NSWidth(v.carouselViewport)-v.carouselLength))<.01);
+    double initialFill=v.carouselFillEdge;
+    [v updateAlternateLayoutAt:8 time:195];assert(fabs(v.carouselFillEdge-initialFill)<.01);
+    [v updateAlternateLayoutAt:8.21 time:195];double middleFill=v.carouselFillEdge;
+    assert(middleFill>initialFill&&cb_carousel_fill_active(v.carouselFill,8.21));
+    [v updateAlternateLayoutAt:9 time:195];assert(v.carouselFillEdge>middleFill&&!cb_carousel_fill_active(v.carouselFill,9));
+    assert(fabs(v.carouselOffset-(NSWidth(v.carouselViewport)-v.carouselLength))<.01);
+    double endFill=v.carouselFillEdge;
+    [v updateAlternateLayoutAt:9.1 time:1];assert(fabs(v.carouselFillEdge-endFill)<.01);
+    [v updateAlternateLayoutAt:9.31 time:1];assert(v.carouselFillEdge<endFill);
+    [v updateAlternateLayoutAt:9.8 time:195];
     // Resize invalidates the previous hit-test geometry, even before repaint.
     [v setFrameSize:NSMakeSize(490,30)];assert(NSIsEmptyRect(v.carouselViewport));
     [v updateAlternateLayoutAt:10 time:195];assert(v.carouselOffset>=NSWidth(v.carouselViewport)-v.carouselLength-.01);

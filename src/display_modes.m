@@ -55,6 +55,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
 - (void)resetModeLayout {
     [self cancelCarouselInput];
     self.wideMotion=(CBModeMotion){0};self.carouselMotion=(CBModeMotion){0};
+    self.carouselFill=(CBCarouselFill){0};self.carouselFillEdge=0;
     self.modeTrackRect=NSZeroRect;self.modeInputRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     self.wideRenderedLayout=(CBWideLayout){0};
     self.carouselChapters=nil;self.carouselGeometry=nil;self.carouselLength=0;self.carouselCachedWidth=0;
@@ -120,12 +121,17 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     BOOL changed=self.carouselActive!=(NSInteger)i;
     if(self.carouselExpandedIndex>=0&&!self.carouselScrubbing&&!cb_motion_active(self.carouselExpandMotion,now)){self.carouselExpandedIndex=-1;self.carouselExpandMotion=(CBModeMotion){0};}
     self.carouselActive=(NSInteger)i;
+    double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
+    double edge=cards[i].left+cards[i].width*cb_card_progress(time,a,b);
+    CBCarouselFill fill=self.carouselFill;
+    self.carouselFillEdge=cb_carousel_fill_step(&fill,edge,(long)i,now,rebuilt||self.carouselScrubbing||self.carouselExpandedIndex>=0||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue]);
+    self.carouselFill=fill;
     CBModeMotion m=self.carouselMotion;
     if(self.carouselLength<=viewport){
         self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,0,true);
     }else if(!self.carouselTracking&&self.carouselExpandedIndex<0){
         if(rebuilt||changed||now>=self.carouselBrowseUntil){
-            self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,.42,rebuilt);
+            self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,CB_CAROUSEL_SLIDE_SECONDS,rebuilt);
         }
     }
     self.carouselMotion=m;
@@ -293,8 +299,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
         NSString *title=CBCardTitle(cs,i,YES);
         NSRect label=NSInsetRect(r,fmin(8,w*.25),0);double natural=[self modeTitleWidth:title];
         CBModeDrawText(title,label,light,YES,YES,natural);
-        double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
-        double progress=cb_card_progress(time,a,b);
+        double progress=cb_carousel_fill_progress(cards[i],self.carouselFillEdge);
         if(progress>0){
             [NSGraphicsContext saveGraphicsState];[shape addClip];NSRectClip(CBModeRect(x,y,w*progress,h));
             [[NSColor colorWithWhite:.94 alpha:1] setFill];NSRectFill(r);
@@ -341,7 +346,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     double cw=fmin(w,self.modeClockWidth);
     CBModeDrawText(clock,CBModeRect(w-cw,0,cw,h),CBModeClock(),YES,NO,cw);
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
-    BOOL animate=self.displayMode==CB_MODE_WIDE?(!self.dragging&&cb_motion_active(self.wideMotion,now)):(cb_motion_active(self.carouselMotion,now)||self.carouselBrowseUntil>now||cb_motion_active(self.carouselExpandMotion,now));
+    BOOL animate=self.displayMode==CB_MODE_WIDE?(!self.dragging&&cb_motion_active(self.wideMotion,now)):(cb_motion_active(self.carouselMotion,now)||self.carouselBrowseUntil>now||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now));
     [self updateTimeFadeTimer:advancing||animate||self.dragging];
 }
 @end
