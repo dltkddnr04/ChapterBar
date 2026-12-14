@@ -591,7 +591,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         }
         [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"ChapterBar v%@ 업데이트",output];
-        alert.informativeText=[NSString stringWithFormat:@"v%@ → v%@\n검증 후 자동 재시작합니다.\n미공증 앱입니다. 신뢰하면 ChapterBar의 격리 속성만 제거합니다.",current,output];
+        alert.informativeText=[NSString stringWithFormat:@"v%@ → v%@\n앱을 자동으로 재시작합니다.",current,output];
         [alert addButtonWithTitle:@"업데이트"];[alert addButtonWithTitle:@"취소"];
         if([alert runModal]!=NSAlertFirstButtonReturn){[self setUpdateBusy:NO title:nil];return;}
         [self setUpdateBusy:YES title:@"다운로드 및 검증 중…"];
