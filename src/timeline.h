@@ -6,7 +6,11 @@
 #import "display_modes.h"
 @interface Timeline : NSView
 @property(nonatomic) CBDisplayMode displayMode;
-@property CBModeMotion wideMotion,carouselMotion;
+@property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
+@property(strong) NSTimer *carouselHoldTimer;
+@property double carouselHoldDeadline,carouselScrubStart,carouselScrubEnd;
+@property NSInteger carouselPressedIndex,carouselExpandedIndex;
+@property BOOL carouselScrubbing;
 @property NSRect modeTrackRect,modeInputRect,carouselViewport;
 @property CBWideLayout wideRenderedLayout;
 @property double modeClockWidth,modeClockDuration;
@@ -63,6 +67,7 @@
 - (void)updateAlternateLayoutAt:(double)now time:(double)time;
 - (BOOL)beginCarouselAt:(CGFloat)x;
 - (void)moveCarouselTo:(CGFloat)x;
+- (void)activateCarouselHoldAt:(double)now;
 - (void)endCarouselAt:(CGFloat)x;
 - (void)cancelCarouselInput;
 @end

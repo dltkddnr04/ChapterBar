@@ -64,7 +64,7 @@ Select **표시 모드 (Display Mode)** in the ChapterBar menu bar icon. The pre
 
 - **타임라인 (Timeline, default):** the original chapter timeline, heatmap, title and clock.
 - **와이드 (Wide):** large chapter title on the left, timeline in the remaining space and large clock on the right. The timeline smoothly resizes as the title changes; long titles fade at the right edge.
-- **챕터 캐러셀 (Chapter Carousel):** tap a card to seek, or drag horizontally to browse. Cards fill with playback progress, and the active card slides toward the center without exposing empty edges. When all cards fit, the entire strip is centered and scrolling is disabled.
+- **챕터 캐러셀 (Chapter Carousel):** tap a card to seek, or drag horizontally to browse. Cards fill with playback progress, and the active card slides toward the center without exposing empty edges. When all cards fit, the entire strip is centered and scrolling is disabled. Long-press a card to expand it across the carousel for chapter-local scrubbing; release to commit and return to the strip.
 
 ## Troubleshooting
 

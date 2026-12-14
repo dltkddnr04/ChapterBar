@@ -30,6 +30,28 @@ int main(void){@autoreleasepool{
     double cx=off+cards[1].left+cards[1].width*.5;
     assert([v beginCarouselAt:cx]);[v endCarouselAt:cx];assert(seeks==2&&target==10);
     assert([v beginCarouselAt:cx]);[v moveCarouselTo:cx+20];[v endCarouselAt:cx+20];assert(seeks==2&&v.carouselOffset==off);
+    // A stationary long touch expands the pressed card, including when
+    // the entire strip fits. The viewport maps only to its chapter.
+    __block int previews=0,ends=0,cancels=0;__block NSString *gesture=nil;
+    v.command=^(NSString *op,double t,NSString *g){
+        if([op isEqual:@"seek"]){seeks++;target=t;}
+        if([op isEqual:@"scrubPreview"]){previews++;target=t;gesture=g;}
+        if([op isEqual:@"scrubEnd"]){ends++;target=t;assert([gesture isEqual:g]);}
+        if([op isEqual:@"scrubCancel"]){cancels++;assert([gesture isEqual:g]);}
+    };
+    assert([v beginCarouselAt:cx]);
+    [v activateCarouselHoldAt:v.carouselHoldDeadline-.01];assert(!v.carouselScrubbing);
+    v.carouselHoldDeadline=CACurrentMediaTime()-.01;[v activateCarouselHoldAt:CACurrentMediaTime()];
+    assert(v.carouselScrubbing&&v.dragging&&v.carouselExpandedIndex==1&&previews==1);
+    assert(v.carouselScrubStart==10&&v.carouselScrubEnd==100);
+    double vx=NSWidth(v.carouselViewport);
+    [v moveCarouselTo:vx*.5];assert(fabs(v.dragTime-55)<.001);
+    [v endCarouselAt:vx*.75];assert(ends==1&&fabs(target-77.5)<.001&&!v.dragging&&!v.carouselTracking&&!v.carouselScrubbing&&seeks==2);
+    [v resetModeLayout];[v updateAlternateLayoutAt:6.5 time:1];
+    assert([v beginCarouselAt:cx]);v.carouselHoldDeadline=CACurrentMediaTime()-.01;[v activateCarouselHoldAt:CACurrentMediaTime()];
+    [v cancelInput];assert(cancels==1&&ends==1&&!v.carouselScrubbing&&v.carouselExpandedIndex==-1&&!v.carouselHoldTimer);
+    assert([v beginCarouselAt:cx]);[v moveCarouselTo:cx+20];assert(!v.carouselHoldTimer&&!v.carouselScrubbing);
+    [v endCarouselAt:cx+20];assert(ends==1&&seeks==2);
     NSMutableArray *many=[NSMutableArray array];for(int i=0;i<20;i++)[many addObject:ch(i*10,[NSString stringWithFormat:@"Chapter %d with title",i])];
     [v acceptState:state(many,1)];[v updateAlternateLayoutAt:7 time:1];assert(v.carouselOffset==0);
     [v updateAlternateLayoutAt:8 time:195];[v updateAlternateLayoutAt:9 time:195];assert(fabs(v.carouselOffset-(NSWidth(v.carouselViewport)-v.carouselLength))<.01);

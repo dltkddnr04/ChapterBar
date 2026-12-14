@@ -59,6 +59,12 @@ static inline long cb_card_at(const CBCardGeometry *cards,size_t n,double positi
     for(size_t i=0;i<n;i++)if(position>=cards[i].left&&position<cards[i].left+cards[i].width)return (long)i;
     return -1;
 }
+// A held card maps the entire viewport to its chapter interval, independently
+// of the animated rectangle. Keep the endpoints stable during the gesture.
+static inline double cb_chapter_seek(double x,double viewport,double start,double end){
+    if(!isfinite(x)||viewport<=0||end<=start)return start;
+    return start+(end-start)*cb_mode_clamp(x/viewport,0,1);
+}
 static inline double cb_card_progress(double time,double start,double end){
     return end>start?cb_mode_clamp((time-start)/(end-start),0,1):0;
 }

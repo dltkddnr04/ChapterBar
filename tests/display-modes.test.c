@@ -39,6 +39,11 @@ int main(void){
         }
     }
     puts("PASS: carousel edge fades follow actual overflow, vanish at boundaries and ramp continuously");
+    assert(cb_chapter_seek(0,400,10,100)==10);
+    assert(cb_chapter_seek(200,400,10,100)==55);
+    assert(cb_chapter_seek(400,400,10,100)==100);
+    assert(cb_chapter_seek(-5,400,10,100)==10&&cb_chapter_seek(405,400,10,100)==100);
+    assert(cb_chapter_seek(NAN,400,10,100)==10&&cb_chapter_seek(10,0,10,100)==10);
     CBModeMotion m={0};cb_motion_target(&m,100,0,.38,false);
     cb_motion_target(&m,200,1,.38,false);
     assert(cb_motion_value(m,1)==100&&cb_motion_active(m,1.1));

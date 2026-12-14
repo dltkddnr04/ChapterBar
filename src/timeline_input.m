@@ -90,7 +90,7 @@
 - (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&(self.dragging||self.carouselTracking)){CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;if(self.carouselTracking)[self moveCarouselTo:x];else {[self updateDragX:x];[self sendScrubPreview];}}}
 - (void)scrollWheel:(NSEvent *)event {
     if(self.displayMode!=CB_MODE_CAROUSEL){[super scrollWheel:event];return;}
-    if(self.carouselTracking)return;
+    if(self.carouselTracking||self.carouselExpandedIndex>=0)return;
     double now=CACurrentMediaTime();[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
     if(self.carouselLength<=NSWidth(self.carouselViewport))return;
     double delta=fabs(event.scrollingDeltaX)>fabs(event.scrollingDeltaY)?event.scrollingDeltaX:event.scrollingDeltaY;

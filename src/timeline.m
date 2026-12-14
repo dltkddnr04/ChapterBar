@@ -106,7 +106,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    [super viewDidMoveToWindow];if(self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
@@ -122,7 +122,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     NSDictionary *oldState=self.state;NSImage *oldHeat=self.heatImage;
     if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
     else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];[self resetModeLayout];}
-    else if(self.displayMode!=CB_MODE_TIMELINE&&(self.dragging||self.carouselTracking)&&(![self.state[@"duration"] isEqual:obj[@"duration"]]||![self.state[@"chapters"] isEqual:obj[@"chapters"]])){[self cancelInput];[self resetModeLayout];}
+    else if(self.displayMode!=CB_MODE_TIMELINE&&(self.dragging||self.carouselTracking||self.carouselExpandedIndex>=0&&self.displayMode==CB_MODE_CAROUSEL)&&(![self.state[@"duration"] isEqual:obj[@"duration"]]||![self.state[@"chapters"] isEqual:obj[@"chapters"]])){[self cancelInput];[self resetModeLayout];}
     if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]){[self clearPending];}
