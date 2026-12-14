@@ -23,7 +23,13 @@ verify_archive(){
 take_mutation_lock(){
     local helper="$1" dest="$2" marker="$3" i
     [[ ! -e "$dest/.chapterbar-mutation.lock" && ! -L "$dest/.chapterbar-mutation.lock" ]] || die "Legacy lock present; confirm no older updater is running before removing it."
-    "$helper" --hold-lock "$dest/.chapterbar-mutation.flock" "$marker" "$" >/dev/null 2>&1 &
+    if ! "$helper" --supports-lock >/dev/null 2>&1; then
+        [[ ! -e "$dest/.chapterbar-mutation.flock" ]] || die "Modern lock requires v0.3.4 or newer installer."
+        mkdir "$dest/.chapterbar-mutation.lock" 2>/dev/null || die "Another installation/update is active."
+        legacy_mutation_lock="$dest/.chapterbar-mutation.lock"
+        return 0
+    fi
+    "$helper" --hold-lock "$dest/.chapterbar-mutation.flock" "$marker" "$$" >/dev/null 2>&1 &
     mutation_pid=$!
     for i in $(seq 1 40); do
         if [[ -f "$marker" && ! -L "$marker" ]] && kill -0 "$mutation_pid" 2>/dev/null; then return 0; fi
@@ -34,6 +40,7 @@ take_mutation_lock(){
     die "Another installer/update is active or the mutation lock is unavailable."
 }
 release_mutation_lock(){
+    if [[ -n "${legacy_mutation_lock:-}" ]]; then rmdir "$legacy_mutation_lock" 2>/dev/null || true; legacy_mutation_lock=; fi
     if [[ -n "${mutation_pid:-}" ]]; then kill "$mutation_pid" 2>/dev/null || true; wait "$mutation_pid" 2>/dev/null || true; mutation_pid=; fi
 }
 recovery_bundle_version(){

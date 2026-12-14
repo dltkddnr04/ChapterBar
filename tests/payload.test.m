@@ -22,5 +22,8 @@ int main(void){@autoreleasepool{
     assert(tb_valid_state(tb_expand_state(delta,seed)));
     delta[@"documentToken"]=@"other";assert(tb_expand_state(delta,seed)==nil);
     delta[@"documentToken"]=@"doc";delta[@"metadataToken"]=@"m2";assert(tb_expand_state(delta,seed)==nil);
-    puts("PASS: Foundation JSON validation assertions");
+    NSArray *keys=@[@"id",@"documentToken",@"fullscreenTarget",@"presentationRevision",@"duration",@"time",@"rate",@"paused",@"seeking",@"chapters",@"diagnostics",@"heatImage",@"metadataToken"];
+    NSArray *bad=@[NSNull.null,@[],@{},@"",@(NAN),@(-1),@"a"];
+    for(unsigned i=0;i<4096;i++){@autoreleasepool{NSMutableDictionary *probe=[valid mutableCopy];probe[keys[i%keys.count]]=bad[(i/keys.count)%bad.count];(void)tb_valid_state(probe);}}
+    puts("PASS: Foundation JSON validation assertions and 4096 shape mutations");
 }return 0;}

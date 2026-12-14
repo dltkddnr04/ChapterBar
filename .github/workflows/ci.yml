@@ -27,6 +27,10 @@ jobs:
         with:
           node-version: '22'
       - run: bash tests/run.sh
+      - name: Sanitized state-machine stress
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/request-state.test.c -o /tmp/chapterbar-state-stress
+          /tmp/chapterbar-state-stress
 
   build:
     name: Build Universal app

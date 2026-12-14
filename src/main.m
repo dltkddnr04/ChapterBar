@@ -92,7 +92,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 @property double lastPollAt,lastFullPollAt,targetUncertainSince;
 @property double lastPreviewAt,lastPreviewTarget;
 @property(copy) NSString *lastPreviewGesture;
-@property BOOL targetUncertain;
+@property CBTargetState targetState;
+@property(readonly) BOOL targetUncertain;
 @property BOOL presented, enabled;
 @property CBRequestState requestState;
 @property(readonly) BOOL polling,busy;
@@ -110,6 +111,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 @implementation Delegate
 - (BOOL)polling{return cb_request_polling(self.requestState);}
 - (BOOL)busy{return cb_request_busy(self.requestState);}
+- (BOOL)targetUncertain{return self.targetState==CB_TARGET_UNCERTAIN;}
 - (NSString *)versionLabel {
     NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     return version.length?[NSString stringWithFormat:@"ChapterBar v%@",version]:@"ChapterBar";
@@ -287,7 +289,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(activeSpaceChanged:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
     NSString *recoveryScript=[NSBundle.mainBundle pathForResource:@"update" ofType:@"sh"];
-    if(recoveryScript.length)runUpdateTask(recoveryScript,@[@"recover",NSBundle.mainBundle.bundlePath,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],[NSString stringWithFormat:@"%d",getpid()]],^(int status,NSString *output){if(status!=0&&output.length)NSLog(@"Update recovery: %@",output);});
+    if(recoveryScript.length)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{runUpdateTask(recoveryScript,@[@"recover",NSBundle.mainBundle.bundlePath,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],[NSString stringWithFormat:@"%d",getpid()]],^(int status,NSString *output){if(status!=0&&output.length)NSLog(@"Update recovery: %@",output);});});
     NSArray *args=NSProcessInfo.processInfo.arguments;NSUInteger readyIndex=[args indexOfObject:@"--update-ready"];
     if(readyIndex!=NSNotFound&&readyIndex+1<args.count){
         NSString *stage=[args[readyIndex+1] stringByStandardizingPath],*parent=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent;
@@ -333,9 +335,9 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
     self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;
     // Cancel input without dispatching a command to a departing document.
-    self.targetUncertain=YES;[self.timeline clearState];self.lastStateKey=nil;
+    self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);[self.timeline clearState];self.lastStateKey=nil;
     if(hadTarget)[self dismissModal];
-    self.targetUncertain=NO;self.targetUncertainSince=0;
+    self.targetState=cb_target_transition(self.targetState,CB_TARGET_INVALIDATE);self.targetUncertainSince=0;
     [self updatePlaybackButton];
 }
 - (void)activeSpaceChanged:(NSNotification *)note {
@@ -359,12 +361,12 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     BOOL sameRevision=[old[@"presentationRevision"] isEqual:obj[@"presentationRevision"]];
     if(tb_rearm_presentation(old!=nil,sameDocument,sameMode,sameRevision,self.targetUncertain)){
         NSLog(@"Safari presentation context changed: doc=%d mode=%d revision=%d",sameDocument,sameMode,sameRevision);
-        self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.targetUncertain=YES;
+        self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);
         [self dismissModal];[self.timeline clearPending];
         self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.12);
     }
-    self.targetUncertain=NO;self.targetUncertainSince=0;
-    [self.timeline acceptState:obj];[self updatePlaybackButton];[self show];
+    self.targetUncertainSince=0;
+    [self.timeline acceptState:obj];self.targetState=cb_target_transition(self.targetState,CB_TARGET_ACCEPT);[self updatePlaybackButton];[self show];
 }
 - (void)frontApplicationChanged:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(),^{
@@ -380,7 +382,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 - (TBSessionPhase)sessionPhase {
     BOOL interactive=self.timeline.dragging||self.timeline.pendingSeek||[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue]||[self.timeline.state[@"seeking"] boolValue];
-    return tb_session_phase(self.enabled,[self safariFront],self.setupWizard.isRunning,CACurrentMediaTime()<self.bridgeRetryAt,self.targetUncertain,self.timeline.state!=nil,interactive);
+    return tb_session_phase(self.enabled,[self safariFront],self.setupWizard.isRunning,CACurrentMediaTime()<self.bridgeRetryAt,self.targetUncertain,self.targetState==CB_TARGET_VERIFIED&&self.timeline.state!=nil,interactive);
 }
 - (void)tick:(id)sender {
     TBSessionPhase phase=[self sessionPhase];
@@ -427,7 +429,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
             // period, but block all commands until identity is verified again.
             if(!failed&&!result.length&&self.timeline.state){
                 if(!self.targetUncertain){
-                    self.targetUncertain=YES;self.targetUncertainSince=CACurrentMediaTime();
+                    self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);self.targetUncertainSince=CACurrentMediaTime();
                     self.presentationEpoch++;self.pendingCommand=nil;
                     [self.timeline cancelInput];[self.timeline clearPending];
                     [self updatePlaybackButton];
@@ -450,7 +452,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (void)togglePlayback:(id)sender {[self send:@"toggle" time:0 gesture:nil];}
 - (void)updatePlaybackButton {
     BOOL active=[self.timeline.state[@"active"] boolValue], paused=[self.timeline.state[@"paused"] boolValue];
-    self.playButton.enabled=active&&!self.targetUncertain&&!self.busy&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
+    self.playButton.enabled=active&&self.targetState==CB_TARGET_VERIFIED&&!self.busy&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
     if(!active)return;
     NSImage *image=paused?self.playIcon:self.pauseIcon;
     // Both normal and alternate images agree; the native button's internal
@@ -504,7 +506,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
             __block BOOL allowed=NO;
             dispatch_sync(dispatch_get_main_queue(),^{
                 allowed=tb_command_allowed(epoch,self.commandEpoch,presentation,self.presentationEpoch,
-                    self.enabled&&!self.targetUncertain,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
+                    self.enabled&&self.targetState==CB_TARGET_VERIFIED,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
                     CACurrentMediaTime()>=self.bridgeRetryAt);
             });
             BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed,documentToken,documentToken,routeFullscreen,direct):nil;
@@ -524,7 +526,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
                     if(tb_valid_state(state)&&[state[@"id"] isEqual:videoID]&&[state[@"documentToken"] isEqual:documentToken]){
                         self.lastPollAt=CACurrentMediaTime();if(full)self.lastFullPollAt=self.lastPollAt;
                         [self acceptSafariState:state];
-                    }else {self.lastPollAt=0;self.lastFullPollAt=0;self.targetUncertain=YES;self.targetUncertainSince=CACurrentMediaTime();[self.timeline cancelInput];}
+                    }else {self.lastPollAt=0;self.lastFullPollAt=0;self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);self.targetUncertainSince=CACurrentMediaTime();[self.timeline cancelInput];}
                 }
                 dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.requestState=cb_request_transition(self.requestState,CB_END_COMMAND);
                 if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&![commandResult isEqualToString:@"ok"]){[self.timeline cancelInput];}

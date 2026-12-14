@@ -23,6 +23,7 @@ static int hold_lock(const char *path,const char *ready,const char *parent){
     close(fd);return 0;
 }
 int main(int argc,char **argv){
+    if(argc==2&&strcmp(argv[1],"--supports-lock")==0)return 0;
     if(argc==5&&strcmp(argv[1],"--hold-lock")==0)return hold_lock(argv[2],argv[3],argv[4]);
     struct stat a,b;
     if(argc!=3||lstat(argv[1],&a)||lstat(argv[2],&b)||!S_ISDIR(a.st_mode)||!S_ISDIR(b.st_mode)||a.st_dev!=b.st_dev){

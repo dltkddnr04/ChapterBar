@@ -14,6 +14,7 @@ bash -n install.sh
 bash tests/install.test.sh
 bash -n src/update.sh
 bash tests/update.test.sh
+bash tests/recovery.test.sh
 for f in tests/*.test.c; do
   cc -std=c11 -Wall -Wextra -Werror "$f" -lm -o "$tmp/test"
   "$tmp/test"
@@ -21,6 +22,8 @@ done
 if [[ $(uname -s) == Darwin ]]; then
   xcrun clang -fobjc-arc -framework Foundation tests/payload.test.m -o "$tmp/payload"
   "$tmp/payload"
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m -o "$tmp/platform"
+  "$tmp/platform"
   xcrun clang -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap"
   mkdir "$tmp/a" "$tmp/b"
   echo old > "$tmp/a/version"; echo new > "$tmp/b/version"

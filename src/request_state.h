@@ -13,4 +13,9 @@ static inline CBRequestState cb_request_transition(CBRequestState s,CBRequestEve
 }
 static inline bool cb_request_polling(CBRequestState s){return s==CB_REQ_POLL||s==CB_REQ_POLL_THEN_COMMAND;}
 static inline bool cb_request_busy(CBRequestState s){return s==CB_REQ_COMMAND||s==CB_REQ_POLL_THEN_COMMAND;}
+typedef enum { CB_TARGET_ABSENT,CB_TARGET_UNCERTAIN,CB_TARGET_VERIFIED } CBTargetState;
+typedef enum { CB_TARGET_INVALIDATE,CB_TARGET_LOST,CB_TARGET_ACCEPT } CBTargetEvent;
+static inline CBTargetState cb_target_transition(CBTargetState s,CBTargetEvent e){
+    (void)s;switch(e){case CB_TARGET_INVALIDATE:return CB_TARGET_ABSENT;case CB_TARGET_LOST:return CB_TARGET_UNCERTAIN;case CB_TARGET_ACCEPT:return CB_TARGET_VERIFIED;}return CB_TARGET_ABSENT;
+}
 #endif
