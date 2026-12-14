@@ -18,21 +18,21 @@ verify_archive(){
     actual=$(shasum -a 256 "$1" | awk '{print $1}') || return 1
     [[ "$actual" == "$expected" ]]
 }
-ask(){
-    local answer
-    printf '%s [y/N] ' "$1" >/dev/tty 2>/dev/null || return 1
-    read -r answer </dev/tty || return 1
-    [[ "$answer" == y || "$answer" == Y || "$answer" == yes || "$answer" == YES ]]
-}
 main(){
     if [[ "$#" == 1 && "$1" == --help ]]; then
-        say "Usage: bash install.sh [--skip-setup]"
-        say "Installs or updates ChapterBar; --skip-setup skips Safari guidance, not security consent."
+        say "Usage: bash install.sh [--trust-release]"
+        say "--trust-release: remove quarantine only from the verified ChapterBar bundle."
         return 0
     fi
-    local setup=1
-    if [[ "$#" == 1 && "$1" == --skip-setup ]]; then setup=0
-    elif [[ "$#" != 0 ]]; then die "Unknown argument. Use --help."; fi
+    local trust=0 setup=1
+    while [[ "$#" -gt 0 ]]; do
+        case "$1" in
+            --trust-release) trust=1 ;;
+            --skip-setup) setup=0 ;;
+            *) die "Unknown argument. Use --help." ;;
+        esac
+        shift
+    done
     [[ "$(uname -s)" == Darwin ]] || die "macOS required."
     [[ "$(id -u)" != 0 ]] || die "Run as your normal user, not with sudo."
     local tag url version bundle dest
@@ -97,14 +97,11 @@ main(){
     backup="$stage/previous.app"
     ditto "$bundle" "$stage/ChapterBar.app"
     codesign --verify --deep --strict "$stage/ChapterBar.app" || die "Staged signature verification failed."
-    say "ChapterBar는 Apple 미공증 앱입니다."
-    if ask "ChapterBar를 신뢰하고 이 앱의 격리 속성을 제거할까요?"; then
-        # Remove only an existing attribute on this verified staged bundle.
+    # Explicit command-line opt-in; never prompt or change global security settings.
+    if [[ "$trust" == 1 ]]; then
         if xattr -lr "$stage/ChapterBar.app" | grep 'com.apple.quarantine' >/dev/null; then
             xattr -dr com.apple.quarantine "$stage/ChapterBar.app" || die "Could not remove quarantine."
         fi
-    else
-        say "Quarantine unchanged. If blocked, use macOS Privacy & Security after verifying the source."
     fi
     say "설치 중…"
     # Stop only ChapterBar processes belonging to this user.
@@ -124,21 +121,13 @@ main(){
         die "Installed signature verification failed; restoring previous app."
     fi
     finished=1
-    local wizard=0
-    # Older releases still need the original guidance.
-    if [[ "$setup" == 1 ]]; then
-        local major minor patch
-        IFS=. read -r major minor patch <<< "$version"
-        if (( 10#$major > 0 || 10#$minor > 1 || (10#$minor == 1 && 10#$patch >= 38) )); then
-            if [[ ! -e "$backup" ]]; then wizard=1; fi
-        else
-            say "Safari > Settings > Advanced > Show features for web developers"
-            say "Safari > Settings > Developer > Automation > Allow JavaScript from Apple Events"
-            if ask "Open Safari? / Safari를 열까요?"; then open -a Safari || true; fi
-        fi
-    fi
+    # Safari setup belongs entirely to the app, not the terminal.
     launch_app(){
-        if [[ "$wizard" == 1 ]]; then open "$app" --args --setup; else open "$app"; fi
+        if [[ "$setup" == 1 && ! -e "$backup" ]]; then
+            open "$app" --args --setup
+        else
+            open "$app"
+        fi
     }
     if ! launch_app; then
         say "Installed successfully, but macOS could not launch the app."

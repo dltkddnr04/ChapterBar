@@ -29,12 +29,12 @@ Touch Bar가 있는 Mac과 Safari가 필요합니다.
 ### 원커맨드 설치 및 업데이트 (권장)
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/dltkddnr04/ChapterBar/main/install.sh) && bash -c "$script"
+script=$(curl -fsSL https://raw.githubusercontent.com/dltkddnr04/ChapterBar/main/install.sh) && bash -c "$script" -- --trust-release
 ```
 
 설치 및 실행까지 자동으로 진행합니다. 관리자 권한이나 Homebrew는 필요하지 않습니다. 동일 명령으로 업데이트할 수도 있습니다.
 
-최초 설치 시 Safari 연결 설정 마법사의 안내를 따라 주세요. 앱은 공증되지 않았으며, 격리 속성 제거는 사용자의 동의를 받아 ChapterBar에만 적용합니다.
+최초 설치 후 앱의 Safari 연결 설정 마법사가 실행됩니다. 위 명령의 `--trust-release`는 미공증 ChapterBar 앱에 한해 격리 속성을 제거하는 데 동의하는 옵션입니다. 공식 배포본을 신뢰하는 경우에만 실행하세요.
 
 [설치 스크립트 소스 확인](install.sh)
 

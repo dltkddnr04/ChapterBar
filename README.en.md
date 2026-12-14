@@ -29,12 +29,12 @@ Requires a Mac with a Touch Bar and Safari.
 ### One-command install and update (recommended)
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/dltkddnr04/ChapterBar/main/install.sh) && bash -c "$script"
+script=$(curl -fsSL https://raw.githubusercontent.com/dltkddnr04/ChapterBar/main/install.sh) && bash -c "$script" -- --trust-release
 ```
 
 Installs and launches ChapterBar automatically. No Homebrew or sudo required. Run the same command to update.
 
-Follow the Safari setup wizard on first installation. The app is not notarized; quarantine removal requires consent and applies only to ChapterBar.
+The app opens its Safari setup wizard after a fresh install. The `--trust-release` option authorizes quarantine removal only for the non-notarized ChapterBar bundle. Run the command only if you trust the official release.
 
 [Review installer source](install.sh)
 
