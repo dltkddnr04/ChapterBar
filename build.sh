@@ -14,14 +14,18 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>ChapterBar</string>
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>45</string>
-<key>CFBundleShortVersionString</key><string>0.1.44</string>
+<key>CFBundleIconFile</key><string>ChapterBar.icns</string>
+<key>CFBundleVersion</key><string>46</string>
+<key>CFBundleShortVersionString</key><string>0.1.45</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>Read and control the active YouTube video in Safari.</string>
 </dict></plist>
 PLIST
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+xcrun swift tools/render-icon.swift assets/chapterbar-icon.svg "$tmp/ChapterBar.iconset"
+iconutil -c icns "$tmp/ChapterBar.iconset" -o "$app/Contents/Resources/ChapterBar.icns"
+test -s "$app/Contents/Resources/ChapterBar.icns"
 for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do
   xcrun clang -target "$target" -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices src/main.m src/setup_wizard.m -o "$tmp/$target"
 done

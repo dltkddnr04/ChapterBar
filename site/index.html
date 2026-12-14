@@ -3,10 +3,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ChapterBar — Install</title>
+<link rel="icon" type="image/svg+xml" href="chapterbar-icon.svg">
 <style>
-:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:700px;margin:12vh auto;padding:0 24px}h1{font-size:2.2rem;letter-spacing:-.04em}pre{padding:16px;overflow:auto;border:1px solid #8886;border-radius:10px;font-size:13px}button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;cursor:pointer}
+:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:700px;margin:12vh auto;padding:0 24px}h1{font-size:2.2rem;letter-spacing:-.04em;margin:0}.brand{display:flex;align-items:center;gap:12px}.brand img{width:72px;height:72px;flex:none}pre{padding:16px;overflow:auto;border:1px solid #8886;border-radius:10px;font-size:13px}button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;cursor:pointer}
 </style>
-<h1>ChapterBar</h1>
+<header class="brand"><img src="chapterbar-icon.svg" width="72" height="72" alt=""><h1>ChapterBar</h1></header>
 <p>YouTube chapters and replay heatmaps on your MacBook Touch Bar.</p>
 <h2>Install</h2>
 <pre><code id="command">s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) &amp;&amp; bash -c "$s" -- --trust-release</code></pre>

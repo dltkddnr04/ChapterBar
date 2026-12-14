@@ -1,3 +1,5 @@
+<img src="assets/chapterbar-icon.svg" width="96" height="96" alt="ChapterBar icon">
+
 # ChapterBar
 
 [한국어](README.md) | **English**

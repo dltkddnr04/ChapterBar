@@ -550,20 +550,20 @@ static void nativeProbe(void){
         if([name isEqualToString:@"AVTouchBarScrubber"]){@try{NSView *view=[[c alloc] initWithFrame:NSMakeRect(0,0,590,30)];NSLog(@"initWithFrame: %@, controller setter=%d",view,[view respondsToSelector:NSSelectorFromString(@"setPlaybackControlsController:")]);}@catch(NSException *e){NSLog(@"init failed: %@",e);}}
     }
 }
-// A single monochrome, resolution-independent status glyph, tinted by AppKit.
+// ChapterBar's three-segment Touch Bar motif, rendered as a native template.
 static NSImage *chapterBarStatusImage(BOOL enabled){
-    NSImage *image=[NSImage imageWithSize:NSMakeSize(18,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(20,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
+        [[NSColor blackColor] setStroke];
         [[NSColor blackColor] setFill];
-        NSRect segments[]={NSMakeRect(1,4,4,2),NSMakeRect(7,4,4,2),NSMakeRect(13,4,4,2)};
-        for(NSUInteger i=0;i<3;i++)[[NSBezierPath bezierPathWithRoundedRect:segments[i] xRadius:1 yRadius:1] fill];
+        NSBezierPath *frame=[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,5,18,8) xRadius:2.5 yRadius:2.5];
+        frame.lineWidth=1;[frame stroke];
         if(enabled){
-            NSBezierPath *play=[NSBezierPath bezierPath];
-            [play moveToPoint:NSMakePoint(7,8)];[play lineToPoint:NSMakePoint(12,11.5)];[play lineToPoint:NSMakePoint(7,15)];
-            [play closePath];[play fill];
+            NSRect segments[]={NSMakeRect(3,7,4,4),NSMakeRect(8,7,5,4),NSMakeRect(14,7,3,4)};
+            for(NSUInteger i=0;i<3;i++)[[NSBezierPath bezierPathWithRoundedRect:segments[i] xRadius:.7 yRadius:.7] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6,4,1.5,10) xRadius:.75 yRadius:.75] fill];
         }else{
-            [[NSColor blackColor] setStroke];
             NSBezierPath *off=[NSBezierPath bezierPath];off.lineWidth=1.6;off.lineCapStyle=NSLineCapStyleRound;
-            [off moveToPoint:NSMakePoint(6,14.5)];[off lineToPoint:NSMakePoint(12,8.5)];[off stroke];
+            [off moveToPoint:NSMakePoint(5,14.5)];[off lineToPoint:NSMakePoint(15,3.5)];[off stroke];
         }
         return YES;
     }];

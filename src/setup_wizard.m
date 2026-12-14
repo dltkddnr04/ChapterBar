@@ -75,7 +75,7 @@ static CBProbe probeSafari(void){
     return self;
 }
 - (void)buildPanel {
-    self.panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,450,315) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    self.panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,450,350) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     self.panel.title=@"ChapterBar 초기 설정";self.panel.releasedWhenClosed=NO;
     self.panel.delegate=self;self.panel.floatingPanel=YES;self.panel.hidesOnDeactivate=NO;
     NSView *content=self.panel.contentView;
@@ -84,7 +84,14 @@ static CBProbe probeSafari(void){
     [content addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:22],[stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-22],[stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:20]]];
     NSTextField *title=[NSTextField labelWithString:@"Safari 연결 설정"];
-    title.font=[NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];[stack addArrangedSubview:title];
+    title.font=[NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
+    NSImageView *brand=[[NSImageView alloc] initWithFrame:NSZeroRect];
+    brand.image=NSApp.applicationIconImage;brand.imageScaling=NSImageScaleProportionallyUpOrDown;
+    brand.translatesAutoresizingMaskIntoConstraints=NO;
+    [NSLayoutConstraint activateConstraints:@[[brand.widthAnchor constraintEqualToConstant:48],[brand.heightAnchor constraintEqualToConstant:48]]];
+    NSStackView *header=[NSStackView stackViewWithViews:@[brand,title]];
+    header.orientation=NSUserInterfaceLayoutOrientationHorizontal;header.alignment=NSLayoutAttributeCenterY;header.spacing=10;
+    [stack addArrangedSubview:header];
     NSMutableArray *checks=[NSMutableArray array],*details=[NSMutableArray array],*rows=[NSMutableArray array];
     for(NSString *name in @[@"웹 개발자용 기능 활성화",@"Apple Events의 JavaScript 허용",@"Safari 제어 권한 및 연결 확인"]){
         NSButton *check=[NSButton checkboxWithTitle:name target:nil action:NULL];
