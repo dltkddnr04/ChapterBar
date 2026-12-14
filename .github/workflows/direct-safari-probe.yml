@@ -1,0 +1,30 @@
+name: Direct Safari WebSocket probe
+on:
+  push:
+    branches: ['test/direct-websocket-safari']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safari:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run real Safari probe
+        shell: bash
+        run: |
+          sw_vers
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist || true
+          # Disposable CI VM only. Preferences may be ignored by Safari/TCC.
+          defaults write com.apple.Safari IncludeDevelopMenu -bool true
+          defaults write com.apple.Safari AllowJavaScriptFromAppleEvents -bool true
+          open -a Safari 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+          sleep 12
+          python3 tools/probe-direct-websocket.py | tee probe-result.txt
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: safari-websocket-probe
+          path: probe-result.txt
+          if-no-files-found: ignore
