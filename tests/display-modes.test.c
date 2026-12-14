@@ -17,6 +17,27 @@ int main(void){
         if(l<=v)assert(fabs(x-(v-l)*.5)<1e-8);
         else assert(x<=0&&x>=v-l);
     }
+    assert(cb_carousel_card_width(400,1000)==344);
+    assert(cb_carousel_card_width(400,20)==42);
+    assert(cb_carousel_card_width(400,100)==116);
+    for(int w=0;w<=700;w++)assert(cb_carousel_card_width(w,10000)>=0&&cb_carousel_card_width(w,10000)<=w);
+    CBMarquee shortText={0},longText={0};
+    assert(cb_marquee_step(&shortText,20,100,0)==0&&!shortText.valid);
+    assert(cb_marquee_step(&shortText,156,100,0)==0);
+    assert(cb_marquee_step(&longText,212,100,0)==0);
+    for(int i=1;i<=4;i++){
+        double now=i*.4;
+        double a=cb_marquee_step(&shortText,156,100,now),b=cb_marquee_step(&longText,212,100,now);
+        assert(fabs(a-b)<1e-8);
+    }
+    assert(fabs(shortText.offset-11.2)<1e-8);
+    for(int i=5;i<=8;i++)cb_marquee_step(&shortText,156,100,i*.4);
+    assert(fabs(shortText.offset-56)<1e-8&&shortText.direction==-1);
+    for(int i=9;i<=11;i++)cb_marquee_step(&shortText,156,100,i*.4);
+    assert(fabs(shortText.offset-56)<1e-8);
+    assert(fabs(cb_marquee_step(&shortText,156,100,4.8)-44.8)<1e-8);
+    assert(cb_marquee_step(&shortText,156,200,5)==0&&!shortText.valid);
+    puts("PASS: carousel neighbor peek, constant marquee speed, endpoint dwell and overflow reset");
     assert(cb_carousel_center(200,500,20)==0);
     assert(cb_carousel_center(200,500,480)==-300);
     assert(cb_carousel_center(200,500,250)==-150);

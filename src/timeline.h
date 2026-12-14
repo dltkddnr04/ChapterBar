@@ -24,6 +24,9 @@
 @property BOOL carouselTracking,carouselMoved;
 @property(copy) NSString *carouselVideoID,*carouselDocumentToken;
 @property(strong) NSCache<NSString *,NSNumber *> *modeTitleWidths;
+@property(strong) NSMutableDictionary<NSArray *,NSValue *> *modeMarquees;
+@property(strong) NSMutableSet<NSArray *> *modeMarqueeVisible;
+@property BOOL modeMarqueeAnimating;
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
 @property(copy) NSString *heatImageKey;

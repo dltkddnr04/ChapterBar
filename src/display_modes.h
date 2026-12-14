@@ -54,6 +54,33 @@ static inline void cb_motion_target(CBModeMotion *m,double target,double now,dou
     double value=cb_motion_value(*m,now);
     *m=(CBModeMotion){value,target,now,duration,true};
 }
+// Reserve a small glimpse of each adjacent card, including the 5pt gap.
+// The expanded scrub card deliberately still uses the full viewport.
+#define CB_CAROUSEL_PEEK 28.0
+static inline double cb_carousel_card_width(double viewport,double natural){
+    viewport=fmax(0,viewport);
+    double reserve=fmin(CB_CAROUSEL_PEEK,viewport*.12);
+    return fmin(viewport-2*reserve,fmax(42,natural+16));
+}
+// Marquee distance is measured in display points, never a fixed cycle time.
+// Each end gets a reading pause; the return uses the same constant speed.
+#define CB_MARQUEE_SPEED 28.0
+#define CB_MARQUEE_DWELL 1.2
+typedef struct {double offset,last,holdUntil;int direction;bool valid;} CBMarquee;
+static inline double cb_marquee_step(CBMarquee *m,double natural,double width,double now){
+    double overflow=fmax(0,natural-width);
+    if(width<=0||overflow<=.5||!isfinite(now)){*m=(CBMarquee){0};return 0;}
+    if(!m->valid||now<m->last||now-m->last>.5){
+        *m=(CBMarquee){.last=now,.holdUntil=now+CB_MARQUEE_DWELL,.direction=1,.valid=true};return 0;
+    }
+    double dt=fmax(0,now-fmax(m->last,m->holdUntil));
+    m->last=now;m->offset=cb_mode_clamp(m->offset,0,overflow);
+    if(dt<=0)return m->offset;
+    m->offset=cb_mode_clamp(m->offset+m->direction*CB_MARQUEE_SPEED*dt,0,overflow);
+    if(m->direction>0&&m->offset>=overflow){m->direction=-1;m->holdUntil=now+CB_MARQUEE_DWELL;}
+    else if(m->direction<0&&m->offset<=0){m->direction=1;m->holdUntil=now+CB_MARQUEE_DWELL;}
+    return m->offset;
+}
 #define CB_CAROUSEL_SLIDE_SECONDS .42
 typedef struct {double left,width;} CBCardGeometry;
 // Progress lives in strip coordinates, not media seconds. Chapters with

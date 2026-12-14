@@ -81,6 +81,13 @@ int main(void){@autoreleasepool{
     assert([v beginCarouselAt:cx]);[v moveCarouselTo:cx+20];assert(!v.carouselHoldTimer&&!v.carouselScrubbing);
     [v endCarouselAt:cx+20];assert(ends==1&&seeks==2);
     NSMutableArray *many=[NSMutableArray array];for(int i=0;i<20;i++)[many addObject:ch(i*10,[NSString stringWithFormat:@"Chapter %d with title",i])];
+    NSArray *longCards=@[ch(0,@"Previous"),ch(10,[@"" stringByPaddingToLength:300 withString:@"Long title " startingAtIndex:0]),ch(100,@"Next")];
+    [v acceptState:state(longCards,11)];[v updateAlternateLayoutAt:6.8 time:11];
+    const CBCardGeometry *longGeometry=v.carouselGeometry.bytes;
+    double viewport=NSWidth(v.carouselViewport);
+    assert(fabs(longGeometry[1].width-(viewport-2*CB_CAROUSEL_PEEK))<.01);
+    double centered=cb_carousel_center(viewport,v.carouselLength,longGeometry[1].left+longGeometry[1].width*.5);
+    assert(fabs(longGeometry[1].left+centered-CB_CAROUSEL_PEEK)<.01);
     [v acceptState:state(many,1)];[v updateAlternateLayoutAt:7 time:1];assert(v.carouselOffset==0);
     double initialFill=v.carouselFillEdge;
     [v updateAlternateLayoutAt:8 time:195];assert(fabs(v.carouselFillEdge-initialFill)<.01);
