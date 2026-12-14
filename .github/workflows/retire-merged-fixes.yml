@@ -1,0 +1,41 @@
+name: Retire merged temporary fix branches
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: retire-merged-fix-branches
+  cancel-in-progress: false
+
+jobs:
+  retire:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Remove only merged temporary fix branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --prune origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/fix/*:refs/remotes/origin/fix/*'
+          while IFS=' ' read -r sha ref; do
+            [[ -n "$sha" && "$ref" == refs/remotes/origin/fix/* ]] || continue
+            branch=${ref#refs/remotes/origin/}
+            if git merge-base --is-ancestor "$sha" refs/remotes/origin/main; then
+              echo "Retiring merged $branch ($sha)"
+              if ! git push --force-with-lease="refs/heads/$branch:$sha" origin ":refs/heads/$branch"; then
+                echo "::warning::Branch changed or deletion failed: $branch"
+              fi
+            else
+              echo "Preserving unmerged $branch"
+            fi
+          done < <(git for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin/fix/)
