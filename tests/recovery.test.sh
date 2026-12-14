@@ -21,6 +21,13 @@ recover_transactions "$app" swap "" ""
 [[ "$(cat "$app/version")" == 0.3.3 && ! -e "$stage" ]]
 fixture 0.3.4 0.3.3
 recover_transactions "$app" swap 0.3.4 ""
+[[ "$(cat "$app/version")" == 0.3.4 && -d "$stage" ]]
+printf '0.3.4\n123\n' > "$stage/ready"
+recover_transactions "$app" swap "" ""
+[[ "$(cat "$app/version")" == 0.3.3 && ! -e "$stage" ]]
+fixture 0.3.4 0.3.3
+write_commit "$stage" 0.3.4
+recover_transactions "$app" swap "" ""
 [[ "$(cat "$app/version")" == 0.3.4 && ! -e "$stage" ]]
 fixture 0.3.4 9.9.9
 recover_transactions "$app" swap "" ""

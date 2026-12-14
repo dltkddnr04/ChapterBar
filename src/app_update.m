@@ -1,5 +1,7 @@
 #import "app_controller.h"
 #import "update_task.h"
+#import <QuartzCore/QuartzCore.h>
+#import <unistd.h>
 @implementation Delegate (Update)
 - (NSString *)versionLabel {
     NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
@@ -55,7 +57,21 @@
                 [handle closeFile];[self setUpdateBusy:NO title:nil];[self updateNotice:@"업데이트 시작 실패" detail:error.localizedDescription];return;
             }
             [handle closeFile];
-            [NSApp terminate:nil];
+            [self setUpdateBusy:YES title:@"업데이트 적용 준비 중…"];
+            NSString *receipt=[stage stringByAppendingPathComponent:@"apply-ready"];
+            NSString *expectedReceipt=[NSString stringWithFormat:@"%d\n%@\n",getpid(),output];
+            double deadline=CACurrentMediaTime()+15;
+            [NSTimer scheduledTimerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer){
+                NSString *value=[NSString stringWithContentsOfFile:receipt encoding:NSUTF8StringEncoding error:nil];
+                if(task.running&&[value isEqualToString:expectedReceipt]){
+                    [timer invalidate];[NSApp terminate:nil];return;
+                }
+                if(!task.running||CACurrentMediaTime()>=deadline){
+                    [timer invalidate];if(task.running)[task terminate];
+                    [self setUpdateBusy:NO title:nil];
+                    [self updateNotice:@"업데이트 적용 준비 실패" detail:[NSString stringWithFormat:@"기존 앱은 종료하지 않았습니다.\n%@",log]];
+                }
+            }];
         });
     });
 }

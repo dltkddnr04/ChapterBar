@@ -75,10 +75,26 @@ apply_update(){
     local next="$here/unpacked/ChapterBar.app" i ready_version ready_pid
     mutation_pid=
     take_mutation_lock "$here/ChapterBarSwap" "$(dirname "$app")" "$here/lock-ready"
-    trap release_mutation_lock EXIT
+    apply_finished=0; apply_parent="$parent"; apply_app="$app"; apply_current="$current"
+    apply_cleanup(){
+        local rc=$?
+        trap - EXIT
+        release_mutation_lock
+        if [[ "$rc" != 0 && "$apply_finished" == 0 ]] && ! kill -0 "$apply_parent" 2>/dev/null &&
+            ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null && check_app "$apply_app" "$apply_current" >/dev/null 2>&1; then
+            open "$apply_app" || true
+        fi
+        exit "$rc"
+    }
+    trap apply_cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    for i in $(seq 1 100); do
+    check_app "$app" "$current" || die "Installed app changed during update."
+    check_app "$next" "$target" || die "Staged app verification failed."
+    [[ -x "$here/ChapterBarSwap" && ! -e "$here/ready" && ! -L "$here/ready" && ! -e "$here/apply-ready" && ! -L "$here/apply-ready" ]] || die "Invalid update staging."
+    printf '%s\n%s\n' "$parent" "$target" > "$here/.apply-ready.tmp"
+    mv "$here/.apply-ready.tmp" "$here/apply-ready"
+    for i in $(seq 1 200); do
         if ! kill -0 "$parent" 2>/dev/null; then break; fi
         sleep 0.1
     done
@@ -102,18 +118,10 @@ apply_update(){
     }
     check_app "$app" "$target" || rollback
     open -n "$app" --args --update-ready "$here" || rollback
-    for i in $(seq 1 100); do
-        if [[ -f "$here/ready" && ! -L "$here/ready" ]]; then
-            ready_version=$(sed -n '1p' "$here/ready"); ready_pid=$(sed -n '2p' "$here/ready")
-            if [[ "$ready_version" == "$target" && "$ready_pid" =~ ^[1-9][0-9]*$ ]]; then
-                sleep 1
-                if kill -0 "$ready_pid" 2>/dev/null && [[ "$(ps -p "$ready_pid" -o uid= | tr -d ' ')" == "$(id -u)" ]]; then rm -rf "$here"; return 0; fi
-                rollback
-            fi
-        fi
-        sleep 0.1
-    done
-    rollback
+    await_startup "$here" "$target" || rollback
+    apply_finished=1
+    rm -rf "$here"
+    return 0
 }
 recover_on_launch(){
     local app="$1" current="$2" pid="$3" helper tmp

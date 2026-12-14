@@ -198,7 +198,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     if(readyIndex!=NSNotFound&&readyIndex+1<args.count){
         NSString *stage=[args[readyIndex+1] stringByStandardizingPath],*parent=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent;
         struct stat st={0};
-        if([stage.stringByDeletingLastPathComponent isEqualToString:parent]&&[stage.lastPathComponent hasPrefix:@".chapterbar-update."]&&lstat(stage.fileSystemRepresentation,&st)==0&&S_ISDIR(st.st_mode)&&st.st_uid==getuid()){
+        if([stage.stringByDeletingLastPathComponent isEqualToString:parent]&&([stage.lastPathComponent hasPrefix:@".chapterbar-update."]||[stage.lastPathComponent hasPrefix:@".chapterbar-install."])&&lstat(stage.fileSystemRepresentation,&st)==0&&S_ISDIR(st.st_mode)&&st.st_uid==getuid()){
             NSString *marker=[stage stringByAppendingPathComponent:@"ready"];
             int fd=open(marker.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
             if(fd>=0){NSString *ready=[NSString stringWithFormat:@"%@\n%d",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],getpid()];const char *value=ready.UTF8String;if(value)write(fd,value,strlen(value));close(fd);}

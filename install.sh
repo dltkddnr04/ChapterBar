@@ -64,12 +64,14 @@ recover_transactions(){
         else next="$d/ChapterBar.app"; fi
         installed=$(recovery_bundle_version "$app" || true); saved=$(recovery_bundle_version "$next" || true)
         ack=
-        if [[ -f "$d/ready" && ! -L "$d/ready" ]]; then ack=$(sed -n '1p' "$d/ready"); fi
+        if [[ -f "$d/committed" && ! -L "$d/committed" ]]; then ack=$(sed -n '1p' "$d/committed"); fi
         if [[ "$installed" == "$old" && "$saved" == "$target" ]]; then
             # No exchange occurred, or it already rolled back.
             rm -rf "$d"
         elif [[ "$installed" == "$target" && "$saved" == "$old" ]]; then
-            if [[ "$ack" == "$target" || "$running" == "$target" ]]; then rm -rf "$d"
+            if [[ "$ack" == "$target" ]]; then rm -rf "$d"
+            elif [[ "$running" == "$target" ]]; then
+                say "Uncommitted previous version preserved at $next" >&2
             elif [[ -z "$running" ]] && ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then
                 "$helper" "$app" "$next" || die "Interrupted update preserved at $d"
                 [[ "$(recovery_bundle_version "$app")" == "$old" ]] || die "Recovery verification failed: $d"
@@ -77,6 +79,37 @@ recover_transactions(){
             fi
         fi
     done
+}
+# A startup receipt alone is not a commit.
+write_commit(){
+    local stage="$1" version="$2" marker
+    marker=$(mktemp "$stage/.commit.XXXXXXXX") || return 1
+    if ! printf '%s\n' "$version" > "$marker" || ! mv -f "$marker" "$stage/committed"; then
+        rm -f "$marker"; return 1
+    fi
+}
+startup_process_alive(){
+    local pid="$1" comm
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null &&
+    [[ "$(ps -p "$pid" -o uid= | tr -d ' ')" == "$(id -u)" ]] || return 1
+    comm=$(ps -p "$pid" -o comm=) || return 1
+    [[ "$comm" == */ChapterBar || "$comm" == ChapterBar ]]
+}
+await_startup(){
+    local stage="$1" target="$2" i ready_version ready_pid j
+    for i in $(seq 1 100); do
+        if [[ -f "$stage/ready" && ! -L "$stage/ready" ]]; then
+            ready_version=$(sed -n '1p' "$stage/ready")
+            ready_pid=$(sed -n '2p' "$stage/ready")
+            if [[ "$ready_version" == "$target" ]] && startup_process_alive "$ready_pid"; then
+                for j in 1 2 3 4 5; do sleep .2; startup_process_alive "$ready_pid" || return 1; done
+                write_commit "$stage" "$target"
+                return $?
+            fi
+        fi
+        sleep .1
+    done
+    return 1
 }
 main(){
     if [[ "$#" == 1 && "$1" == --help ]]; then
@@ -103,7 +136,7 @@ main(){
         local rc=$?
         trap - EXIT
         if [[ "$finished" == 0 && "$swapped" == 1 && -d "$backup" && -d "$app" ]]; then
-            if ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null && "$swap_helper" "$app" "$backup"; then swapped=0; else say "Previous version preserved at: $backup" >&2; fi
+            if ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null && "$swap_helper" "$app" "$backup"; then swapped=0; open "$app" || true; else say "Previous version preserved at: $backup" >&2; fi
         fi
         if [[ -n "$stage" && -d "$stage" ]]; then
             # Preserve both directories after an interrupted/ambiguous exchange.
@@ -193,6 +226,20 @@ main(){
     if ! codesign --verify --deep --strict "$app"; then
         if [[ "$swapped" == 0 ]]; then mv "$app" "$stage/failed.app"; fi
         die "Installed signature verification failed; restoring previous app when available."
+    fi
+    # New bundles support install-stage startup receipts. Keep the older
+    # installer path compatible while the release workflow is publishing.
+    local major minor patch
+    IFS=. read -r major minor patch <<< "$version"
+    if [[ "$swapped" == 1 ]] && (( major>0 || minor>3 || (minor==3 && patch>=6) )); then
+        if ! open -n "$app" --args --update-ready "$stage" || ! await_startup "$stage" "$version"; then
+            say "Startup not confirmed; previous version retained for recovery." >&2
+            exit 1
+        fi
+        finished=1
+        rm -rf "$stage"; stage=
+        say "설치 완료: ChapterBar $tag"
+        exit 0
     fi
     finished=1
     # Safari setup belongs entirely to the app, not the terminal.
