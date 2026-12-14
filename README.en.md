@@ -47,6 +47,10 @@ Follow the Safari setup wizard when the app opens.
 
 In Safari Settings → Developer, allow unsigned extensions, then enable **ChapterBar Live Bridge** under Extensions and grant YouTube access. The bridge uses a local WebSocket, not an external server. If it is not connected, the existing Apple Events path remains available. Signed distribution that avoids the developer setting is not yet supported.
 
+### Transport comparison (0.2.4)
+
+Select A (default: completion-triggered Apple Events), B (60 Hz cap while interactive), C (WebSocket with explicitly labeled Apple Events fallback), or D (local rendering without video control) in the menu bar. Repeat the same action for at least five seconds and copy transport metrics. Refresh the page before comparing the extension route. CPU is host-app only; drawRect frequency is not physical display refresh rate.
+
 ## Controls
 
 Play a YouTube video in Safari.

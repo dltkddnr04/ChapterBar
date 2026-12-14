@@ -1,10 +1,11 @@
 // Installed once in the selected main-world document by Apple Events.
 ((command) => {
-  if(window.__chapterBarLivePageV4)return;
+  if(window.__chapterBarLivePageV5)return;
+  if(window.__chapterBarLivePageV4&&!window.__chapterBarLivePageV4.dispose)return;
   if(window.__chapterBarLivePageV3&&!window.__chapterBarLivePageV3.dispose)return;
   if(window.__chapterBarLivePageV2&&!window.__chapterBarLivePageV2.dispose)return;
   window.__chapterBarLivePageV2?.dispose?.();
-  const doc=window.__chapterBarLivePageV4={last:null,lastMeta:null,video:null,dirty:true,raf:0,lastFrame:0,lastSync:0,waiting:false};
+  const doc=window.__chapterBarLivePageV5={last:null,lastMeta:null,video:null,dirty:true,raf:0,lastFrame:0,lastSync:0,waiting:false};
   const token=()=>window.__chapterBarDocumentToken;
   const post=(m)=>{if(token())window.postMessage({chapterbar:'toExtension',message:{...m,documentToken:token()}},location.origin);};
   const focused=()=>document.visibilityState==='visible'&&document.hasFocus();
@@ -21,6 +22,7 @@
     return {id,active:true,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,rate:v.playbackRate,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!doc.waiting&&!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),fullscreenTarget:fullScreen()};
   }
   function emit(force=false){
+    if(window.__chapterBarLiveEnabled===false)return;
     const s=read();
     if(!s){if(doc.last){post({type:'inactive'});doc.last=null;doc.lastMeta=null;}return;}
     const now=performance.now(),previous=doc.last;
@@ -33,6 +35,7 @@
     }
   }
   function metadata(force=false){
+    if(window.__chapterBarLiveEnabled===false)return;
     const s=read();if(!s){emit();return;}
     if((s.scrubbing||s.scrubSettling)&&!force)return;
     try{
@@ -64,8 +67,9 @@
     if(now-doc.lastFrame>=1000/60-1){emit();doc.lastFrame=now;}
     scheduleFrame();
   }
-  function scheduleFrame(){const b=window.__chapterBarBrowserScrubV1;if((b?.active||b?.settle)&&!doc.raf)doc.raf=requestAnimationFrame(frame);}
+  function scheduleFrame(){if(window.__chapterBarLiveEnabled===false)return;const b=window.__chapterBarBrowserScrubV1;if((b?.active||b?.settle)&&!doc.raf)doc.raf=requestAnimationFrame(frame);}
   function pointer(){
+    if(window.__chapterBarLiveEnabled===false)return;
     // Native player handlers must finish before reading their preview clock.
     // Only one animation callback may publish intermediate coordinates.
     if(!doc.raf)doc.raf=requestAnimationFrame(frame);
@@ -80,6 +84,8 @@
   window.addEventListener('message',e=>{
     if(e.source!==window||e.origin!==location.origin||e.data?.chapterbar!=='toPage')return;
     const m=e.data.message;
+    if(window.__chapterBarLiveEnabled===false)return;
+    if(m?.type==='ping'&&m.documentToken===token()&&focused()){post({type:'pong',request:m.request});return;}
     if(m?.type==='refresh'){metadata(true);return;}
     if(m?.type!=='command'||m.documentToken!==token()||!focused())return;
     const s=read();

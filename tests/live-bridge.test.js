@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const root=require('node:path').join(__dirname,'..');
 const manifest=JSON.parse(fs.readFileSync(root+'/bridge-extension/manifest.json'));
-assert.equal(manifest.version,'0.2.3');assert(manifest.permissions.includes('nativeMessaging'));assert(!manifest.permissions.includes('<all_urls>'));
+assert.equal(manifest.version,'0.2.4');assert(manifest.permissions.includes('nativeMessaging'));assert(!manifest.permissions.includes('<all_urls>'));
 const callbacks=()=>({f:null,addListener(f){this.f=f;}});
 const native={onMessage:callbacks(),onDisconnect:callbacks()},onConnect=callbacks(),sockets=[];
 class WS{static OPEN=1;constructor(url){this.url=url;this.readyState=1;this.bufferedAmount=0;this.sent=[];sockets.push(this);}send(s){this.sent.push(JSON.parse(s));}close(){}}
@@ -17,4 +17,6 @@ p.onMessage.f({type:'snapshot',documentToken:'doc'});assert.equal(ws.sent.length
 ws.onmessage({data:JSON.stringify({type:'command',documentToken:'doc',op:'scrubPreview'})});assert.equal(p.messages.at(-1).op,'scrubPreview');
 ws.bufferedAmount=70000;p.onMessage.f({type:'state',documentToken:'doc',scrubbing:true});assert.equal(ws.sent.length,2);
 p.onMessage.f({type:'state',documentToken:'doc',scrubbing:false});assert.equal(ws.sent.length,3);
-console.log('PASS: native-only endpoint configuration, document routing, command forwarding and backpressure');
+ws.onmessage({data:JSON.stringify({type:'ping',documentToken:'doc',request:7})});assert.equal(p.messages.at(-1).type,'ping');
+p.onMessage.f({type:'pong',documentToken:'doc',request:7});assert.equal(ws.sent.at(-1).type,'pong');
+console.log('PASS: native-only endpoint configuration, document routing, command forwarding, RTT probe and backpressure');

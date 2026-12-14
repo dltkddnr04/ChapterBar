@@ -12,7 +12,7 @@ function connect(){
     if(socket!==ws)return;
     let m;try{m=JSON.parse(e.data);}catch{return;}
     if(m.type==='ready'){for(const p of tabs)p.postMessage({type:'refresh'});return;}
-    if(m.type==='command'&&m.documentToken===config.documentToken&&selected)selected.postMessage(m);
+    if(['command','ping'].includes(m.type)&&m.documentToken===config.documentToken&&selected)selected.postMessage(m);
   };
   ws.onclose=()=>{if(socket!==ws)return;socket=null;selected=null;reconnect=setTimeout(connect,1000);};
   ws.onerror=()=>ws.close();
@@ -40,7 +40,7 @@ browser.runtime.onConnect.addListener(p=>{
   tabs.add(p);
   p.onDisconnect.addListener(()=>{tabs.delete(p);if(selected===p)selected=null;});
   p.onMessage.addListener(m=>{
-    if(!config||!m||m.documentToken!==config.documentToken||!['snapshot','state','inactive','ack'].includes(m.type)||socket?.readyState!==WebSocket.OPEN)return;
+    if(!config||!m||m.documentToken!==config.documentToken||!['snapshot','state','inactive','ack','pong'].includes(m.type)||socket?.readyState!==WebSocket.OPEN)return;
     // Reject duplicate document owners; the native token was assigned to a
     // verified document by the existing Safari selection path.
     if(selected&&selected!==p)return;
