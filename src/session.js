@@ -28,8 +28,10 @@
     '__chapterBarStateReaderV5','__chapterBarCommandV3','__chapterBarCombinedV3',
     '__chapterBarPlaybackV2','__chapterBarCommandEvidence','__chapterBarStateSnapshot',
     '__chapterBarMetadataV4','__touchBarVideoSession','__touchBarVerifiedChapters',
-    '__touchBarChapterLabels','__touchBarHeatCache','__chapterBarProtocol'
+    '__touchBarChapterLabels','__chapterBarHeatCheckedAt','__chapterBarProtocol'
   ])delete window[key];
+  // Keep only the passive, calibrated heat raster across a native restart.
+  // The new reader revalidates video identity, duration and chapter geometry.
   window.__chapterBarLiveEnabled=false;
   // The document token describes the page, not the native process.
   // Preserve it so a guarded route cannot accidentally target another tab.

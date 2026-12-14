@@ -30,7 +30,12 @@
   // A previous video's cached paths/titles must not survive a confirmed SPA switch.
   const session=window.__touchBarVideoSession;
   if(!session||session.id!==id||session.duration!==v.duration){
-    delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__touchBarHeatCache;delete window.__chapterBarStateSnapshot;
+    delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__chapterBarStateSnapshot;delete window.__chapterBarHeatCheckedAt;
+    // A raster is immutable data, not a live bridge closure. On reconnect,
+    // retain it only if its recorded video ID and duration still match.
+    const cached=window.__touchBarHeatCache;
+    let identity=null;try{identity=JSON.parse(cached?.identity||'null');}catch{}
+    if(!Array.isArray(identity)||identity[0]!==id||identity[1]!==v.duration)delete window.__touchBarHeatCache;
     window.__touchBarVideoSession={id,duration:v.duration};
   }
   // A document-scoped tracker survives fullscreen player/bar replacement.
@@ -190,7 +195,11 @@
   const playbackState=playback&&playback.id===id&&playback.video===v&&playback.player===p?{request:playback.request,desiredPaused:playback.desiredPaused,status:playback.status}:null;
   const live={playback:playbackState,presentationRevision:window.__chapterBarPresentationV1.value,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
   const snapshot=window.__chapterBarStateSnapshot;
-  if(fast&&snapshot?.id===id&&snapshot.duration===v.duration){
+  // Even if native polling stays on the fast path, revisit the actual SVG
+  // at least every two seconds of active polling. A missing graph must not
+  // become a permanent negative cache. Do not run synthetic hover events.
+  const heatNow=Date.now(),heatAge=heatNow-(window.__chapterBarHeatCheckedAt??-Infinity);
+  if(fast&&snapshot?.id===id&&snapshot.duration===v.duration&&heatAge>=0&&heatAge<2000){
     const diagnostic=snapshot.diagnostics||{};
     const result={...snapshot,...live,diagnostics:{activeIndex:diagnostic.activeIndex,activeTitle:diagnostic.activeTitle,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration}};
     if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;
@@ -437,13 +446,20 @@
     return null;
   }
   let heat=svgHeat();
-  // If the controls are temporarily removed altogether, retain the calibrated
-  // chapter raster only for identical time boundaries in the same video.
-  // A partially populated/mismatched SVG set is not safe to reuse.
-  if(!heat&&!(p.querySelectorAll?.('.ytp-heat-map-chapter')||[]).length&&!(p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[]).length){
-    const cached=window.__touchBarHeatCache?.heat;
+  window.__chapterBarHeatCheckedAt=heatNow;
+  // Hidden controls, partially rebuilt SVGs and invalid transforms are
+  // transient read failures, not evidence that a verified graph vanished.
+  // Keep the last calibrated raster until a new complete graph replaces it.
+  // Never reuse a chapter-local graph against different chapter boundaries.
+  if(!heat){
+    const entry=window.__touchBarHeatCache,cached=entry?.heat;
     const starts=chapters.map(c=>c.start/v.duration).concat(1);
-    if(cached?.geometry?.mode==='chapter-local'&&JSON.stringify(cached.geometry.starts)===JSON.stringify(starts)&&cached.geometry.approximate===approximate)heat=cached;
+    let identity=null;try{identity=JSON.parse(entry?.identity||'null');}catch{}
+    const sameVideo=Array.isArray(identity)&&identity[0]===id&&identity[1]===v.duration;
+    const geometry=cached?.geometry;
+    if(sameVideo&&cached.image&&(geometry?.mode==='screen-ctm'||(geometry?.mode==='chapter-local'&&JSON.stringify(geometry.starts)===JSON.stringify(starts)&&geometry.approximate===approximate))){
+      heat=cached;diag.heatRetained=true;
+    }
   }
   heat=heat||{source:'none',image:'',count:0};
   diag.heatGeometry=heat.geometry||null;diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
