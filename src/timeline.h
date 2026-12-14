@@ -5,7 +5,7 @@
 #import "request_state.h"
 #import "display_modes.h"
 @interface Timeline : NSView
-@property CBDisplayMode displayMode;
+@property(nonatomic) CBDisplayMode displayMode;
 @property CBModeMotion wideMotion,carouselMotion;
 @property NSRect modeTrackRect,modeInputRect,carouselViewport;
 @property CBWideLayout wideRenderedLayout;

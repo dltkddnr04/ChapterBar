@@ -52,7 +52,12 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @end
 @implementation Timeline
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
-- (void)setFrameSize:(NSSize)size{if(!NSEqualSizes(size,self.frame.size)&&self.displayMode!=CB_MODE_TIMELINE&&(self.dragging||self.carouselTracking))[self cancelInput];[super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
+- (void)setFrameSize:(NSSize)size{
+    if(!NSEqualSizes(size,self.frame.size)&&self.displayMode!=CB_MODE_TIMELINE){
+        if(self.dragging||self.carouselTracking)[self cancelInput];
+        self.modeTrackRect=NSZeroRect;self.carouselViewport=NSZeroRect;
+    }
+    [super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty{} // parent is only the input surface
 - (void)setDisplayMode:(CBDisplayMode)mode {
     mode=cb_display_mode(mode);if(_displayMode==mode)return;
