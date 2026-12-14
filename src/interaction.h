@@ -21,6 +21,23 @@ static inline bool tb_rediscover_route(bool command,bool explicitMiss,bool faile
 static inline bool tb_rearm_presentation(bool hadState,bool sameDocument,bool sameMode,bool sameRevision,bool uncertain){
     return hadState&&(uncertain||!sameDocument||!sameMode||!sameRevision);
 }
+// Explicit scheduling policy: the session can be blocked, discovering,
+// uncertain, idle, or actively following a gesture. The queue owns in-flight
+// transactions; transitions do not cancel an already-dispatched side effect.
+typedef enum { TB_SESSION_DISABLED,TB_SESSION_BACKGROUND,TB_SESSION_SETUP,TB_SESSION_BACKOFF,TB_SESSION_UNCERTAIN,TB_SESSION_DISCOVERY,TB_SESSION_IDLE,TB_SESSION_INTERACTIVE } TBSessionPhase;
+static inline TBSessionPhase tb_session_phase(bool enabled,bool foreground,bool setup,bool backoff,bool uncertain,bool target,bool interactive){
+    if(!enabled)return TB_SESSION_DISABLED;
+    if(!foreground)return TB_SESSION_BACKGROUND;
+    if(setup)return TB_SESSION_SETUP;
+    if(backoff)return TB_SESSION_BACKOFF;
+    if(uncertain)return TB_SESSION_UNCERTAIN;
+    if(!target)return TB_SESSION_DISCOVERY;
+    return interactive?TB_SESSION_INTERACTIVE:TB_SESSION_IDLE;
+}
+static inline bool tb_session_can_send(TBSessionPhase phase){return phase==TB_SESSION_IDLE||phase==TB_SESSION_INTERACTIVE;}
+static inline bool tb_presentation_retry(bool requested,bool attached,bool busy,double elapsed,unsigned attempts){
+    return requested&&!attached&&!busy&&elapsed>=.65&&attempts<2;
+}
 // Bound Apple Event retries to 0.5, 1, 2, 4 and 8 seconds.
 static inline double tb_bridge_backoff(unsigned int failures){
     return failures?0.5*(1u<<((failures>5?5:failures)-1)):0;

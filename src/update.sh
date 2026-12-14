@@ -72,7 +72,7 @@ apply_update(){
     installed_path "$app" || die "Invalid installed app path."
     newer "$target" "$current" || die "Invalid version transition."
     [[ "$(dirname "$here")" == "$(cd "$(dirname "$app")" && pwd -P)" && "$(basename "$here")" == .chapterbar-update.* && -O "$here" ]] || die "Invalid staging directory."
-    local next="$here/unpacked/ChapterBar.app" i
+    local next="$here/unpacked/ChapterBar.app" i ready_version ready_pid
     local lockpath="$(dirname "$app")/.chapterbar-mutation.lock"
     mkdir "$lockpath" 2>/dev/null || die "Another installation/update is active, or a previous one was interrupted: $lockpath"
     mutation_lock="$lockpath"
@@ -103,11 +103,13 @@ apply_update(){
     check_app "$app" "$target" || rollback
     open -n "$app" --args --update-ready "$here" || rollback
     for i in $(seq 1 100); do
-        if [[ -f "$here/ready" && ! -L "$here/ready" ]] && [[ "$(cat "$here/ready")" == "$target" ]]; then
-            # Verify the new process remains alive beyond initial launch.
-            sleep 1
-            if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then rm -rf "$here"; return 0; fi
-            rollback
+        if [[ -f "$here/ready" && ! -L "$here/ready" ]]; then
+            ready_version=$(sed -n '1p' "$here/ready"); ready_pid=$(sed -n '2p' "$here/ready")
+            if [[ "$ready_version" == "$target" && "$ready_pid" =~ ^[1-9][0-9]*$ ]]; then
+                sleep 1
+                if kill -0 "$ready_pid" 2>/dev/null && [[ "$(ps -p "$ready_pid" -o uid= | tr -d ' ')" == "$(id -u)" ]]; then rm -rf "$here"; return 0; fi
+                rollback
+            fi
         fi
         sleep 0.1
     done

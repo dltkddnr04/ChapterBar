@@ -12,5 +12,16 @@ int main(void){
     assert(!tb_rediscover_route(true,false,true));
     assert(tb_rediscover_route(true,true,false));
     assert(!tb_rediscover_route(false,false,false));
+    assert(tb_session_phase(false,true,false,false,false,true,false)==TB_SESSION_DISABLED);
+    assert(tb_session_phase(true,false,false,false,false,true,false)==TB_SESSION_BACKGROUND);
+    assert(tb_session_phase(true,true,true,false,false,true,false)==TB_SESSION_SETUP);
+    assert(tb_session_phase(true,true,false,true,false,true,true)==TB_SESSION_BACKOFF);
+    assert(!tb_session_can_send(TB_SESSION_BACKOFF));
+    assert(!tb_session_can_send(TB_SESSION_UNCERTAIN));
+    assert(tb_session_can_send(TB_SESSION_IDLE)&&tb_session_can_send(TB_SESSION_INTERACTIVE));
+    assert(tb_presentation_retry(true,false,false,.7,0));
+    assert(!tb_presentation_retry(true,false,false,.7,2));
+    assert(!tb_presentation_retry(true,true,false,.7,0));
+    assert(!tb_presentation_retry(true,false,true,.7,0));
     puts("PASS: fullscreen/tab rearm and read-only route recovery");return 0;
 }

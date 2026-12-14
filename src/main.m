@@ -34,7 +34,7 @@ static NSImage *CBDecodeHeat(NSString *encoded){
     NSDictionary *props=CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL));
     NSUInteger w=[props[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue],h=[props[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
     NSImage *image=nil;
-    if(CGImageSourceGetCount(source)==1&&w>0&&w<=2400&&h>0&&h<=100){
+    if(CGImageSourceGetType(source)&&CFEqual(CGImageSourceGetType(source),CFSTR("public.png"))&&CGImageSourceGetCount(source)==1&&w>0&&w<=2400&&h>0&&h<=100){
         CGImageRef raster=CGImageSourceCreateImageAtIndex(source,0,NULL);
         if(raster){image=[[NSImage alloc] initWithCGImage:raster size:NSMakeSize(w,h)];CGImageRelease(raster);}
     }
@@ -83,7 +83,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) NSArray *geometryChapters;
 @property double geometryWidth,geometryDuration;
 @property(strong) NSData *geometrySegments;
-@property(strong) NSBezierPath *geometryMask;
+@property(strong) NSBezierPath *geometryMask,*geometryTrack;
 - (void)persistTouchModel;
 - (void)resetTouchLearning;
 - (void)expireTouchLearning;
@@ -155,7 +155,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)clearState {
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
-    self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryChapters=nil;self.received=0;self.needsDisplay=YES;
+    self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.needsDisplay=YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
     double now=CACurrentMediaTime();
@@ -184,8 +184,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)drawRect:(NSRect)dirty {
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
     [[NSColor blackColor] setFill]; NSRectFill(self.bounds);
-    NSDictionary *white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};
-    NSDictionary *dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
+    static NSDictionary *white,*dim,*clock;static NSParagraphStyle *bottomStyle;static dispatch_once_t once;
+    dispatch_once(&once,^{white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;bottomStyle=[style copy];});
     if(w<8){[self stopTimeFadeTimer];return;}
     if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
     BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
@@ -198,22 +198,21 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     // The time label shares the upper overlay row, not timeline width.
     NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
     // Reserve a stable width across digit changes (e.g. 9:59 -> 10:00).
-    NSDictionary *clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
     NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(d),fmt(d)];
     CGFloat timeWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
     double frameNow=CACurrentMediaTime();
     NSArray *cs=self.state[@"chapters"];if(!cs.count)cs=@[@{@"start":@0,@"title":@""}];
     if(![self.geometryChapters isEqualToArray:cs]||self.geometryWidth!=w||self.geometryDuration!=d||!self.geometrySegments){
         NSMutableData *geometry=[NSMutableData dataWithLength:cs.count*sizeof(TBSegment)];
-        TBSegment *segments=geometry.mutableBytes;NSBezierPath *mask=[NSBezierPath bezierPath];
+        TBSegment *segments=geometry.mutableBytes;NSBezierPath *mask=[NSBezierPath bezierPath],*track=[NSBezierPath bezierPath];
         for(NSUInteger i=0;i<cs.count;i++){
             double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
             double prev=i>0?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
             TBSegment seg=tb_segment(x,span,d,a,b,prev,next);
             segments[i]=seg;
-            if(seg.width>0)[mask appendBezierPathWithRect:NSMakeRect(seg.left,y+7,seg.width,11)];
+            if(seg.width>0){[mask appendBezierPathWithRect:NSMakeRect(seg.left,y+7,seg.width,11)];[track appendBezierPathWithRoundedRect:NSMakeRect(seg.left,y,seg.width,5) xRadius:2 yRadius:2];}
         }
-        self.geometryChapters=cs;self.geometryWidth=w;self.geometryDuration=d;self.geometrySegments=geometry;self.geometryMask=mask;
+        self.geometryChapters=cs;self.geometryWidth=w;self.geometryDuration=d;self.geometrySegments=geometry;self.geometryMask=mask;self.geometryTrack=track;
     }
     const TBSegment *cachedSegments=self.geometrySegments.bytes;
     if(self.heatImage){
@@ -222,14 +221,14 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         [NSGraphicsContext restoreGraphicsState];
     }
+    [[NSColor colorWithWhite:.28 alpha:1] setFill];[self.geometryTrack fill];
     NSString *activeChapter=@""; CGFloat activeCenter=x+span*time/d; NSUInteger currentChapter=NSNotFound;
     id activeIndex=self.state[@"diagnostics"][@"activeIndex"];
     BOOL hasChapterIndex=[activeIndex isKindOfClass:NSNumber.class] && [self.state[@"chapters"] count]>0;
     for(NSUInteger i=0;i<cs.count;i++){
         NSDictionary *c=cs[i];double a=[c[@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
         TBSegment seg=cachedSegments[i];
-        CGFloat left=seg.left,width=seg.width;
-        [[NSColor colorWithWhite:.28 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,width,5) xRadius:2 yRadius:2] fill];
+        CGFloat left=seg.left;
         double filled=tb_segment_fill(seg,activeCenter); if(filled>0){[[NSColor colorWithWhite:.88 alpha:1] setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(left,y,filled,5) xRadius:2 yRadius:2] fill];}
         BOOL current=time>=a&&(time<b||(i+1==cs.count&&time<=d));
         if(current){currentChapter=i;activeChapter=[c[@"title"] isKindOfClass:NSString.class]?c[@"title"]:@""; if(!activeChapter.length&&!externalScrub&&!self.dragging&&!self.pendingSeek&&hasChapterIndex&&[activeIndex integerValue]==(NSInteger)i) {id t=self.state[@"diagnostics"][@"activeTitle"];if([t isKindOfClass:NSString.class])activeChapter=t;}}
@@ -257,8 +256,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         if(width<=8||alpha<=0)continue;
         NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";
         if(_chapterFade.phase!=TB_CHAPTER_STABLE&&(long)i==_chapterFade.other.index)title=self.otherChapterTitle?:@"";
-        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
-        NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=style;attr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:.72 alpha:alpha];
+        NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=bottomStyle;attr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:.72 alpha:alpha];
         [title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];
     }
     NSString *visibleTitle=self.shownChapterTitle?:@"";
@@ -411,21 +409,6 @@ static BOOL configureEmptyEscape(NSTouchBar *bar) {
     } @catch(NSException *e){NSLog(@"close experiment: reset failed %@",e);}
     return NO;
 }
-// Read-only diagnostics confined to the window hosting our own panel.
-static void inspectCloseViews(NSView *view, NSUInteger depth, NSUInteger *count) {
-    if(!view||depth>24||*count>=512)return;
-    (*count)++;
-    NSString *name=NSStringFromClass(view.class);
-    SEL selector=NSSelectorFromString(@"isSystemCloseButton");
-    if([view respondsToSelector:selector]) {
-        BOOL close=((BOOL(*)(id,SEL))objc_msgSend)(view,selector);
-        NSLog(@"close inspection: %@ systemClose=%d hidden=%d frame=%@",name,close,view.hidden,NSStringFromRect(view.frame));
-    } else if([name localizedCaseInsensitiveContainsString:@"TouchBar"] || [name localizedCaseInsensitiveContainsString:@"CloseButton"]) {
-        NSLog(@"close inspection: %@ hidden=%d frame=%@",name,view.hidden,NSStringFromRect(view.frame));
-    }
-    for(NSView *sub in view.subviews)inspectCloseViews(sub,depth+1,count);
-}
-
 // The remote compositor can clip an oversized item without negotiating its
 // width. Use the measured safe budget for the compact strip on the tested Mac.
 static CGFloat preferredPanelWidth(BOOL emptyEscapeConfigured) {
@@ -525,28 +508,10 @@ static BOOL compactEscapeInsets(NSView *panel){
             NSLog(@"outer margins: %@; panel budget=%.1f",compact?@"compact":@"safe fallback",panel.widthBudget);
         });
     }
-    if(self.window && [NSProcessInfo.processInfo.arguments containsObject:@"--inspect-close-box"]) {
-        __weak PlaybackPanel *weakSelf=self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            PlaybackPanel *panel=weakSelf;if(!panel.window)return;
-            NSLog(@"close inspection: window=%@ frame=%@",NSStringFromClass(panel.window.class),NSStringFromRect(panel.window.frame));
-            NSView *root=panel;while(root.superview)root=root.superview;
-            NSUInteger count=0;inspectCloseViews(root,0,&count);NSLog(@"close inspection: visited=%lu",(unsigned long)count);
-        });
-    }
+
 }
 @end
 
-// Diagnostic only: do not attach undocumented controllers to a live Safari process.
-static void nativeProbe(void){
-    dlopen("/System/Library/Frameworks/AVKit.framework/AVKit",RTLD_LAZY|RTLD_LOCAL);
-    for(NSString *name in @[@"AVTouchBarScrubber",@"AVTouchBarPlaybackControlsProvider",@"AVValueTiming"]){
-        Class c=NSClassFromString(name);NSLog(@"%@ %@",name,c?@"FOUND":@"MISSING");
-        if(!c)continue;unsigned int count=0;Method *methods=class_copyMethodList(c,&count);
-        for(unsigned int i=0;i<count;i++)NSLog(@"  %s %s",sel_getName(method_getName(methods[i])),method_getTypeEncoding(methods[i]));free(methods);
-        if([name isEqualToString:@"AVTouchBarScrubber"]){@try{NSView *view=[[c alloc] initWithFrame:NSMakeRect(0,0,590,30)];NSLog(@"initWithFrame: %@, controller setter=%d",view,[view respondsToSelector:NSSelectorFromString(@"setPlaybackControlsController:")]);}@catch(NSException *e){NSLog(@"init failed: %@",e);}}
-    }
-}
 // Monochrome area heatmap, two chapters and enlarged playhead.
 // Compact menu-bar spacing; preserve a circular 5.25 pt playhead.
 static NSImage *chapterBarStatusImage(BOOL enabled){
@@ -629,6 +594,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 @property BOOL targetUncertain;
 @property BOOL presented, polling, enabled, busy;
 @property BOOL panelAttached;
+@property double lastShowAt;
+@property unsigned int presentationRetries;
 @property int instanceFD;
 @property BOOL emptyEscapeConfigured;
 @property double reopenNotBefore, bridgeRetryAt;
@@ -721,7 +688,6 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     self.instanceFD=-1;
-    if([NSProcessInfo.processInfo.arguments containsObject:@"--probe-native"]){nativeProbe();[NSApp terminate:nil];return;}
     NSString *dir=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/ChapterBar"];
     if(![NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil]){[NSApp terminate:nil];return;}
     self.instanceFD=open([[dir stringByAppendingPathComponent:@"instance.lock"] fileSystemRepresentation],O_CREAT|O_RDWR|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -769,7 +735,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.playButton.accessibilityLabel=@"Play";
     PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
     panel.widthBudget=600;
-    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;if(!attached)[d.timeline stopTimeFadeTimer];}};
+    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;if(!attached){d.lastShowAt=CACurrentMediaTime();[d.timeline stopTimeFadeTimer];}}};
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.
@@ -827,7 +793,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         if([stage.stringByDeletingLastPathComponent isEqualToString:parent]&&[stage.lastPathComponent hasPrefix:@".chapterbar-update."]&&lstat(stage.fileSystemRepresentation,&st)==0&&S_ISDIR(st.st_mode)&&st.st_uid==getuid()){
             NSString *marker=[stage stringByAppendingPathComponent:@"ready"];
             int fd=open(marker.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
-            if(fd>=0){const char *version=[[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String];if(version)write(fd,version,strlen(version));close(fd);}
+            if(fd>=0){NSString *ready=[NSString stringWithFormat:@"%@\n%d",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],getpid()];const char *value=ready.UTF8String;if(value)write(fd,value,strlen(value));close(fd);}
         }
     }
 }
@@ -840,7 +806,12 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     if(h)dlclose(h);
 }
 - (void)show {
-    if(self.presented||CACurrentMediaTime()<self.reopenNotBefore)return;
+    double now=CACurrentMediaTime();
+    if(now<self.reopenNotBefore)return;
+    if(tb_presentation_retry(self.presented,self.panelAttached,self.busy||self.timeline.dragging,now-self.lastShowAt,self.presentationRetries)){
+        self.presentationRetries++;[self dismissModal];self.reopenNotBefore=now+.12;return;
+    }
+    if(self.presented)return;self.lastShowAt=now;
     NSArray *args=NSProcessInfo.processInfo.arguments;
     BOOL legacy=(![args containsObject:@"--experimental-placement"]&&!self.emptyEscapeConfigured)||[args containsObject:@"--legacy-modal"], showClose=!self.emptyEscapeConfigured||[args containsObject:@"--show-close-box"];
     if(self.emptyEscapeConfigured){
@@ -878,7 +849,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
 // in-flight command's completion (which independently owns the busy flag).
 - (void)invalidatePresentation {
     BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
-    self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;
+    self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;
     // Cancel input without dispatching a command to a departing document.
     self.targetUncertain=YES;[self.timeline clearState];self.lastStateKey=nil;
     if(hadTarget)[self dismissModal];
@@ -906,7 +877,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     BOOL sameRevision=[old[@"presentationRevision"] isEqual:obj[@"presentationRevision"]];
     if(tb_rearm_presentation(old!=nil,sameDocument,sameMode,sameRevision,self.targetUncertain)){
         NSLog(@"Safari presentation context changed: doc=%d mode=%d revision=%d",sameDocument,sameMode,sameRevision);
-        self.presentationEpoch++;self.pendingCommand=nil;self.targetUncertain=YES;
+        self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.targetUncertain=YES;
         [self dismissModal];[self.timeline clearPending];
         self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.12);
     }
@@ -925,9 +896,14 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     if(self.bridgeFailures<5)self.bridgeFailures++;
     self.bridgeRetryAt=CACurrentMediaTime()+tb_bridge_backoff(self.bridgeFailures);
 }
+- (TBSessionPhase)sessionPhase {
+    BOOL interactive=self.timeline.dragging||self.timeline.pendingSeek||[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue]||[self.timeline.state[@"seeking"] boolValue];
+    return tb_session_phase(self.enabled,[self safariFront],self.setupWizard.isRunning,CACurrentMediaTime()<self.bridgeRetryAt,self.targetUncertain,self.timeline.state!=nil,interactive);
+}
 - (void)tick:(id)sender {
-    if(self.setupWizard.isRunning)return;
-    if(!self.enabled||![self safariFront]){
+    TBSessionPhase phase=[self sessionPhase];
+    if(phase==TB_SESSION_SETUP)return;
+    if(phase==TB_SESSION_DISABLED||phase==TB_SESSION_BACKGROUND){
         if(self.timeline.state||self.presented)[self invalidatePresentation];
         return;
     }
@@ -1009,7 +985,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     }
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
-    if(self.setupWizard.isRunning||self.targetUncertain||CACurrentMediaTime()<self.bridgeRetryAt)return;
+    if(!tb_session_can_send([self sessionPhase]))return;
     NSString *videoID=self.timeline.state[@"id"],*documentToken=self.timeline.state[@"documentToken"];if(!videoID||!documentToken.length||!self.enabled||![self safariFront]||!isfinite(t))return;
     BOOL preview=[op isEqualToString:@"scrubPreview"], ending=[op isEqualToString:@"scrubEnd"], cancel=[op isEqualToString:@"scrubCancel"];
     BOOL seek=[op isEqualToString:@"seek"]||ending;
