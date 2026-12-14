@@ -33,7 +33,8 @@ static inline bool tb_touch_valley(const TBTouchModel *m,double bandwidth,double
         double t=i*TB_TOUCH_STEP;
         for(size_t j=0;j<m->count;j++){
             double z=(t-m->samples[j])/bandwidth;
-            if(fabs(z)<6)density[i]+=exp(-0.5*z*z);
+            // Do not truncate Gaussian tails: wide gaps would become a false flat zero valley.
+            density[i]+=exp(-0.5*z*z);
         }
     }
     for(size_t i=1;i+1<TB_TOUCH_GRID;i++)
