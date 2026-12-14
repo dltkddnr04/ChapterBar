@@ -4,5 +4,6 @@
 extern NSString *const fullscreenPredicate;
 extern NSString *const cbRouteMiss;
 // Calls must be serialized on the Safari queue.
-NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS);
+typedef NSString * (^CBBootstrap)(void);
+NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS);
 #endif

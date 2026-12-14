@@ -48,6 +48,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property uint64_t clockTotalSeconds;
 @property(copy) NSString *clockTotalLabel;
 @property CGFloat clockReservedWidth;
+@property(strong) NSCache<NSString *,NSNumber *> *titleWidths;
 @end
 @implementation Timeline
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
@@ -102,7 +103,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)clearState {
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
-    self.clockTotalLabel=nil;self.clockReservedWidth=0;
+    self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
@@ -124,7 +125,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         self.heatImageKey=self.heatImage&&token.length?token:nil;
     }
     NSString *oldSource=self.state[@"scrubSource"],*newSource=obj[@"scrubSource"];
-    if(([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue])&&![oldSource isEqual:newSource])NSLog(@"scrub source=%@ preview=%@ actual=%@",newSource,obj[@"scrubTime"],obj[@"time"]);
+    if(([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue])&&![oldSource isEqual:newSource]&&[NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"scrub source=%@ preview=%@ actual=%@",newSource,obj[@"scrubTime"],obj[@"time"]);
     BOOL redraw=![self.state isEqualToDictionary:obj]||self.dragging||self.pendingSeek;
     self.state=obj;self.received=now;if(oldHeat!=self.heatImage||![oldState[@"chapters"] isEqual:obj[@"chapters"]]||![oldState[@"duration"] isEqual:obj[@"duration"]])self.staticView.needsDisplay=YES;if(redraw)self.needsDisplay=YES;
 }
@@ -160,6 +161,13 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         [NSGraphicsContext restoreGraphicsState];
     }
     [[NSColor colorWithWhite:.28 alpha:1] setFill];[self.geometryTrack fill];
+}
+- (CGFloat)cachedTitleWidth:(NSString *)title attributes:(NSDictionary *)attributes {
+    if(!title.length)return 0;
+    if(!self.titleWidths){self.titleWidths=[NSCache new];self.titleWidths.countLimit=256;}
+    NSNumber *cached=[self.titleWidths objectForKey:title];if(cached)return cached.doubleValue;
+    CGFloat width=ceil([title sizeWithAttributes:attributes].width)+2;
+    [self.titleWidths setObject:@(width) forKey:title];return width;
 }
 - (void)drawDynamic {
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
@@ -209,7 +217,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     // at zero until the old clock has actually completed its fade-out.
     if(_chapterFade.phase==TB_CHAPTER_IN&&_chapterFade.alpha<=1e-9&&tb_time_should_draw(_timeFade)){
         NSString *incoming=self.shownChapterTitle?:@"";
-        double incomingWidth=incoming.length?ceil([incoming sizeWithAttributes:white].width)+2:0;
+        double incomingWidth=[self cachedTitleWidth:incoming attributes:white];
         if(!tb_title_can_share_clock(span,fmin(span,incomingWidth),timeWidth,6))_chapterFade.last=frameNow;
     }
     BOOL chapterAnimating=tb_chapter_step(&_chapterFade,requested,frameNow);
@@ -228,7 +236,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         [title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];
     }
     NSString *visibleTitle=self.shownChapterTitle?:@"";
-    CGFloat titleWidth=visibleTitle.length?ceil([visibleTitle sizeWithAttributes:white].width)+2:0;
+    CGFloat titleWidth=[self cachedTitleWidth:visibleTitle attributes:white];
     TBOverlayLayout overlay=tb_overlay_layout(x,span,activeCenter,titleWidth,timeWidth,6);
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(tb_playhead_left(x+span*time/d,w),y-1,7,7)] fill];
     TBTimeSide desired=overlay.side;
@@ -241,7 +249,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         double until=(a-time)/rate;
         if(until>=0&&until<=TB_TIME_WARMUP){
             NSString *nextTitle=cs[next][@"title"]?:@"";
-            double nextWidth=nextTitle.length?ceil([nextTitle sizeWithAttributes:white].width)+2:0;
+            double nextWidth=[self cachedTitleWidth:nextTitle attributes:white];
             TBOverlayLayout nextOverlay=tb_overlay_layout(x,span,x+span*a/d,nextWidth,timeWidth,6);
             if(nextOverlay.side!=overlay.side){warmup=YES;if(until<=TB_TIME_PREFLIGHT)desired=TB_TIME_HIDDEN;}
         }
@@ -256,7 +264,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     // or manually scrubbed video. The old clock starts fading with the labels.
     if(_chapterFade.phase==TB_CHAPTER_OUT&&tb_time_should_draw(_timeFade)){
         NSString *incoming=self.otherChapterTitle?:@"";
-        double incomingWidth=incoming.length?ceil([incoming sizeWithAttributes:white].width)+2:0;
+        double incomingWidth=[self cachedTitleWidth:incoming attributes:white];
         TBOverlayLayout nextOverlay=tb_overlay_layout(x,span,activeCenter,incomingWidth,timeWidth,6);
         if(!tb_time_side_fits(nextOverlay,_timeFade.side,x,span,timeWidth,6))desired=TB_TIME_HIDDEN;
     }

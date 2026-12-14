@@ -26,37 +26,41 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];if(!json)return cbRouteMiss;
     // The miss sentinel is emitted before the command executes. Never retry
     // an ambiguous Apple Event failure that may have performed a side effect.
-    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||!document.hasFocus()||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==5||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument)];
+    NSString *guard=[NSString stringWithFormat:@"(()=>{const fs=%@;if(fs!==%@||document.visibilityState!=='visible'||!document.hasFocus()||window.__chapterBarDocumentToken!==%@ [0]||%@)return '%@';return (%@);})()",fullscreenPredicate,fullscreen?@"true":@"false",json,residentReader?@"window.__chapterBarProtocol!==6||typeof window.__chapterBarStateReaderV5!=='function'":@"false",cbRouteMiss,guardedJS(js,fullscreen,expectedDocument)];
     // The ordinary-window raw route is exactly the F4-tested specifier.
     // Do not replay ambiguous errors; only the explicit pre-execution miss
     // sentinel can trigger the legacy route discovery.
     if(!fullscreen){
-        NSString *error=nil,*result=CBRaw(guard,&error);
+        NSString *error=nil,*result=CBRaw(guard,&error,expectedDocument?3.0:2.0);
         if(failed)*failed=error!=nil||result==nil;
         if(error)NSLog(@"Safari raw bridge: %@",error);
         return result;
     }
     NSString *target=fullscreen?[NSString stringWithFormat:@"tab %ld of window id %ld",(long)cbFullscreenTab,(long)cbFullscreenWindow]:@"current tab of front window";
-    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nwith timeout of 5 seconds\nif (count of windows) is 0 then return \"%@\"\ntry\nreturn do JavaScript %@ in %@\non error errMsg number errNum\n%@\nerror errMsg number errNum\nend try\nend timeout\nend tell",cbRouteMiss,quote(guard),target,expectedDocument?@"": [NSString stringWithFormat:@"if errNum is -1728 or errNum is -1719 then return \"%@\"",cbRouteMiss]];
+    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nwith timeout of 2 seconds\nif (count of windows) is 0 then return \"%@\"\ntry\nreturn do JavaScript %@ in %@\non error errMsg number errNum\n%@\nerror errMsg number errNum\nend try\nend timeout\nend tell",cbRouteMiss,quote(guard),target,expectedDocument?@"": [NSString stringWithFormat:@"if errNum is -1728 or errNum is -1719 then return \"%@\"",cbRouteMiss]];
     NSDictionary *err=nil;NSAppleEventDescriptor *d=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
     if(failed)*failed=err!=nil;
     if(err)NSLog(@"Safari direct bridge: %@",err);
     return d.stringValue;
 }
-NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS) {
+NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS) {
+    double started=NSProcessInfo.processInfo.systemUptime;
     if(routeDocument.length){
         BOOL directFailed=NO;
-        NSString *result=evalDirectJS(fastJS?:js,&directFailed,expectedDocument,routeDocument,fullscreen,fastJS!=nil);
+        NSString *result=evalDirectJS(fastJS?:bootstrap(),&directFailed,expectedDocument,routeDocument,fullscreen,fastJS!=nil);
         // Read-only recovery may rediscover after any transport failure.
         // Commands still never replay after an ambiguous failure.
         if(!tb_rediscover_route(expectedDocument!=nil,[result isEqualToString:cbRouteMiss],directFailed)){
             if(failed)*failed=directFailed;return result;
         }
         cbFullscreenWindow=0;cbFullscreenTab=0;
+        if(directFailed&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
     }
+    NSString *js=bootstrap();
+    if(!js.length){if(failed)*failed=YES;return nil;}
     if(!expectedDocument){
         NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||document.visibilityState!=='visible'||!document.hasFocus()||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil)];
-        NSString *error=nil,*result=CBRaw(ordinary,&error);
+        NSString *error=nil,*result=CBRaw(ordinary,&error,2.0);
         if(!error&&result.length&&![result isEqualToString:cbRouteMiss]){
             NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id payload=data.length<=4*1024*1024?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
             if([payload isKindOfClass:NSDictionary.class]&&[payload[@"active"] isEqual:@YES]){cbFullscreenWindow=0;cbFullscreenTab=0;cbLastEmptyDiscovery=0;if(failed)*failed=NO;return result;}
@@ -64,6 +68,7 @@ NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *
         // No selected video: scan for a focused fullscreen tab at most once
         // per second while no previous target is cached. Ordinary tab probes
         // remain responsive at the normal discovery cadence.
+        if(error&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
         if(!routeDocument.length&&!error){
             double now=NSProcessInfo.processInfo.systemUptime;
             if(now-cbLastEmptyDiscovery<.8){if(failed)*failed=NO;return @"";}
@@ -73,7 +78,7 @@ NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *
     NSString *probe=[NSString stringWithFormat:@"(()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&%@&&document.hasFocus()&&document.visibilityState==='visible'?'focused':'other')()",fullscreenPredicate];
     NSString *script=[NSString stringWithFormat:
         @"tell application \"Safari\"\n"
-         "with timeout of 5 seconds\n"
+         "with timeout of 2 seconds\n"
          "if (count of windows) is 0 then return \"\"\n"
          "set chosenWindow to 0\n"
          "set chosenIndex to 0\n"
@@ -106,6 +111,7 @@ NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *
          "if errNum is not -1728 and errNum is not -1719 then error errMsg number errNum\n"
          "end try\n"
          "end repeat\n"
+         "if (current date) > scanDeadline then return \"\"\n"
          "if chosenIndex is not 0 then\n"
          "set responseText to do JavaScript %@ in tab chosenIndex of window id chosenWindow\n"
          "return {chosenWindow, chosenIndex, responseText}\n"

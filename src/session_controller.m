@@ -71,6 +71,11 @@ static id CBDecodeReply(NSString *text){
 }
 - (void)tick:(id)sender {
     TBSessionPhase phase=[self sessionPhase];
+    double interval=tb_scheduler_interval(phase,[self.timeline.state[@"paused"] boolValue],self.playbackRequest!=nil||self.busy||self.polling);
+    if(self.timer&&fabs(self.timer.timeInterval-interval)>1e-6){
+        [self.timer invalidate];self.timer=[NSTimer timerWithTimeInterval:interval target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+    }
     if(phase==TB_SESSION_SETUP)return;
     if(phase==TB_SESSION_DISABLED||phase==TB_SESSION_BACKGROUND){
         if(self.timeline.state||self.presented)[self invalidatePresentation];
@@ -95,15 +100,17 @@ static id CBDecodeReply(NSString *text){
     NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
     NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known,self.timeline.state[@"metadataToken"]?:@""] options:0 error:nil];
     NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
-    NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
+    CBBootstrap bootstrap=^NSString *{
+        NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
     // Install the command function once, in the same document as the reader.
-    js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=5;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
+        return [NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=6;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
+    };
     // Full metadata refresh uses the cached raw route too. A missing reader
     // falls back to full discovery without executing a side effect.
     NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"window.__chapterBarStateReaderV5(%@ [0],%@,%@ [1])",tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false",tokenJSON?:@"[\"\",\"\"]"]:nil;
     self.requestState=cb_request_transition(self.requestState,CB_BEGIN_POLL);NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{
-        BOOL failed=NO;NSString *result=evalJS(js,&failed,nil,routeDocument,routeFullscreen,fastJS);
+        BOOL failed=NO;NSString *result=evalJS(bootstrap,&failed,nil,routeDocument,routeFullscreen,fastJS);
         id rawState=CBDecodeReply(result);
         dispatch_async(dispatch_get_main_queue(),^{
             self.requestState=cb_request_transition(self.requestState,CB_END_POLL);
@@ -126,8 +133,10 @@ static id CBDecodeReply(NSString *text){
             if(!tb_valid_state(obj)){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
             BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
             if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;}
+            if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]){
             NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
             if(![key isEqualToString:self.lastStateKey]){if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
+            }
             if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]&&(![self.timeline.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]||![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]]))NSLog(@"FULLSCREEN target mode=%@ video=%@",[obj[@"fullscreenTarget"] boolValue]?@"focused-fullscreen":@"selected-tab",obj[@"id"]);
             [self acceptSafariState:obj];
             if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)
@@ -151,7 +160,7 @@ static id CBDecodeReply(NSString *text){
     self.playButton.accessibilityLabel=paused?@"Play":@"Pause";
     if(self.lastPlaybackIcon!=(NSInteger)paused){
         self.lastPlaybackIcon=(NSInteger)paused;self.playButton.needsDisplay=YES;
-        NSLog(@"playback icon: %@ (Safari paused=%d, asset=%@)",paused?@"play":@"pause",paused,image?@"available":@"missing");
+        if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"playback icon: %@ (Safari paused=%d, asset=%@)",paused?@"play":@"pause",paused,image?@"available":@"missing");
     }
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
@@ -186,7 +195,7 @@ static id CBDecodeReply(NSString *text){
     NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV3(window.__chapterBarCommandV3,window.__chapterBarStateReaderV5,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
     NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV3!=='function'||typeof window.__chapterBarCombinedV3!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
     // Only a proven pre-execution route miss reaches this bootstrapping path.
-    NSString *js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=5;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];
+    CBBootstrap bootstrap=^NSString *{return [NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=6;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];};
     // Keep at most one running Apple Event and one replaceable latest seek.
     // Check the epoch immediately before dispatching the event, not merely on reply.
     dispatch_block_t start=^{
@@ -198,11 +207,11 @@ static id CBDecodeReply(NSString *text){
                     self.enabled&&self.targetState==CB_TARGET_VERIFIED,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
                     CACurrentMediaTime()>=self.bridgeRetryAt);
             });
-            BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed,documentToken,documentToken,routeFullscreen,direct):nil;
+            BOOL failed=NO;NSString *result=allowed?evalJS(bootstrap,&failed,documentToken,documentToken,routeFullscreen,direct):nil;
             id decoded=CBDecodeReply(result);
             NSDictionary *reply=[decoded isKindOfClass:NSDictionary.class]?decoded:nil;
             NSString *commandResult=[reply[@"result"] isKindOfClass:NSString.class]?reply[@"result"]:nil;
-            if(allowed&&!preview)NSLog(@"command %@ -> %@",op,commandResult);
+            if(allowed&&!preview&&[NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"command %@ -> %@",op,commandResult);
             id evidence=reply[@"evidence"];BOOL observed=[evidence isKindOfClass:NSDictionary.class]&&[evidence[@"observed"] isEqual:@YES];
             dispatch_async(dispatch_get_main_queue(),^{
                 if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed||!reply];

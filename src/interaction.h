@@ -34,6 +34,14 @@ static inline TBSessionPhase tb_session_phase(bool enabled,bool foreground,bool 
     if(!target)return TB_SESSION_DISCOVERY;
     return interactive?TB_SESSION_INTERACTIVE:TB_SESSION_IDLE;
 }
+// Keep the high-rate scheduler for playback/gestures only. Focus notifications
+// and explicit commands can still wake the session immediately.
+static inline double tb_scheduler_interval(TBSessionPhase phase,bool paused,bool outstanding){
+    if(phase==TB_SESSION_BACKGROUND||phase==TB_SESSION_DISABLED||phase==TB_SESSION_SETUP)return .25;
+    if(phase==TB_SESSION_BACKOFF||phase==TB_SESSION_DISCOVERY)return .10;
+    if(phase==TB_SESSION_IDLE&&paused&&!outstanding)return .05;
+    return 1.0/60.0;
+}
 static inline bool tb_session_can_send(TBSessionPhase phase){return phase==TB_SESSION_IDLE||phase==TB_SESSION_INTERACTIVE;}
 static inline bool tb_presentation_retry(bool requested,bool attached,bool busy,double elapsed,unsigned attempts){
     return requested&&!attached&&!busy&&elapsed>=.65&&attempts<2;

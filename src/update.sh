@@ -81,7 +81,7 @@ apply_update(){
         trap - EXIT
         release_mutation_lock
         if [[ "$rc" != 0 && "$apply_finished" == 0 ]] && ! kill -0 "$apply_parent" 2>/dev/null &&
-            ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null && check_app "$apply_app" "$apply_current" >/dev/null 2>&1; then
+            ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null && recovery_bundle_version "$apply_app" >/dev/null 2>&1; then
             open "$apply_app" || true
         fi
         exit "$rc"

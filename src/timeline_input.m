@@ -34,7 +34,7 @@
     self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
 }
 - (void)beginX:(CGFloat)x {
-    NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
     self.scrubGesture=nil;self.lastScrubSend=0;
     [self expireTouchLearning];
@@ -50,7 +50,7 @@
         double held=timestamp-self.inputBeganAt;
         BOOL precise=self.moved||(isfinite(held)&&held>=self.inputThreshold);
         double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
-        NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
+        if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
         if(self.touchIdentity&&n>0)[self observeTouch:held];
         if(self.moved&&!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
         self.command(self.scrubGesture?@"scrubEnd":@"seek",target,self.scrubGesture);

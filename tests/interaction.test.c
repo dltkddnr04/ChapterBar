@@ -2,6 +2,10 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    assert(tb_scheduler_interval(TB_SESSION_BACKGROUND,false,false)==.25);
+    assert(tb_scheduler_interval(TB_SESSION_SETUP,false,true)==.25);
+    assert(tb_scheduler_interval(TB_SESSION_IDLE,true,false)==.05);
+    assert(tb_scheduler_interval(TB_SESSION_INTERACTIVE,true,false)==1.0/60.0);
  const double starts[]={0,12,40,120};
  assert(tb_target(25,false,starts,4)==12);
  assert(tb_target(40,false,starts,4)==40);
