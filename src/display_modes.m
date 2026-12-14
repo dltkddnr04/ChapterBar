@@ -1,3 +1,4 @@
+#import <os/log.h>
 #import "timeline.h"
 #import "time_format.h"
 #import <QuartzCore/QuartzCore.h>
@@ -159,6 +160,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         TBTouchModel model=self.touchModel;
         double threshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;
         self.carouselHoldDeadline=now+threshold;
+        if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input carousel hold armed index=%ld threshold=%.1fms",(long)self.carouselPressedIndex,threshold*1000);
         __weak Timeline *weakSelf=self;
         NSTimer *timer=[NSTimer timerWithTimeInterval:threshold repeats:NO block:^(NSTimer *timer){
             Timeline *view=weakSelf;if(!view||view.carouselHoldTimer!=timer)return;
@@ -179,6 +181,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     double b=index+1<(NSInteger)self.carouselChapters.count?[self.carouselChapters[(NSUInteger)index+1][@"start"] doubleValue]:d;
     if(b<=a||NSWidth(self.carouselViewport)<8)return;
     self.carouselScrubStart=a;self.carouselScrubEnd=b;self.carouselExpandedIndex=index;self.carouselScrubbing=YES;
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input carousel hold activated index=%ld start=%.3f end=%.3f",(long)index,a,b);
     self.scrubGesture=nil;self.lastScrubSend=0;self.dragVideoID=self.carouselVideoID;
     self.dragging=YES;self.moved=YES;
     self.dragTime=cb_chapter_seek(self.carouselOriginX,NSWidth(self.carouselViewport),a,b,index+1<(NSInteger)self.carouselChapters.count);

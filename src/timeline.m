@@ -1,3 +1,4 @@
+#import <os/log.h>
 #import "timeline.h"
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
@@ -149,7 +150,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]){[self clearPending];}
-        else if(now>self.pendingDeadline){NSLog(@"seek confirmation expired");[self finishSeek:CB_SEEK_TIMEOUT];}
+        else if(now>self.pendingDeadline){os_log(OS_LOG_DEFAULT,"seek confirmation expired target=%.3f actual=%.3f seeking=%d phase=%d",self.pendingTime,[obj[@"time"] doubleValue],[obj[@"seeking"] boolValue],(int)self.seekState);[self finishSeek:CB_SEEK_TIMEOUT];}
         else if(self.seekState==CB_SEEK_DELIVERED&&![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed");[self finishSeek:CB_SEEK_CONFIRMED];}
     }
     NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";

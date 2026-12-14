@@ -1,3 +1,4 @@
+#import <os/log.h>
 #import "app_controller.h"
 #import "safari_transport.h"
 #import "state_validation.h"
@@ -86,7 +87,10 @@ static id CBDecodeReply(NSString *text){
     [self updatePlaybackButton];
     // A stationary drag still renews the page-side recovery lease.
     [self.timeline sendScrubPreview];
-    if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline finishSeek:CB_SEEK_TIMEOUT];NSLog(@"seek confirmation timeout: actual media position restored");}
+    if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){
+        os_log(OS_LOG_DEFAULT,"seek timeout target=%.3f actual=%.3f seeking=%d phase=%d",self.timeline.pendingTime,[self.timeline.state[@"time"] doubleValue],[self.timeline.state[@"seeking"] boolValue],(int)self.timeline.seekState);
+        [self.timeline finishSeek:CB_SEEK_TIMEOUT];NSLog(@"seek confirmation timeout: actual media position restored");
+    }
     if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
     BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
@@ -218,12 +222,18 @@ static id CBDecodeReply(NSString *text){
                     self.enabled&&self.targetState==CB_TARGET_VERIFIED,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
                     CACurrentMediaTime()>=self.bridgeRetryAt);
             });
+            double commandStarted=CACurrentMediaTime();
             BOOL failed=NO;NSString *result=allowed?evalJS(bootstrap,&failed,documentToken,documentToken,routeFullscreen,direct):nil;
+            double elapsedMS=(CACurrentMediaTime()-commandStarted)*1000;
             id decoded=CBDecodeReply(result);
             NSDictionary *reply=[decoded isKindOfClass:NSDictionary.class]?decoded:nil;
             NSString *commandResult=[reply[@"result"] isKindOfClass:NSString.class]?reply[@"result"]:nil;
-            if(allowed&&!preview&&[NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"command %@ -> %@",op,commandResult);
             id evidence=reply[@"evidence"];BOOL observed=[evidence isKindOfClass:NSDictionary.class]&&[evidence[@"observed"] isEqual:@YES];
+            if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]){
+                NSDictionary *e=[evidence isKindOfClass:NSDictionary.class]?evidence:@{};
+                NSDictionary *s=[reply[@"state"] isKindOfClass:NSDictionary.class]?reply[@"state"]:@{};
+                os_log(OS_LOG_DEFAULT,"scrub trace op=%{public}@ gesture=%{public}@ epoch=%lu allowed=%d transportFailed=%d result=%{public}@ ms=%.1f requested=%.3f reportedTarget=%.3f actual=%.3f seeking=%d browser=%d settling=%d delivered=%d observed=%d confirmed=%d fallback=%d state=%d fullscreen=%d",op,gesture?:@"-",(unsigned long)epoch,allowed,failed,commandResult?:@"nil",elapsedMS,t,[e[@"target"] doubleValue],[s[@"time"] doubleValue],[s[@"seeking"] boolValue],[s[@"scrubbing"] boolValue],[s[@"scrubSettling"] boolValue],[e[@"delivered"] boolValue],observed,[e[@"confirmed"] boolValue],[e[@"fallback"] boolValue],s.count>0,routeFullscreen);
+            }
             dispatch_async(dispatch_get_main_queue(),^{
                 if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed||!reply];
                 if(toggle&&[self.playbackRequest isEqual:gesture]){

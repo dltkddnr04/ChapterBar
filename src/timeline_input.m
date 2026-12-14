@@ -1,3 +1,4 @@
+#import <os/log.h>
 #import "timeline.h"
 #import <QuartzCore/QuartzCore.h>
 #import <stdlib.h>
@@ -34,7 +35,7 @@
     self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
 }
 - (void)beginX:(CGFloat)x {
-    if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input began mode=%ld x=%.1f width=%.1f browser=%d settling=%d",(long)self.displayMode,x,self.bounds.size.width,[self.state[@"scrubbing"] boolValue],[self.state[@"scrubSettling"] boolValue]);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
     if(self.displayMode==CB_MODE_CAROUSEL){[self beginCarouselAt:x];return;}
     if(self.displayMode==CB_MODE_WIDE){
