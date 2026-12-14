@@ -110,28 +110,58 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) NSString *shownChapterTitle;
 @property(copy) NSString *otherChapterTitle;
 @property(strong) NSTimer *timeFadeTimer;
+- (void)persistTouchModel;
+- (void)resetTouchLearning;
+- (void)expireTouchLearning;
+- (void)cancelInput;
 @end
 @implementation Timeline
 - (instancetype)initWithFrame:(NSRect)frame {
     if((self=[super initWithFrame:frame])){
         tb_touch_init(&_touchModel);
-        NSArray *samples=[NSUserDefaults.standardUserDefaults arrayForKey:@"adaptiveTouchDurationsV1"];
+        NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+        NSDictionary *saved=[defaults dictionaryForKey:@"adaptiveTouchModelV2"];
+        NSArray *samples=[saved[@"samples"] isKindOfClass:NSArray.class]?saved[@"samples"]:@[];
+        double now=NSDate.date.timeIntervalSince1970;
         NSUInteger start=samples.count>TB_TOUCH_WINDOW?samples.count-TB_TOUCH_WINDOW:0;
         for(NSUInteger i=start;i<samples.count;i++){
-            id v=samples[i];if([v isKindOfClass:NSNumber.class])tb_touch_append(&_touchModel,[v doubleValue]);
+            id v=samples[i];if(![v isKindOfClass:NSDictionary.class])continue;
+            id duration=v[@"duration"],stamp=v[@"timestamp"];
+            if(![duration isKindOfClass:NSNumber.class]||![stamp isKindOfClass:NSNumber.class])continue;
+            double age=now-[stamp doubleValue];
+            if(age>=0&&age<=TB_TOUCH_MAX_AGE)tb_touch_append(&_touchModel,[duration doubleValue],[stamp doubleValue]);
         }
-        double target=0,stored=[NSUserDefaults.standardUserDefaults doubleForKey:@"adaptiveTouchThresholdV1"];
+        double target=0,stored=[saved[@"threshold"] isKindOfClass:NSNumber.class]?[saved[@"threshold"] doubleValue]:0;
         if(tb_touch_estimate(&_touchModel,&target)&&isfinite(stored)&&stored>=TB_TOUCH_MIN_THRESHOLD&&stored<=TB_TOUCH_MAX_THRESHOLD)_touchModel.threshold=stored;
+        // V1 has no sample timestamps and cannot safely be migrated.
+        [defaults removeObjectForKey:@"adaptiveTouchDurationsV1"];
+        [defaults removeObjectForKey:@"adaptiveTouchThresholdV1"];
+        [self persistTouchModel];
     }
     return self;
 }
-- (void)observeTouch:(double)held {
-    if(!tb_touch_observe(&_touchModel,self.moved,held))return;
+- (void)persistTouchModel {
     NSMutableArray *samples=[NSMutableArray arrayWithCapacity:_touchModel.count];
     size_t first=(_touchModel.next+TB_TOUCH_WINDOW-_touchModel.count)%TB_TOUCH_WINDOW;
-    for(size_t i=0;i<_touchModel.count;i++)[samples addObject:@(_touchModel.samples[(first+i)%TB_TOUCH_WINDOW])];
-    [NSUserDefaults.standardUserDefaults setObject:samples forKey:@"adaptiveTouchDurationsV1"];
-    [NSUserDefaults.standardUserDefaults setDouble:tb_touch_threshold(&_touchModel) forKey:@"adaptiveTouchThresholdV1"];
+    for(size_t i=0;i<_touchModel.count;i++){
+        size_t j=(first+i)%TB_TOUCH_WINDOW;
+        [samples addObject:@{@"duration":@(_touchModel.samples[j]),@"timestamp":@(_touchModel.timestamps[j])}];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:@{@"samples":samples,@"threshold":@(tb_touch_threshold(&_touchModel))} forKey:@"adaptiveTouchModelV2"];
+}
+- (void)resetTouchLearning {
+    [self cancelInput];tb_touch_init(&_touchModel);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"adaptiveTouchModelV2"];
+    NSLog(@"touch learning reset: %.1fms",TB_LONG_PRESS_SECONDS*1000);
+}
+- (void)expireTouchLearning {
+    if(tb_touch_prune(&_touchModel,NSDate.date.timeIntervalSince1970))[self persistTouchModel];
+}
+- (void)observeTouch:(double)held {
+    double now=NSDate.date.timeIntervalSince1970;
+    BOOL expired=tb_touch_prune(&_touchModel,now);
+    BOOL observed=tb_touch_observe(&_touchModel,self.moved,held,now);
+    if(expired||observed)[self persistTouchModel];
 }
 - (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
 - (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil; }
@@ -305,16 +335,17 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)beginX:(CGFloat)x {
     NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x))return;
+    [self expireTouchLearning];
     self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();self.inputThreshold=self.touchIdentity?tb_touch_threshold(&_touchModel):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
 }
-- (void)endX:(CGFloat)x {
+- (void)endX:(CGFloat)x at:(double)timestamp {
     if(!self.dragging)return;
     if(!isfinite(x)||self.bounds.size.width<8){[self cancelInput];return;}
     [self updateDragX:x];self.dragging=NO;
     if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
         NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
         if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
-        double held=CACurrentMediaTime()-self.inputBeganAt;
+        double held=timestamp-self.inputBeganAt;
         BOOL precise=self.moved||(isfinite(held)&&held>=self.inputThreshold);
         double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
         NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
@@ -328,19 +359,19 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(self.touchIdentity)return;
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseBegan inView:self]){
         if(t.type!=NSTouchTypeDirect)continue;
-        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x];break;
+        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x];self.inputBeganAt=event.timestamp;break;
     }
 }
 - (void)touchesMovedWithEvent:(NSEvent *)event {
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&self.dragging)[self updateDragX:[t locationInView:self].x];
 }
 - (void)touchesEndedWithEvent:(NSEvent *)event {
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x];self.touchIdentity=nil;break;}
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
 }
 - (void)touchesCancelledWithEvent:(NSEvent *)event {[self cancelInput];}
 - (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
 - (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&self.dragging)[self updateDragX:[self convertPoint:e.locationInWindow fromView:nil].x];}
-- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x];}
+- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:CACurrentMediaTime()];}
 
 @end
 
@@ -644,6 +675,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
         });
     });
 }
+- (void)resetTouchLearning:(id)sender {[self.timeline resetTouchLearning];}
 - (void)showSetup:(id)sender {
     if(!self.setupWizard)self.setupWizard=[[CBSetupWizard alloc] initWithQueue:self.queue];
     [self invalidatePresentation];[self.setupWizard show];
@@ -656,7 +688,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     self.reopenMenuItem.hidden=!self.enabled;
 }
 - (void)menuNeedsUpdate:(NSMenu *)menu {
-    if(menu==self.status.menu)[self updateStatusMenu];
+    if(menu==self.status.menu){[self.timeline expireTouchLearning];[self updateStatusMenu];}
 }
 - (void)updateStatusIcon {
     NSStatusBarButton *button=self.status.button;
@@ -736,7 +768,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     versionItem.enabled=NO;[menu addItem:versionItem];
     self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
     self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];
-    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];[menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];
+    NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:@"터치 학습 초기화" action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[menu addItem:resetTouch];[menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
     self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 다시 열기" action:@selector(manual:) keyEquivalent:@""];

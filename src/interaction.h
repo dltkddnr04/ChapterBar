@@ -54,7 +54,7 @@ static inline double tb_segment_fill(TBSegment seg,double playhead){
 static inline double tb_time(double x,double width,double duration){return tb_clamp((x-tb_axis_left())/tb_axis_span(width),0,1)*duration;}
 static inline bool tb_dragged(double origin,double x,bool already){return already||fabs(x-origin)>=5;}
 // A stationary long press selects an exact time, just like a drag.
-#define TB_LONG_PRESS_SECONDS 0.500
+#define TB_LONG_PRESS_SECONDS 0.1765
 static inline bool tb_precise_seek(bool dragged,double heldSeconds){return dragged||(isfinite(heldSeconds)&&heldSeconds>=TB_LONG_PRESS_SECONDS);}
 static inline double tb_target(double t,bool precise,const double *starts,unsigned long count){if(precise||!count)return t;for(unsigned long i=count;i>0;i--)if(t>=starts[i-1])return starts[i-1];return starts[0];}
 // External seeking must freeze extrapolation until Safari reports the new position.
