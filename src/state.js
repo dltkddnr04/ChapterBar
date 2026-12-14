@@ -1,4 +1,4 @@
-(window.__chapterBarStateReaderV4 = (knownHeatToken, fast) => {
+(window.__chapterBarStateReaderV4 = (knownHeatToken, fast, knownMetadataToken="") => {
   if (location.hostname !== 'www.youtube.com' || location.pathname !== '/watch') return JSON.stringify({active:false});
   const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
   if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});
@@ -181,6 +181,7 @@
     const diagnostic=snapshot.diagnostics||{};
     const result={...snapshot,...live,diagnostics:{activeIndex:diagnostic.activeIndex,activeTitle:diagnostic.activeTitle,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration}};
     if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;
+    if(result.metadataToken&&result.metadataToken===knownMetadataToken)delete result.chapters;
     return JSON.stringify(result);
   }
   const text=o=>typeof o==='string'?o:o?.simpleText||o?.runs?.map(x=>x.text).join('')||o?.content||'';
@@ -438,8 +439,12 @@
   // cache loss, raster change or native reset therefore sends the full image.
   if(heat.image&&!heat.token)heat.token=window.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
   const heatToken=heat.image?heat.token:'';
-  const result={active:true,id,...live,chapters,source,approximate,heatImage:heat.image,heatToken,heatSource:heat.source,diagnostics:diag};
+  const metadataSignature=JSON.stringify([id,v.duration,chapters,source,approximate]);
+  const previousMetadata=window.__chapterBarMetadataV4;
+  const metadataToken=previousMetadata?.signature===metadataSignature?previousMetadata.token:(window.crypto?.randomUUID?.()||Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2));
+  window.__chapterBarMetadataV4={signature:metadataSignature,token:metadataToken};
+  const result={active:true,id,...live,chapters,source,approximate,metadataToken,heatImage:heat.image,heatToken,heatSource:heat.source,diagnostics:diag};
   window.__chapterBarStateSnapshot=result;
   if(heatToken&&knownHeatToken===heatToken){const copy={...result};delete copy.heatImage;return JSON.stringify(copy);}
   return JSON.stringify(result);
-})(/*CHAPTERBAR_HEAT_TOKEN*/ "", /*CHAPTERBAR_FAST*/ false)
+})(/*CHAPTERBAR_HEAT_TOKEN*/ "", /*CHAPTERBAR_FAST*/ false, /*CHAPTERBAR_METADATA_TOKEN*/ "")

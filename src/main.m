@@ -947,18 +947,18 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
     self.lastPollAt=pollNow;if(!fast)self.lastFullPollAt=pollNow;
     NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
-    NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known] options:0 error:nil];
+    NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known,self.timeline.state[@"metadataToken"]?:@""] options:0 error:nil];
     NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
     NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
     // Install the command function once, in the same document as the reader.
     js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=4;window.__chapterBarCommandV2=(%@);window.__chapterBarCombinedV2=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
     // Full metadata refresh uses the cached raw route too. A missing reader
     // falls back to full discovery without executing a side effect.
-    NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"window.__chapterBarStateReaderV4(%@ [0],%@)",tokenJSON?:@"[\"\"]",fast?@"true":@"false"]:nil;
+    NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"window.__chapterBarStateReaderV4(%@ [0],%@,%@ [1])",tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false",tokenJSON?:@"[\"\",\"\"]"]:nil;
     self.polling=YES;NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
     dispatch_async(self.queue,^{@autoreleasepool{
         BOOL failed=NO;NSString *result=evalJS(js,&failed,nil,routeDocument,routeFullscreen,fastJS);
-        id obj=CBDecodeReply(result);
+        id rawState=CBDecodeReply(result);
         dispatch_async(dispatch_get_main_queue(),^{
             self.polling=NO;
             if(self.busy||epoch!=self.commandEpoch||presentation!=self.presentationEpoch)return;
@@ -976,6 +976,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                 }
                 if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
             }
+            NSDictionary *obj=tb_expand_state(rawState,self.timeline.state);
             if(!tb_valid_state(obj)){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
             BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
             if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;}
@@ -1029,11 +1030,11 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[op,videoID,@(t),gesture?:@""] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if(!json||!self.scrubJS.length)return;
     NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
-    NSData *meta=[NSJSONSerialization dataWithJSONObject:@[known,documentToken,self.timeline.state[@"presentationRevision"]?:@0] options:0 error:nil];
+    NSData *meta=[NSJSONSerialization dataWithJSONObject:@[known,documentToken,self.timeline.state[@"presentationRevision"]?:@0,self.timeline.state[@"metadataToken"]?:@"",@(routeFullscreen)] options:0 error:nil];
     NSString *params=[[NSString alloc] initWithData:meta encoding:NSUTF8StringEncoding];if(!params)return;
     BOOL full=CACurrentMediaTime()-self.lastFullPollAt>=2.0;
     // Keep steady-state messages short, just as in the measured F4 path.
-    NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV2(window.__chapterBarCommandV2,window.__chapterBarStateReaderV4,%@,%@[0],%@,%@[1],%@,%@[2])",json,params,fullscreenPredicate,params,full?@"false":@"true",params];
+    NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV2(window.__chapterBarCommandV2,window.__chapterBarStateReaderV4,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
     NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV2!=='function'||typeof window.__chapterBarCombinedV2!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
     // Only a proven pre-execution route miss reaches this bootstrapping path.
     NSString *js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=4;window.__chapterBarCommandV2=(%@);window.__chapterBarCombinedV2=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];
@@ -1060,7 +1061,7 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                     else {self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;}
                 }
                 if(allowed&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&self.enabled&&[self safariFront]){
-                    id state=reply[@"state"];
+                    NSDictionary *state=tb_expand_state(reply[@"state"],self.timeline.state);
                     if(tb_valid_state(state)&&[state[@"id"] isEqual:videoID]&&[state[@"documentToken"] isEqual:documentToken]){
                         self.lastPollAt=CACurrentMediaTime();if(full)self.lastFullPollAt=self.lastPollAt;
                         [self acceptSafariState:state];
@@ -1068,7 +1069,8 @@ static void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,Update
                 }
                 dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.busy=NO;
                 if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&[commandResult isEqualToString:@"browser-owned"]){[self.timeline cancelInput];}
-                if(next&&!self.targetUncertain&&CACurrentMediaTime()>=self.bridgeRetryAt)next();else if(preview&&!failed&&reply&&[commandResult isEqual:@"ok"]){[self.timeline sendScrubPreview];[self updatePlaybackButton];}else [self tick:nil];
+                if(next&&!self.targetUncertain&&CACurrentMediaTime()>=self.bridgeRetryAt)next();
+                else {if(next)[self.timeline clearPending];if(preview&&!failed&&reply&&[commandResult isEqual:@"ok"])[self.timeline sendScrubPreview];[self updatePlaybackButton];[self tick:nil];}
             });
         }});
     };

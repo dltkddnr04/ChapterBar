@@ -112,3 +112,5 @@ Uses private macOS APIs. Compatibility may vary by macOS version.
 ### Update recovery and trust
 
 From v0.3.3, the bundled updater atomically exchanges app directories on the same volume and retains the previous app until startup acknowledgement. Interrupted updates may retain a backup under `.chapterbar-update.*`; a stale `.chapterbar-mutation.lock` requires manual recovery after confirming no update is active. Updating from v0.3.2 or earlier initially uses the previous updater. Distribution still trusts GitHub HTTPS and checksums plus ad-hoc signing; Developer ID publisher authentication and notarization are not provided.
+
+The transport validates the document, presentation revision and protocol version. Chapter metadata is omitted only on an exact acknowledged token. Uncatchable updater interruption can leave a lock and staging directory for manual recovery.

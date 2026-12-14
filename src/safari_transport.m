@@ -18,6 +18,7 @@ static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expecte
 // All bridge calls execute on the same serial queue. Cache only the route;
 // every direct request still checks the document token and current focus.
 static NSInteger cbFullscreenWindow=0,cbFullscreenTab=0;
+static double cbLastEmptyDiscovery=0;
 NSString *const cbRouteMiss=@"__chapterbar_route_miss__";
 static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,BOOL residentReader){
     if(!routeDocument.length||(fullscreen&&(cbFullscreenWindow<=0||cbFullscreenTab<=0)))return cbRouteMiss;
@@ -36,7 +37,7 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
         return result;
     }
     NSString *target=fullscreen?[NSString stringWithFormat:@"tab %ld of window id %ld",(long)cbFullscreenTab,(long)cbFullscreenWindow]:@"current tab of front window";
-    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nwith timeout of 5 seconds\nif (count of windows) is 0 then return \"%@\"\ntry\nreturn do JavaScript %@ in %@\non error errMsg number errNum\nif errNum is -1728 or errNum is -1719 then return \"%@\"\nerror errMsg number errNum\nend try\nend timeout\nend tell",cbRouteMiss,quote(guard),target,cbRouteMiss];
+    NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nwith timeout of 5 seconds\nif (count of windows) is 0 then return \"%@\"\ntry\nreturn do JavaScript %@ in %@\non error errMsg number errNum\n%@\nerror errMsg number errNum\nend try\nend timeout\nend tell",cbRouteMiss,quote(guard),target,expectedDocument?@"": [NSString stringWithFormat:@"if errNum is -1728 or errNum is -1719 then return \"%@\"",cbRouteMiss]];
     NSDictionary *err=nil;NSAppleEventDescriptor *d=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
     if(failed)*failed=err!=nil;
     if(err)NSLog(@"Safari direct bridge: %@",err);
@@ -58,7 +59,15 @@ NSString *evalJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *
         NSString *error=nil,*result=CBRaw(ordinary,&error);
         if(!error&&result.length&&![result isEqualToString:cbRouteMiss]){
             NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id payload=data.length<=4*1024*1024?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-            if([payload isKindOfClass:NSDictionary.class]&&[payload[@"active"] isEqual:@YES]){cbFullscreenWindow=0;cbFullscreenTab=0;if(failed)*failed=NO;return result;}
+            if([payload isKindOfClass:NSDictionary.class]&&[payload[@"active"] isEqual:@YES]){cbFullscreenWindow=0;cbFullscreenTab=0;cbLastEmptyDiscovery=0;if(failed)*failed=NO;return result;}
+        }
+        // No selected video: scan for a focused fullscreen tab at most once
+        // per second while no previous target is cached. Ordinary tab probes
+        // remain responsive at the normal discovery cadence.
+        if(!routeDocument.length&&!error){
+            double now=NSProcessInfo.processInfo.systemUptime;
+            if(now-cbLastEmptyDiscovery<.8){if(failed)*failed=NO;return @"";}
+            cbLastEmptyDiscovery=now;
         }
     }
     NSString *probe=[NSString stringWithFormat:@"(()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&%@&&document.hasFocus()&&document.visibilityState==='visible'?'focused':'other')()",fullscreenPredicate];

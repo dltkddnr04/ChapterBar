@@ -75,7 +75,8 @@ apply_update(){
     local next="$here/unpacked/ChapterBar.app" i
     local lockpath="$(dirname "$app")/.chapterbar-mutation.lock"
     mkdir "$lockpath" 2>/dev/null || die "Another installation/update is active, or a previous one was interrupted: $lockpath"
-    trap 'rmdir "$lockpath" 2>/dev/null || true' EXIT
+    mutation_lock="$lockpath"
+    trap 'rmdir "$mutation_lock" 2>/dev/null || true' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     for i in $(seq 1 100); do

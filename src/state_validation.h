@@ -15,7 +15,7 @@ static inline BOOL tb_valid_state(id payload) {
     if(![s[@"documentToken"] isKindOfClass:NSString.class]||![s[@"documentToken"] length]||[s[@"documentToken"] length]>128)return NO;
     if(!tb_finite_number(s[@"fullscreenTarget"])||!tb_finite_number(s[@"presentationRevision"]))return NO;
     if([s[@"presentationRevision"] doubleValue]<0||[s[@"presentationRevision"] doubleValue]>9007199254740991.0)return NO;
-    for(NSString *k in @[@"heatToken",@"source",@"heatSource"])if(s[k]&&(![s[k] isKindOfClass:NSString.class]||[s[k] length]>256))return NO;
+    for(NSString *k in @[@"heatToken",@"metadataToken",@"source",@"heatSource"])if(s[k]&&(![s[k] isKindOfClass:NSString.class]||[s[k] length]>256))return NO;
     if(s[@"heatImage"]&&(![s[@"heatImage"] isKindOfClass:NSString.class]||[s[@"heatImage"] length]>2*1024*1024))return NO;
     for(NSString *k in @[@"duration",@"time",@"rate",@"paused",@"seeking"])if(!tb_finite_number(s[k]))return NO;
     double d=[s[@"duration"] doubleValue],t=[s[@"time"] doubleValue];
@@ -36,5 +36,14 @@ static inline BOOL tb_valid_state(id payload) {
         previous=start;
     }
     return YES;
+}
+// A delta may reuse metadata only from exactly the acknowledged document/video.
+static inline NSDictionary *tb_expand_state(id payload,NSDictionary *previous){
+    if(![payload isKindOfClass:NSDictionary.class])return nil;
+    NSDictionary *s=payload;
+    if(s[@"chapters"]!=nil)return s;
+    NSString *token=[s[@"metadataToken"] isKindOfClass:NSString.class]?s[@"metadataToken"]:nil;
+    if(!token.length||![token isEqual:previous[@"metadataToken"]]||![s[@"id"] isEqual:previous[@"id"]]||![s[@"documentToken"] isEqual:previous[@"documentToken"]]||![previous[@"chapters"] isKindOfClass:NSArray.class])return nil;
+    NSMutableDictionary *expanded=[s mutableCopy];expanded[@"chapters"]=previous[@"chapters"];return expanded;
 }
 #endif

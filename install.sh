@@ -38,20 +38,17 @@ main(){
     local tag url version bundle dest
     finished=0
     work=$(mktemp -d)
-    stage=; backup=; app=; mutation_lock=; swapped=0; swap_helper=
+    stage=; backup=; app=; mutation_lock=; swapped=0; swap_attempted=0; swap_helper=
     cleanup(){
         local rc=$?
         trap - EXIT
         if [[ "$finished" == 0 && "$swapped" == 1 && -d "$backup" && -d "$app" ]]; then
             if "$swap_helper" "$app" "$backup"; then swapped=0; else say "Previous version preserved at: $backup" >&2; fi
         fi
-        if [[ "$finished" == 0 && -n "$backup" && ! -e "$app" && -e "$backup" ]]; then
-            mv "$backup" "$app" || say "Restore manually / 수동 복구: $backup -> $app" >&2
-        fi
         if [[ -n "$stage" && -d "$stage" ]]; then
-            # Preserve a backup if rollback itself failed.
-            if [[ -n "$backup" && -e "$backup" && "$finished" == 0 ]]; then
-                say "Previous version preserved at: $backup" >&2
+            # Preserve both directories after an interrupted/ambiguous exchange.
+            if [[ "$finished" == 0 && "$swap_attempted" == 1 ]]; then
+                say "Installation staging preserved at: $stage" >&2
             else
                 rm -rf "$stage"
             fi
@@ -123,7 +120,10 @@ main(){
         done
         if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then die "ChapterBar is still running. Quit it and rerun."; fi
     fi
+    [[ ! -L "$app" ]] || die "Destination changed to a symbolic link."
     if [[ -e "$app" ]]; then
+        [[ -d "$app" && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" == local.touchbarchapters.app ]] || die "Destination changed during installation."
+        swap_attempted=1
         "$swap_helper" "$app" "$backup" || die "Atomic replacement failed; installed app unchanged."
         swapped=1
     else

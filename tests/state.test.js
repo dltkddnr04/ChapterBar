@@ -5,11 +5,11 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null,fast=false,knownMetadataToken=""}={}){
  const span=1000;
  const container=rawRects?{getBoundingClientRect:()=>({width:972}),querySelectorAll:()=>rawRects.map(r=>({getBoundingClientRect:()=>r}))}:fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
  const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
- return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)),{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
+ return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)).replace("/*CHAPTERBAR_FAST*/ false",JSON.stringify(fast)).replace('/*CHAPTERBAR_METADATA_TOKEN*/ ""',JSON.stringify(knownMetadataToken)),{URL,location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
 assert.equal(run({pathname:'/'}).active,false);
@@ -163,3 +163,13 @@ presentationEvents.visibilitychange();
 assert.equal(run(lifecycle).presentationRevision,4);
 assert.equal(run(lifecycle).presentationRevision,4);
 console.log('PASS: document presentation revision across fullscreen and tab leave/return');
+
+const metaWindow={},metaOpts={windowState:metaWindow,data:overlay([manual])};
+const metaFull=run(metaOpts);
+assert.ok(metaFull.metadataToken&&metaFull.chapters.length);
+const metaDelta=run({...metaOpts,fast:true,knownMetadataToken:metaFull.metadataToken});
+assert.equal(Object.hasOwn(metaDelta,'chapters'),false);
+assert.equal(metaDelta.metadataToken,metaFull.metadataToken);
+assert.equal(run({...metaOpts,fast:true,knownMetadataToken:'wrong'}).chapters.length,metaFull.chapters.length);
+assert.equal(run({...metaOpts,fast:false,knownMetadataToken:metaFull.metadataToken}).chapters.length,metaFull.chapters.length);
+console.log('PASS: acknowledged metadata delta and full recovery');

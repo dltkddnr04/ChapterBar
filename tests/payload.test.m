@@ -17,5 +17,10 @@ int main(void){@autoreleasepool{
     state=[valid mutableCopy];state[@"documentToken"]=@123;assert(!tb_valid_state(state));
     state=[valid mutableCopy];state[@"heatImage"]=[@"" stringByPaddingToLength:2*1024*1024+1 withString:@"a" startingAtIndex:0];assert(!tb_valid_state(state));
     state=[valid mutableCopy];state[@"presentationRevision"]=@(-1);assert(!tb_valid_state(state));
+    NSMutableDictionary *seed=[valid mutableCopy];seed[@"metadataToken"]=@"m1";
+    NSMutableDictionary *delta=[seed mutableCopy];[delta removeObjectForKey:@"chapters"];
+    assert(tb_valid_state(tb_expand_state(delta,seed)));
+    delta[@"documentToken"]=@"other";assert(tb_expand_state(delta,seed)==nil);
+    delta[@"documentToken"]=@"doc";delta[@"metadataToken"]=@"m2";assert(tb_expand_state(delta,seed)==nil);
     puts("PASS: Foundation JSON validation assertions");
 }return 0;}
