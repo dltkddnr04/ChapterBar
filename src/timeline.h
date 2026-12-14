@@ -8,6 +8,9 @@
 @property CBDisplayMode displayMode;
 @property CBModeMotion wideMotion,carouselMotion;
 @property NSRect modeTrackRect,modeInputRect,carouselViewport;
+@property CBWideLayout wideRenderedLayout;
+@property double modeClockWidth,modeClockDuration;
+@property(copy) NSString *modeClockTotal;
 @property(copy) NSArray *carouselChapters;
 @property(copy) NSData *carouselGeometry;
 @property double carouselLength,carouselCachedWidth,carouselOffset,carouselOriginX,carouselOriginOffset,carouselBrowseUntil;

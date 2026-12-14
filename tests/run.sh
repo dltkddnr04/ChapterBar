@@ -26,6 +26,8 @@ if [[ $(uname -s) == Darwin ]]; then
   "$tmp/time-format-layout"
   xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m src/timeline_input.m src/display_modes.m -o "$tmp/platform"
   "$tmp/platform"
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/display-modes-layout.test.m src/timeline.m src/timeline_input.m src/display_modes.m -o "$tmp/display-modes-layout"
+  "$tmp/display-modes-layout"
   xcrun clang -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap"
   mkdir "$tmp/a" "$tmp/b"
   echo old > "$tmp/a/version"; echo new > "$tmp/b/version"

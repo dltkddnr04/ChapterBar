@@ -117,7 +117,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     NSDictionary *oldState=self.state;NSImage *oldHeat=self.heatImage;
     if(![self.state[@"id"] isEqualToString:obj[@"id"]]||![self.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]){[self clearState];}
     else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];[self resetModeLayout];}
-    else if(self.displayMode==CB_MODE_CAROUSEL&&self.carouselTracking&&![self.state[@"chapters"] isEqual:obj[@"chapters"]]){[self cancelInput];[self resetModeLayout];}
+    else if(self.displayMode!=CB_MODE_TIMELINE&&(self.dragging||self.carouselTracking)&&(![self.state[@"duration"] isEqual:obj[@"duration"]]||![self.state[@"chapters"] isEqual:obj[@"chapters"]])){[self cancelInput];[self resetModeLayout];}
     if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
     if(self.pendingSeek){
         if(![self.pendingVideoID isEqualToString:obj[@"id"]]){[self clearPending];}

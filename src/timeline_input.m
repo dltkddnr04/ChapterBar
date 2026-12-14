@@ -38,9 +38,11 @@
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
     if(self.displayMode==CB_MODE_CAROUSEL){[self beginCarouselAt:x];return;}
     if(self.displayMode==CB_MODE_WIDE){
-        [self updateAlternateLayoutAt:CACurrentMediaTime() time:[self displayTimeAt:CACurrentMediaTime()]];
+        double now=CACurrentMediaTime();
+        if(NSIsEmptyRect(self.modeTrackRect))[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
         NSRect r=self.modeTrackRect;if(r.size.width<8||x<NSMinX(r)||x>NSMaxX(r))return;
         self.modeInputRect=r;
+        CBModeMotion motion=self.wideMotion;cb_motion_target(&motion,self.wideRenderedLayout.titleWidth,now,0,true);self.wideMotion=motion;
     }
     self.scrubGesture=nil;self.lastScrubSend=0;
     [self expireTouchLearning];
