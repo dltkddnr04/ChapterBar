@@ -11,14 +11,46 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test (${{ matrix.runner }})
+  plan:
+    name: Check reusable validated artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.plan.outputs.reuse }}
+      commit: ${{ steps.plan.outputs.commit }}
+      run_id: ${{ steps.plan.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tests/ci-promotion.test.py
+      - name: Find verified identical source
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/promote_candidate.py
+      - uses: actions/upload-artifact@v6
+        if: steps.plan.outputs.reuse == 'true'
+        with:
+          name: chapterbar-verified-v2
+          path: promoted/
+          if-no-files-found: error
+          retention-days: 14
+
+  verify:
+    name: Validate (${{ matrix.runner }})
+    needs: plan
+    if: needs.plan.outputs.reuse != 'true'
     strategy:
       fail-fast: false
       matrix:
         runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -31,19 +63,8 @@ jobs:
         run: |
           clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/request-state.test.c -o /tmp/chapterbar-state-stress
           /tmp/chapterbar-state-stress
-
-  build:
-    name: Build Universal app
-    needs: test
-    runs-on: macos-15
-    timeout-minutes: 15
-    outputs:
-      version: ${{ steps.package.outputs.version }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Build and verify
+      - name: Build and verify Universal app on existing ARM runner
+        if: matrix.runner == 'macos-15'
         run: |
           bash build.sh
           xcrun lipo build/ChapterBar.app/Contents/MacOS/ChapterBar -verify_arch x86_64 arm64
@@ -52,8 +73,8 @@ jobs:
           test ! -d build/ChapterBar.app/Contents/PlugIns
           test ! -e build/ChapterBar.app/Contents/Resources/live_page.js
           test -s build/ChapterBar.app/Contents/Resources/combined.js
-      - name: Package
-        id: package
+      - name: Package and record source identity
+        if: matrix.runner == 'macos-15'
         shell: bash
         run: |
           set -euo pipefail
@@ -65,38 +86,54 @@ jobs:
           fi
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent build/ChapterBar.app dist/ChapterBar-macOS-universal.zip
-          (cd dist && shasum -a 256 ChapterBar-macOS-universal.zip > SHA256SUMS.txt)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          python3 tools/release_candidate.py write dist "$version"
       - uses: actions/upload-artifact@v6
+        if: matrix.runner == 'macos-15'
         with:
-          name: ChapterBar-macOS-universal
+          name: chapterbar-verified-v2
           path: dist/
           if-no-files-found: error
+          retention-days: 14
 
   release:
-    name: Publish release
-    needs: build
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    name: Publish verified artifact
+    needs: [plan, verify]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          ((needs.plan.outputs.reuse == 'true' && needs.verify.result == 'skipped') ||
+           (needs.plan.outputs.reuse != 'true' && needs.verify.result == 'success')) &&
+          github.event_name != 'pull_request' &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
-      group: chapterbar-release-${{ needs.build.outputs.version }}
+      group: chapterbar-release
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: ChapterBar-macOS-universal
+          name: chapterbar-verified-v2
           path: dist
-      - name: Publish new version
+      - name: Verify candidate and publish new version
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
+          ORIGIN_COMMIT: ${{ needs.plan.outputs.commit || github.sha }}
+          ORIGIN_RUN: ${{ needs.plan.outputs.run_id || github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
+          VERSION=$(python3 tools/release_candidate.py verify-current dist "$ORIGIN_COMMIT" "$ORIGIN_RUN")
           tag="v$VERSION"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Tag must match app version: $tag" >&2
+            exit 1
+          fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "$tag already has a release; leaving it unchanged."
             exit 0
@@ -112,4 +149,3 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS.txt)
           gh release create "$tag" dist/ChapterBar-macOS-universal.zip dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ChapterBar $tag" --generate-notes
-
