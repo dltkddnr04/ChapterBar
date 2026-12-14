@@ -103,11 +103,11 @@ main(){
         local rc=$?
         trap - EXIT
         if [[ "$finished" == 0 && "$swapped" == 1 && -d "$backup" && -d "$app" ]]; then
-            if "$swap_helper" "$app" "$backup"; then swapped=0; else say "Previous version preserved at: $backup" >&2; fi
+            if ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null && "$swap_helper" "$app" "$backup"; then swapped=0; else say "Previous version preserved at: $backup" >&2; fi
         fi
         if [[ -n "$stage" && -d "$stage" ]]; then
             # Preserve both directories after an interrupted/ambiguous exchange.
-            if [[ "$finished" == 0 && "$swap_attempted" == 1 ]]; then
+            if [[ "$swap_attempted" == 1 && ( "$finished" == 0 || -f "$stage/transaction" ) ]]; then
                 say "Installation staging preserved at: $stage" >&2
             else
                 rm -rf "$stage"

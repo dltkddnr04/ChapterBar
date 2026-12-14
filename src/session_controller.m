@@ -1,0 +1,218 @@
+#import "app_controller.h"
+#import "safari_transport.h"
+#import "state_validation.h"
+#import <QuartzCore/QuartzCore.h>
+static id CBDecodeReply(NSString *text){
+    if(!text.length||text.length>4*1024*1024)return nil;
+    NSData *data=[text dataUsingEncoding:NSUTF8StringEncoding];
+    if(!data||data.length>4*1024*1024)return nil;
+    return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+}
+@implementation Delegate (Session)
+- (void)invalidatePresentation {
+    BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
+    self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.lastPollAt=0;self.lastFullPollAt=0;
+    // Cancel input without dispatching a command to a departing document.
+    self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);[self.timeline clearState];self.lastStateKey=nil;
+    if(hadTarget)[self dismissModal];
+    self.targetState=cb_target_transition(self.targetState,CB_TARGET_INVALIDATE);self.targetUncertainSince=0;
+    [self updatePlaybackButton];
+}
+- (void)activeSpaceChanged:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(),^{
+        if(!self.enabled||self.setupWizard.isRunning)return;
+        NSLog(@"Safari Space changed: invalidate presentation and target");
+        BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
+        [self invalidatePresentation];
+        if(!hadTarget)[self dismissModal];
+        [self resetBridgeBackoff];
+        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.20);
+    });
+}
+- (void)acceptSafariState:(NSDictionary *)obj {
+    NSDictionary *old=self.timeline.state;
+    // The private modal API reports a request, not actual visibility.
+    // Fullscreen changes and tab reactivation can dismiss the modal without
+    // changing our cached flag. Re-arm once per observed context transition.
+    BOOL sameDocument=[old[@"documentToken"] isEqual:obj[@"documentToken"]];
+    BOOL sameMode=[old[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
+    BOOL sameRevision=[old[@"presentationRevision"] isEqual:obj[@"presentationRevision"]];
+    if(tb_rearm_presentation(old!=nil,sameDocument,sameMode,sameRevision,self.targetUncertain)){
+        NSLog(@"Safari presentation context changed: doc=%d mode=%d revision=%d",sameDocument,sameMode,sameRevision);
+        self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);
+        [self dismissModal];[self.timeline clearPending];
+        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+.12);
+    }
+    self.targetUncertainSince=0;
+    [self.timeline acceptState:obj];self.targetState=cb_target_transition(self.targetState,CB_TARGET_ACCEPT);[self updatePlaybackButton];[self show];
+}
+- (void)frontApplicationChanged:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(),^{
+        if(![self safariFront])[self invalidatePresentation];
+        else {[self resetBridgeBackoff];[self tick:nil];}
+    });
+}
+- (void)resetBridgeBackoff {self.bridgeFailures=0;self.bridgeRetryAt=0;}
+- (void)recordBridgeResult:(BOOL)failed {
+    if(!failed){[self resetBridgeBackoff];return;}
+    if(self.bridgeFailures<5)self.bridgeFailures++;
+    self.bridgeRetryAt=CACurrentMediaTime()+tb_bridge_backoff(self.bridgeFailures);
+}
+- (TBSessionPhase)sessionPhase {
+    BOOL interactive=self.timeline.dragging||self.timeline.pendingSeek||[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue]||[self.timeline.state[@"seeking"] boolValue];
+    return tb_session_phase(self.enabled,[self safariFront],self.setupWizard.isRunning,CACurrentMediaTime()<self.bridgeRetryAt,self.targetUncertain,self.targetState==CB_TARGET_VERIFIED&&self.timeline.state!=nil,interactive);
+}
+- (void)tick:(id)sender {
+    TBSessionPhase phase=[self sessionPhase];
+    if(phase==TB_SESSION_SETUP)return;
+    if(phase==TB_SESSION_DISABLED||phase==TB_SESSION_BACKGROUND){
+        if(self.timeline.state||self.presented)[self invalidatePresentation];
+        return;
+    }
+    // Only the Timeline animation scheduler requests continuous drawing.
+    [self updatePlaybackButton];
+    // A stationary drag still renews the page-side recovery lease.
+    [self.timeline sendScrubPreview];
+    if(self.timeline.pendingSeek&&CACurrentMediaTime()>self.timeline.pendingDeadline&&!self.busy){[self.timeline finishSeek:CB_SEEK_TIMEOUT];NSLog(@"seek confirmation timeout: actual media position restored");}
+    if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
+    double pollNow=CACurrentMediaTime();
+    BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
+    BOOL interactive=browserScrub||[self.timeline.state[@"seeking"] boolValue]||self.timeline.pendingSeek||self.timeline.dragging;
+    if(self.timeline.dragging&&self.timeline.moved&&pollNow-self.lastPreviewAt<.45)return;
+    if(pollNow-self.lastPollAt<tb_poll_interval(self.timeline.state!=nil,self.targetUncertain,interactive,[self.timeline.state[@"paused"] boolValue]))return;
+    BOOL fast=self.timeline.state&&!self.targetUncertain&&pollNow-self.lastFullPollAt<(interactive?2.0:1.0);
+    NSString *routeDocument=self.timeline.state&&!self.targetUncertain?self.timeline.state[@"documentToken"]:nil;
+    BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
+    self.lastPollAt=pollNow;if(!fast)self.lastFullPollAt=pollNow;
+    NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
+    NSData *tokenData=[NSJSONSerialization dataWithJSONObject:@[known,self.timeline.state[@"metadataToken"]?:@""] options:0 error:nil];
+    NSString *tokenJSON=[[NSString alloc] initWithData:tokenData encoding:NSUTF8StringEncoding];
+    NSString *js=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_HEAT_TOKEN*/ \"\"" withString:[tokenJSON?:@"[\"\"]" stringByAppendingString:@"[0]"]];
+    // Install the command function once, in the same document as the reader.
+    js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=5;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);return (%@);})()",self.scrubJS,self.combinedJS,js];
+    // Full metadata refresh uses the cached raw route too. A missing reader
+    // falls back to full discovery without executing a side effect.
+    NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"window.__chapterBarStateReaderV5(%@ [0],%@,%@ [1])",tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false",tokenJSON?:@"[\"\",\"\"]"]:nil;
+    self.requestState=cb_request_transition(self.requestState,CB_BEGIN_POLL);NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
+    dispatch_async(self.queue,^{@autoreleasepool{
+        BOOL failed=NO;NSString *result=evalJS(js,&failed,nil,routeDocument,routeFullscreen,fastJS);
+        id rawState=CBDecodeReply(result);
+        dispatch_async(dispatch_get_main_queue(),^{
+            self.requestState=cb_request_transition(self.requestState,CB_END_POLL);
+            if(self.busy||epoch!=self.commandEpoch||presentation!=self.presentationEpoch)return;
+            [self recordBridgeResult:failed];
+            if(!self.enabled||![self safariFront]){[self invalidatePresentation];return;}
+            // During fullscreen Space changes Safari may briefly return no
+            // focused document. Retain the last display for a bounded grace
+            // period, but block all commands until identity is verified again.
+            if(!failed&&!result.length&&self.timeline.state){
+                if(!self.targetUncertain){
+                    self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);self.targetUncertainSince=CACurrentMediaTime();
+                    self.presentationEpoch++;self.pendingCommand=nil;
+                    [self.timeline cancelInput];[self.timeline clearPending];
+                    [self updatePlaybackButton];
+                }
+                if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
+            }
+            NSDictionary *obj=tb_expand_state(rawState,self.timeline.state);
+            if(!tb_valid_state(obj)){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
+            BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
+            if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;}
+            NSString *key=[NSString stringWithFormat:@"%@|%@|%lu|%@|names=%@|heat=%@|calibration=%@",obj[@"id"],obj[@"source"],(unsigned long)[obj[@"chapters"] count],obj[@"diagnostics"][@"activeIndex"],obj[@"diagnostics"][@"namedCount"],obj[@"heatSource"],obj[@"diagnostics"][@"heatGeometry"]?:obj[@"diagnostics"][@"heatCalibration"]];
+            if(![key isEqualToString:self.lastStateKey]){if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
+            if(![self.timeline.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]||![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]])NSLog(@"FULLSCREEN target mode=%@ video=%@",[obj[@"fullscreenTarget"] boolValue]?@"focused-fullscreen":@"selected-tab",obj[@"id"]);
+            [self acceptSafariState:obj];
+            if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)
+                dispatch_async(dispatch_get_main_queue(),^{if(presentation==self.presentationEpoch)[self tick:nil];});
+        });
+    }});
+}
+- (void)togglePlayback:(id)sender {[self send:@"toggle" time:0 gesture:nil];}
+- (void)updatePlaybackButton {
+    BOOL active=[self.timeline.state[@"active"] boolValue], paused=[self.timeline.state[@"paused"] boolValue];
+    self.playButton.enabled=active&&self.targetState==CB_TARGET_VERIFIED&&!self.busy&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
+    if(!active)return;
+    NSImage *image=paused?self.playIcon:self.pauseIcon;
+    // Both normal and alternate images agree; the native button's internal
+    // highlighted/on state cannot substitute a stale icon.
+    if(image){
+        if(self.playButton.image!=image)self.playButton.image=image;
+        if(self.playButton.alternateImage!=image)self.playButton.alternateImage=image;
+        if(self.playButton.state!=NSControlStateValueOff)self.playButton.state=NSControlStateValueOff;
+    }
+    self.playButton.accessibilityLabel=paused?@"Play":@"Pause";
+    if(self.lastPlaybackIcon!=(NSInteger)paused){
+        self.lastPlaybackIcon=(NSInteger)paused;self.playButton.needsDisplay=YES;
+        NSLog(@"playback icon: %@ (Safari paused=%d, asset=%@)",paused?@"play":@"pause",paused,image?@"available":@"missing");
+    }
+}
+- (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
+    if(!tb_session_can_send([self sessionPhase]))return;
+    NSString *videoID=self.timeline.state[@"id"],*documentToken=self.timeline.state[@"documentToken"];if(!videoID||!documentToken.length||!self.enabled||![self safariFront]||!isfinite(t))return;
+    BOOL preview=[op isEqualToString:@"scrubPreview"], ending=[op isEqualToString:@"scrubEnd"], cancel=[op isEqualToString:@"scrubCancel"];
+    BOOL seek=[op isEqualToString:@"seek"]||ending;
+    if(self.busy&&!seek&&!preview&&!cancel)return;
+    if(preview&&([self.timeline.state[@"scrubbing"] boolValue]||self.busy))return;
+    if(seek||preview)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
+    if(preview){
+        double now=CACurrentMediaTime();
+        if([self.lastPreviewGesture isEqualToString:gesture]){
+            double interval=fabs(t-self.lastPreviewTarget)<1e-6?.40:0;
+            if(now-self.lastPreviewAt<interval)return;
+        }
+        self.lastPreviewAt=now;self.lastPreviewTarget=t;self.lastPreviewGesture=gesture;
+    }
+    BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
+    NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;
+    if(seek){self.timeline.seekState=CB_SEEK_QUEUED;self.timeline.pendingVideoID=videoID;self.timeline.pendingTime=t;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+5;self.timeline.needsDisplay=YES;}
+    NSData *data=[NSJSONSerialization dataWithJSONObject:@[op,videoID,@(t),gesture?:@""] options:0 error:nil];NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if(!json||!self.scrubJS.length)return;
+    NSString *known=self.timeline.heatImage?self.timeline.heatImageKey?:@"":@"";
+    NSData *meta=[NSJSONSerialization dataWithJSONObject:@[known,documentToken,self.timeline.state[@"presentationRevision"]?:@0,self.timeline.state[@"metadataToken"]?:@"",@(routeFullscreen)] options:0 error:nil];
+    NSString *params=[[NSString alloc] initWithData:meta encoding:NSUTF8StringEncoding];if(!params)return;
+    BOOL full=CACurrentMediaTime()-self.lastFullPollAt>=2.0;
+    // Keep steady-state messages short, just as in the measured F4 path.
+    NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV3(window.__chapterBarCommandV3,window.__chapterBarStateReaderV5,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
+    NSString *direct=[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarCommandV3!=='function'||typeof window.__chapterBarCombinedV3!=='function')return '%@';return (%@);})()",cbRouteMiss,invoke];
+    // Only a proven pre-execution route miss reaches this bootstrapping path.
+    NSString *js=[NSString stringWithFormat:@"(()=>{window.__chapterBarLiveEnabled=false;window.__chapterBarProtocol=5;window.__chapterBarCommandV3=(%@);window.__chapterBarCombinedV3=(%@);(%@);return (%@);})()",self.scrubJS,self.combinedJS,self.stateJS,invoke];
+    // Keep at most one running Apple Event and one replaceable latest seek.
+    // Check the epoch immediately before dispatching the event, not merely on reply.
+    dispatch_block_t start=^{
+        self.requestState=cb_request_transition(self.requestState,CB_BEGIN_COMMAND);[self updatePlaybackButton];
+        dispatch_async(self.queue,^{@autoreleasepool{
+            __block BOOL allowed=NO;
+            dispatch_sync(dispatch_get_main_queue(),^{
+                allowed=tb_command_allowed(epoch,self.commandEpoch,presentation,self.presentationEpoch,
+                    self.enabled&&self.targetState==CB_TARGET_VERIFIED,[self safariFront],([videoID isEqualToString:self.timeline.state[@"id"]]&&[documentToken isEqualToString:self.timeline.state[@"documentToken"]]),
+                    CACurrentMediaTime()>=self.bridgeRetryAt);
+            });
+            BOOL failed=NO;NSString *result=allowed?evalJS(js,&failed,documentToken,documentToken,routeFullscreen,direct):nil;
+            id decoded=CBDecodeReply(result);
+            NSDictionary *reply=[decoded isKindOfClass:NSDictionary.class]?decoded:nil;
+            NSString *commandResult=[reply[@"result"] isKindOfClass:NSString.class]?reply[@"result"]:nil;
+            if(allowed&&!preview)NSLog(@"command %@ -> %@",op,commandResult);
+            id evidence=reply[@"evidence"];BOOL observed=[evidence isKindOfClass:NSDictionary.class]&&[evidence[@"observed"] isEqual:@YES];
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed||!reply];
+                if(epoch==self.commandEpoch&&presentation==self.presentationEpoch&&seek){
+                    if(![commandResult isEqualToString:@"ok"]){[self.timeline finishSeek:CB_SEEK_REJECTED];NSLog(@"seek command skipped or rejected");}
+                    else {self.timeline.seekState=CB_SEEK_DELIVERED;self.timeline.pendingSince=CACurrentMediaTime();self.timeline.pendingDeadline=self.timeline.pendingSince+3;if(ending&&!observed)NSLog(@"scrub release delivered; waiting for media confirmation");}
+                }
+                if(allowed&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&self.enabled&&[self safariFront]){
+                    NSDictionary *state=tb_expand_state(reply[@"state"],self.timeline.state);
+                    if(tb_valid_state(state)&&[state[@"id"] isEqual:videoID]&&[state[@"documentToken"] isEqual:documentToken]){
+                        self.lastPollAt=CACurrentMediaTime();if(full)self.lastFullPollAt=self.lastPollAt;
+                        [self acceptSafariState:state];
+                    }else {self.lastPollAt=0;self.lastFullPollAt=0;self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);self.targetUncertainSince=CACurrentMediaTime();[self.timeline cancelInput];}
+                }
+                dispatch_block_t next=self.pendingCommand;self.pendingCommand=nil;self.requestState=cb_request_transition(self.requestState,CB_END_COMMAND);
+                if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&![commandResult isEqualToString:@"ok"]){[self.timeline cancelInput];}
+                if(next&&!self.targetUncertain&&CACurrentMediaTime()>=self.bridgeRetryAt)next();
+                else {if(next)[self.timeline clearPending];if(preview&&!failed&&reply&&[commandResult isEqual:@"ok"])[self.timeline sendScrubPreview];[self updatePlaybackButton];[self tick:nil];}
+            });
+        }});
+    };
+    if(self.busy)self.pendingCommand=start;else start();
+}
+@end

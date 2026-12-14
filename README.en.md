@@ -118,3 +118,5 @@ The transport validates the document, presentation revision and protocol version
 ### v0.3.4 stability
 
 Rendering has independent static and dynamic planes. Updates use a kernel file lock and swap journal, recovering verified interrupted transactions on successful startup or the next installation. Legacy ownerless directory locks from v0.3.3 are not removed automatically. The first upgrade from an older version uses that version's updater.
+
+Offline session soak: `bash tools/soak-session.sh 3600` (not a physical Safari/Touch Bar test). Input, rendering, platform, transport and update code are separate modules.

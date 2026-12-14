@@ -22,7 +22,7 @@ done
 if [[ $(uname -s) == Darwin ]]; then
   xcrun clang -fobjc-arc -framework Foundation tests/payload.test.m -o "$tmp/payload"
   "$tmp/payload"
-  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m -o "$tmp/platform"
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m src/timeline_input.m -o "$tmp/platform"
   "$tmp/platform"
   xcrun clang -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap"
   mkdir "$tmp/a" "$tmp/b"

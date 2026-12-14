@@ -1,0 +1,83 @@
+#import "timeline.h"
+#import <QuartzCore/QuartzCore.h>
+#import <stdlib.h>
+@implementation Timeline (Input)
+- (void)persistTouchModel {
+    TBTouchModel model=self.touchModel;
+    NSMutableArray *samples=[NSMutableArray arrayWithCapacity:model.count];
+    size_t first=(model.next+TB_TOUCH_WINDOW-model.count)%TB_TOUCH_WINDOW;
+    for(size_t i=0;i<model.count;i++){
+        size_t j=(first+i)%TB_TOUCH_WINDOW;
+        [samples addObject:@{@"duration":@(model.samples[j]),@"timestamp":@(model.timestamps[j])}];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:@{@"samples":samples,@"threshold":@(tb_touch_threshold(&model))} forKey:@"adaptiveTouchModelV2"];
+}
+- (void)resetTouchLearning {
+    [self cancelInput];TBTouchModel model;tb_touch_init(&model);self.touchModel=model;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"adaptiveTouchModelV2"];
+    NSLog(@"touch learning reset: %.1fms",TB_LONG_PRESS_SECONDS*1000);
+}
+- (void)expireTouchLearning {
+    TBTouchModel model=self.touchModel;if(tb_touch_prune(&model,NSDate.date.timeIntervalSince1970)){self.touchModel=model;[self persistTouchModel];}
+}
+- (void)observeTouch:(double)held {
+    double now=NSDate.date.timeIntervalSince1970;
+    TBTouchModel model=self.touchModel;BOOL expired=tb_touch_prune(&model,now);
+    BOOL observed=tb_touch_observe(&model,self.moved,held,now);self.touchModel=model;
+    if(expired||observed)[self persistTouchModel];
+}
+- (void)updateDragX:(CGFloat)x {if(!isfinite(x))return;double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
+- (void)sendScrubPreview {
+    if(!self.dragging||!self.moved||!self.command||![self.dragVideoID isEqualToString:self.state[@"id"]]||[self.state[@"scrubbing"] boolValue])return;
+    if(!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
+    // Throttle only accepted bridge requests, not attempts dropped while busy.
+    self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
+}
+- (void)beginX:(CGFloat)x {
+    NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
+    if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
+    self.scrubGesture=nil;self.lastScrubSend=0;
+    [self expireTouchLearning];
+    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();TBTouchModel model=self.touchModel;self.inputThreshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
+}
+- (void)endX:(CGFloat)x at:(double)timestamp {
+    if(!self.dragging)return;
+    if(!isfinite(x)||self.bounds.size.width<8){[self cancelInput];return;}
+    [self updateDragX:x];self.dragging=NO;
+    if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
+        NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
+        if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
+        double held=timestamp-self.inputBeganAt;
+        BOOL precise=self.moved||(isfinite(held)&&held>=self.inputThreshold);
+        double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
+        NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
+        if(self.touchIdentity&&n>0)[self observeTouch:held];
+        if(self.moved&&!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
+        self.command(self.scrubGesture?@"scrubEnd":@"seek",target,self.scrubGesture);
+    }
+    self.scrubGesture=nil;self.dragVideoID=nil;self.needsDisplay=YES;
+}
+- (void)cancelInput {
+    NSString *gesture=self.scrubGesture;self.scrubGesture=nil;
+    self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;
+    if(gesture&&self.command)self.command(@"scrubCancel",0,gesture);
+}
+- (void)touchesBeganWithEvent:(NSEvent *)event {
+    if(self.touchIdentity)return;
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseBegan inView:self]){
+        if(t.type!=NSTouchTypeDirect)continue;
+        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x];self.inputBeganAt=event.timestamp;break;
+    }
+}
+- (void)touchesMovedWithEvent:(NSEvent *)event {
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&self.dragging){[self updateDragX:[t locationInView:self].x];[self sendScrubPreview];}
+}
+- (void)touchesEndedWithEvent:(NSEvent *)event {
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
+}
+- (void)touchesCancelledWithEvent:(NSEvent *)event {[self cancelInput];}
+- (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
+- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&self.dragging){[self updateDragX:[self convertPoint:e.locationInWindow fromView:nil].x];[self sendScrubPreview];}}
+- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:CACurrentMediaTime()];}
+
+@end

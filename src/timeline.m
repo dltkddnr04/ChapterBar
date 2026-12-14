@@ -73,29 +73,6 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     return self;
 }
-- (void)persistTouchModel {
-    NSMutableArray *samples=[NSMutableArray arrayWithCapacity:_touchModel.count];
-    size_t first=(_touchModel.next+TB_TOUCH_WINDOW-_touchModel.count)%TB_TOUCH_WINDOW;
-    for(size_t i=0;i<_touchModel.count;i++){
-        size_t j=(first+i)%TB_TOUCH_WINDOW;
-        [samples addObject:@{@"duration":@(_touchModel.samples[j]),@"timestamp":@(_touchModel.timestamps[j])}];
-    }
-    [NSUserDefaults.standardUserDefaults setObject:@{@"samples":samples,@"threshold":@(tb_touch_threshold(&_touchModel))} forKey:@"adaptiveTouchModelV2"];
-}
-- (void)resetTouchLearning {
-    [self cancelInput];tb_touch_init(&_touchModel);
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"adaptiveTouchModelV2"];
-    NSLog(@"touch learning reset: %.1fms",TB_LONG_PRESS_SECONDS*1000);
-}
-- (void)expireTouchLearning {
-    if(tb_touch_prune(&_touchModel,NSDate.date.timeIntervalSince1970))[self persistTouchModel];
-}
-- (void)observeTouch:(double)held {
-    double now=NSDate.date.timeIntervalSince1970;
-    BOOL expired=tb_touch_prune(&_touchModel,now);
-    BOOL observed=tb_touch_observe(&_touchModel,self.moved,held,now);
-    if(expired||observed)[self persistTouchModel];
-}
 - (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
 - (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil; }
 - (void)updateTimeFadeTimer:(BOOL)needed {
@@ -110,7 +87,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
-- (void)clearPending {BOOL wasPending=self.pendingSeek;self.pendingSeek=NO;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
+- (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
+- (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
+- (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
@@ -123,8 +102,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     else if([self.state[@"chapters"] count]!=[obj[@"chapters"] count]){[self cancelInput];[self resetChapterFade];}
     if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]){[self cancelInput];[self clearPending];}
     if(self.pendingSeek){
-        if(![self.pendingVideoID isEqualToString:obj[@"id"]]||now>self.pendingDeadline){NSLog(@"seek hold ended: expired or video changed");[self clearPending];}
-        else if(![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed %.3f",[obj[@"time"] doubleValue]);[self clearPending];}
+        if(![self.pendingVideoID isEqualToString:obj[@"id"]]){[self clearPending];}
+        else if(now>self.pendingDeadline){NSLog(@"seek confirmation expired");[self finishSeek:CB_SEEK_TIMEOUT];}
+        else if(self.seekState==CB_SEEK_DELIVERED&&![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed");[self finishSeek:CB_SEEK_CONFIRMED];}
     }
     NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";
     NSString *encoded=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:nil;
@@ -283,58 +263,5 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha);
     }
 }
-- (void)updateDragX:(CGFloat)x {if(!isfinite(x))return;double d=[self.state[@"duration"] doubleValue];self.dragTime=tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
-- (void)sendScrubPreview {
-    if(!self.dragging||!self.moved||!self.command||![self.dragVideoID isEqualToString:self.state[@"id"]]||[self.state[@"scrubbing"] boolValue])return;
-    if(!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
-    // Throttle only accepted bridge requests, not attempts dropped while busy.
-    self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
-}
-- (void)beginX:(CGFloat)x {
-    NSLog(@"input began x=%.1f width=%.1f",x,self.bounds.size.width);
-    if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
-    self.scrubGesture=nil;self.lastScrubSend=0;
-    [self expireTouchLearning];
-    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();self.inputThreshold=self.touchIdentity?tb_touch_threshold(&_touchModel):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
-}
-- (void)endX:(CGFloat)x at:(double)timestamp {
-    if(!self.dragging)return;
-    if(!isfinite(x)||self.bounds.size.width<8){[self cancelInput];return;}
-    [self updateDragX:x];self.dragging=NO;
-    if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
-        NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
-        if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
-        double held=timestamp-self.inputBeganAt;
-        BOOL precise=self.moved||(isfinite(held)&&held>=self.inputThreshold);
-        double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
-        NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
-        if(self.touchIdentity&&n>0)[self observeTouch:held];
-        if(self.moved&&!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
-        self.command(self.scrubGesture?@"scrubEnd":@"seek",target,self.scrubGesture);
-    }
-    self.scrubGesture=nil;self.dragVideoID=nil;self.needsDisplay=YES;
-}
-- (void)cancelInput {
-    NSString *gesture=self.scrubGesture;self.scrubGesture=nil;
-    self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;
-    if(gesture&&self.command)self.command(@"scrubCancel",0,gesture);
-}
-- (void)touchesBeganWithEvent:(NSEvent *)event {
-    if(self.touchIdentity)return;
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseBegan inView:self]){
-        if(t.type!=NSTouchTypeDirect)continue;
-        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x];self.inputBeganAt=event.timestamp;break;
-    }
-}
-- (void)touchesMovedWithEvent:(NSEvent *)event {
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&self.dragging){[self updateDragX:[t locationInView:self].x];[self sendScrubPreview];}
-}
-- (void)touchesEndedWithEvent:(NSEvent *)event {
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
-}
-- (void)touchesCancelledWithEvent:(NSEvent *)event {[self cancelInput];}
-- (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
-- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&self.dragging){[self updateDragX:[self convertPoint:e.locationInWindow fromView:nil].x];[self sendScrubPreview];}}
-- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:CACurrentMediaTime()];}
 
 @end

@@ -28,7 +28,7 @@ xcrun swift tools/render-icon.swift assets/chapterbar-heatmap.svg "$tmp/ChapterB
 iconutil -c icns "$tmp/ChapterBar.iconset" -o "$app/Contents/Resources/ChapterBar.icns"
 test -s "$app/Contents/Resources/ChapterBar.icns"
 for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do
-  xcrun clang -target "$target" -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework ImageIO src/main.m src/setup_wizard.m src/safari_transport.m src/timeline.m src/platform.m src/update_task.m -o "$tmp/$target"
+  xcrun clang -target "$target" -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework ImageIO src/main.m src/setup_wizard.m src/safari_transport.m src/timeline.m src/timeline_input.m src/platform.m src/update_task.m src/app_update.m src/session_controller.m -o "$tmp/$target"
   xcrun clang -target "$target" -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap-$target"
 done
 xcrun lipo -create "$tmp/x86_64-apple-macos10.15" "$tmp/arm64-apple-macos11.0" -output "$app/Contents/MacOS/ChapterBar"

@@ -18,4 +18,6 @@ typedef enum { CB_TARGET_INVALIDATE,CB_TARGET_LOST,CB_TARGET_ACCEPT } CBTargetEv
 static inline CBTargetState cb_target_transition(CBTargetState s,CBTargetEvent e){
     (void)s;switch(e){case CB_TARGET_INVALIDATE:return CB_TARGET_ABSENT;case CB_TARGET_LOST:return CB_TARGET_UNCERTAIN;case CB_TARGET_ACCEPT:return CB_TARGET_VERIFIED;}return CB_TARGET_ABSENT;
 }
+typedef enum { CB_SEEK_IDLE,CB_SEEK_QUEUED,CB_SEEK_DELIVERED,CB_SEEK_CONFIRMED,CB_SEEK_REJECTED,CB_SEEK_TIMEOUT,CB_SEEK_CANCELLED } CBSeekState;
+static inline bool cb_seek_pending(CBSeekState s){return s==CB_SEEK_QUEUED||s==CB_SEEK_DELIVERED;}
 #endif

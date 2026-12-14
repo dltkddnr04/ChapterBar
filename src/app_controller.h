@@ -1,0 +1,73 @@
+#ifndef CB_APP_CONTROLLER_H
+#define CB_APP_CONTROLLER_H
+#import <Cocoa/Cocoa.h>
+#import "timeline.h"
+#import "setup_wizard.h"
+#import "request_state.h"
+@interface Delegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
+@property(strong) Timeline *timeline;
+@property(strong) NSTouchBar *bar;
+@property(strong) NSButton *playButton;
+@property(strong) NSView *nativeButtonOwner;
+@property(strong) NSImage *playIcon,*pauseIcon;
+@property NSInteger lastPlaybackIcon;
+@property NSUInteger commandEpoch, presentationEpoch;
+@property(strong) NSCustomTouchBarItem *tray;
+@property(strong) NSStatusItem *status;
+@property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
+@property BOOL updating;
+@property(strong) CBSetupWizard *setupWizard;
+@property(strong) NSTimer *timer;
+@property(strong) NSString *stateJS,*scrubJS,*combinedJS;
+@property double lastPollAt,lastFullPollAt,targetUncertainSince;
+@property double lastPreviewAt,lastPreviewTarget;
+@property(copy) NSString *lastPreviewGesture;
+@property CBTargetState targetState;
+@property(readonly) BOOL targetUncertain;
+@property BOOL presented, enabled;
+@property CBRequestState requestState;
+@property(readonly) BOOL polling,busy;
+@property BOOL panelAttached;
+@property double lastShowAt;
+@property unsigned int presentationRetries;
+@property int instanceFD;
+@property BOOL emptyEscapeConfigured;
+@property double reopenNotBefore, bridgeRetryAt;
+@property unsigned int bridgeFailures;
+@property(copy) dispatch_block_t pendingCommand;
+@property(copy) NSString *lastStateKey;
+@property(strong) dispatch_queue_t queue;
+- (BOOL)safariFront;
+- (void)show;
+- (void)hide;
+- (void)dismissModal;
+- (void)updateStatusIcon;
+- (void)updateStatusMenu;
+- (void)manual:(id)sender;
+- (void)toggle:(id)sender;
+- (void)returnToSystem:(id)sender;
+- (void)quit:(id)sender;
+- (void)showSetup:(id)sender;
+- (void)resetTouchLearning:(id)sender;
+@end
+
+@interface Delegate (Session)
+- (void)invalidatePresentation;
+- (void)activeSpaceChanged:(NSNotification *)note;
+- (void)acceptSafariState:(NSDictionary *)obj;
+- (void)frontApplicationChanged:(NSNotification *)note;
+- (void)resetBridgeBackoff;
+- (void)recordBridgeResult:(BOOL)failed;
+- (TBSessionPhase)sessionPhase;
+- (void)tick:(id)sender;
+- (void)togglePlayback:(id)sender;
+- (void)updatePlaybackButton;
+- (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture;
+@end
+@interface Delegate (Update)
+- (NSString *)versionLabel;
+- (void)updateNotice:(NSString *)title detail:(NSString *)detail;
+- (void)setUpdateBusy:(BOOL)busy title:(NSString *)title;
+- (void)checkUpdate:(id)sender;
+@end
+#endif
