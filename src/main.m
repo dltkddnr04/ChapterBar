@@ -551,12 +551,12 @@ static void nativeProbe(void){
     }
 }
 // Monochrome area heatmap, two chapters and enlarged playhead.
-// Use a wider gap and vertical separation for legibility in the menu bar.
+// Compact menu-bar spacing; preserve a circular 5.25 pt playhead.
 static NSImage *chapterBarStatusImage(BOOL enabled){
-    NSImage *image=[NSImage imageWithSize:NSMakeSize(27,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
+    NSImage *image=[NSImage imageWithSize:NSMakeSize(24,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
         [NSGraphicsContext saveGraphicsState];
         NSAffineTransform *transform=[NSAffineTransform transform];
-        NSAffineTransformStruct matrix={.m11=.75,.m12=0,.m21=0,.m22=-.75,.tX=0,.tY=18};
+        NSAffineTransformStruct matrix={.m11=2.0/3.0,.m12=0,.m21=0,.m22=-.75,.tX=0,.tY=18};
         transform.transformStruct=matrix;[transform concat];
         CGFloat alpha=enabled?1:.35;
         [[NSColor colorWithWhite:0 alpha:alpha] setFill];
@@ -571,16 +571,16 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         [heat lineToPoint:NSMakePoint(35,12)];[heat lineToPoint:NSMakePoint(1,12)];[heat closePath];
         [NSGraphicsContext saveGraphicsState];
         NSBezierPath *mask=[NSBezierPath bezierPath];
-        [mask appendBezierPathWithRect:NSMakeRect(1,0,20.5,12)];
-        [mask appendBezierPathWithRect:NSMakeRect(25.8334,0,9.1666,12)];
+        [mask appendBezierPathWithRect:NSMakeRect(1,0,21.1667,12)];
+        [mask appendBezierPathWithRect:NSMakeRect(25.1667,0,9.8333,12)];
         [mask addClip];[heat fill];[NSGraphicsContext restoreGraphicsState];
         [[NSColor colorWithWhite:0 alpha:alpha*.45] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,18,20.5,2.5) xRadius:1.25 yRadius:1.25] fill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(25.8334,18,9.1666,2.5) xRadius:1.25 yRadius:1.25] fill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,16,21.1667,2.5) xRadius:1.25 yRadius:1.25] fill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(25.1667,16,9.8333,2.5) xRadius:1.25 yRadius:1.25] fill];
         if(enabled){
             [[NSColor blackColor] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,18,11.3333,2.5) xRadius:1.25 yRadius:1.25] fill];
-            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(8.8333,15.75,7,7)] fill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1,16,11.3333,2.5) xRadius:1.25 yRadius:1.25] fill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(8.3958,13.75,7.875,7)] fill];
         }
         [NSGraphicsContext restoreGraphicsState];
         return YES;
