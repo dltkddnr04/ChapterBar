@@ -1,6 +1,7 @@
 #import "timeline.h"
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
+#import "time_format.h"
 static NSImage *CBDecodeHeat(NSString *encoded){
     if(!encoded.length||encoded.length>2*1024*1024)return nil;
     NSData *data=[[NSData alloc] initWithBase64EncodedString:encoded options:0];if(!data)return nil;
@@ -14,7 +15,10 @@ static NSImage *CBDecodeHeat(NSString *encoded){
     }
     CFRelease(source);return image;
 }
-static NSString *fmt(double t) { NSInteger n=(NSInteger)MAX(0,floor(t)); return [NSString stringWithFormat:@"%ld:%02ld",(long)n/60,(long)n%60]; }
+static NSString *fmt(uint64_t seconds,uint64_t total){
+    char buffer[CB_CLOCK_BUFFER];cb_clock_format(buffer,sizeof(buffer),seconds,total);
+    return [NSString stringWithUTF8String:buffer];
+}
 // Shared upper-row text treatment. Fade the text and its shadow together.
 static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,CGFloat alpha){
     if(alpha<=0||NSWidth(rect)<=0)return;
@@ -39,6 +43,11 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (BOOL)isOpaque{return self.staticPlane;}
 - (NSView *)hitTest:(NSPoint)point{return nil;}
 - (void)drawRect:(NSRect)dirty{if(self.staticPlane)[self.owner drawStatic];else [self.owner drawDynamic];}
+@end
+@interface Timeline ()
+@property uint64_t clockTotalSeconds;
+@property(copy) NSString *clockTotalLabel;
+@property CGFloat clockReservedWidth;
 @end
 @implementation Timeline
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
@@ -93,6 +102,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)clearState {
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
+    self.clockTotalLabel=nil;self.clockReservedWidth=0;
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
@@ -166,10 +176,17 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking);time=tb_clamp(time,0,d);
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
     // The time label shares the upper overlay row, not timeline width.
-    NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(time),fmt(d)];
-    // Reserve a stable width across digit changes (e.g. 9:59 -> 10:00).
-    NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(d),fmt(d)];
-    CGFloat timeWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
+    uint64_t totalSeconds=cb_clock_seconds(d);
+    // Reserve once per whole-second duration. Monospaced digits and identical
+    // field widths keep the separators and collision budget stable.
+    if(!self.clockTotalLabel||self.clockTotalSeconds!=totalSeconds){
+        self.clockTotalSeconds=totalSeconds;
+        self.clockTotalLabel=fmt(totalSeconds,totalSeconds);
+        NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",self.clockTotalLabel,self.clockTotalLabel];
+        self.clockReservedWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
+    }
+    NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(cb_clock_seconds(time),totalSeconds),self.clockTotalLabel];
+    CGFloat timeWidth=self.clockReservedWidth;
     double frameNow=CACurrentMediaTime();
     NSArray *cs=[self prepareGeometry];
     const TBSegment *cachedSegments=self.geometrySegments.bytes;
