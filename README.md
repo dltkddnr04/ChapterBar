@@ -47,10 +47,6 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 
 Safari 설정 → 개발자에서 서명되지 않은 확장 허용을 선택한 후, 확장 프로그램에서 **ChapterBar Live Bridge**를 활성화하고 YouTube 접근을 허용하세요. 이 기능은 로컬 WebSocket을 사용하며 외부 서버가 필요하지 않습니다. 확장이 연결되지 않으면 기존 Apple Events 경로를 사용합니다. 개발자 설정이 필요 없는 서명된 배포는 아직 지원하지 않습니다.
 
-### 통신 방식 비교 (0.2.4)
-
-메뉴 막대의 통신 방식 비교에서 A(기본값: 트리거 기반 Apple Events), B(활성 구간 60Hz 상한), C(WebSocket, 미연결 시 Apple Events), D(실제 영상 제어 없는 로컬 렌더링)를 선택할 수 있습니다. 같은 영상에서 각 모드로 동일한 조작을 5초 이상 반복하고 통신 성능 측정값 복사를 선택하세요. 확장 경로 비교 전에는 페이지를 새로고침하세요. CPU는 앱 자체 평균이며 drawRect는 물리 화면 주사율이 아닙니다.
-
 ## 사용법
 
 Safari에서 YouTube 영상을 재생하세요.

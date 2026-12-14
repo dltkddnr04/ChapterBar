@@ -9,6 +9,6 @@ function connect(){
 window.addEventListener('message',e=>{
   if(e.source!==window||e.origin!==location.origin||e.data?.chapterbar!=='toExtension'||!port)return;
   const m=e.data.message;
-  if(m&&['snapshot','state','inactive','ack','pong'].includes(m.type))port.postMessage(m);
+  if(m&&['snapshot','state','inactive','ack'].includes(m.type))port.postMessage(m);
 });
 connect();
