@@ -140,3 +140,6 @@ Rendering has independent static and dynamic planes. Updates use a kernel file l
 Offline session soak: `bash tools/soak-session.sh 3600` (not a physical Safari/Touch Bar test). Input, rendering, platform, transport and update code are separate modules.
 
 The playback clock selects its format from the total duration (M:SS, MM:SS, H:MM:SS, HH:MM:SS, etc.). Elapsed and total fields have matching widths throughout playback; existing title collision and fade behavior is preserved.
+
+### Carousel edge fades (v0.3.32)
+Each edge independently fades in when content extends beyond its boundary and fades out upon reaching the endpoint. Opacity depends on elapsed time, not scroll distance, and uses the shared `CB_FADE_IN_SECONDS` / `CB_FADE_OUT_SECONDS` (200 ms each). Reversal preserves the current alpha; a fitting strip has no edge fades.

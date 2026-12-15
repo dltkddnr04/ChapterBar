@@ -100,16 +100,25 @@ int main(void){@autoreleasepool{
     assert(fabs(longGeometry[1].width-(viewport-2*CB_CAROUSEL_PEEK))<.01);
     double centered=cb_carousel_center(viewport,v.carouselLength,longGeometry[1].left+longGeometry[1].width*.5);
     assert(fabs(longGeometry[1].left+centered-CB_CAROUSEL_PEEK)<.01);
-    [v acceptState:state(many,1)];[v updateAlternateLayoutAt:7 time:1];assert(v.carouselOffset==0);
+    [v acceptState:state(many,1)];[v resetModeLayout];[v updateAlternateLayoutAt:7 time:1];assert(v.carouselOffset==0);
+    assert(v.carouselEdges.leftAlpha==0&&v.carouselEdges.rightAlpha==1);
     double initialFill=v.carouselFillEdge;
     [v updateAlternateLayoutAt:8 time:195];assert(fabs(v.carouselFillEdge-initialFill)<.01);
     [v updateAlternateLayoutAt:8.21 time:195];double middleFill=v.carouselFillEdge;
     assert(middleFill>initialFill&&cb_carousel_fill_active(v.carouselFill,8.21));
     [v updateAlternateLayoutAt:9 time:195];assert(v.carouselFillEdge>middleFill&&!cb_carousel_fill_active(v.carouselFill,9));
     assert(fabs(v.carouselOffset-(NSWidth(v.carouselViewport)-v.carouselLength))<.01);
+    // Arrival starts the right fade even when the video is paused and the
+    // slide itself has ended. The fade state keeps the renderer animating.
+    assert(v.carouselEdges.leftAlpha==1&&v.carouselEdges.rightAlpha==1);
+    assert(cb_carousel_edges_active(v.carouselEdgeState));
+    [v updateAlternateLayoutAt:9+CB_FADE_OUT_SECONDS*.5 time:195];
+    assert(fabs(v.carouselEdges.rightAlpha-.5)<1e-8);
+    [v updateAlternateLayoutAt:9+CB_FADE_OUT_SECONDS time:195];
+    assert(v.carouselEdges.rightAlpha==0&&!cb_carousel_edges_active(v.carouselEdgeState));
     double endFill=v.carouselFillEdge;
-    [v updateAlternateLayoutAt:9.1 time:1];assert(fabs(v.carouselFillEdge-endFill)<.01);
-    [v updateAlternateLayoutAt:9.31 time:1];assert(v.carouselFillEdge<endFill);
+    [v updateAlternateLayoutAt:9.3 time:1];assert(fabs(v.carouselFillEdge-endFill)<.01);
+    [v updateAlternateLayoutAt:9.51 time:1];assert(v.carouselFillEdge<endFill);
     [v updateAlternateLayoutAt:9.8 time:195];
     // Resize invalidates the previous hit-test geometry, even before repaint.
     [v setFrameSize:NSMakeSize(490,30)];assert(NSIsEmptyRect(v.carouselViewport));

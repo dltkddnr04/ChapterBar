@@ -8,6 +8,8 @@
 @property(nonatomic) CBDisplayMode displayMode;
 @property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
 @property CBCarouselFill carouselFill;
+@property CBCarouselEdgeState carouselEdgeState;
+@property CBCarouselEdges carouselEdges;
 @property double carouselFillEdge;
 @property(strong) NSTimer *carouselHoldTimer;
 @property double carouselHoldDeadline,carouselScrubStart,carouselScrubEnd;

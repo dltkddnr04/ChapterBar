@@ -30,19 +30,48 @@ static inline double cb_carousel_offset(double viewport,double length,double ide
 static inline double cb_carousel_center(double viewport,double length,double cardCenter){
     return cb_carousel_offset(viewport,length,viewport*.5-cardCenter);
 }
-// Independent edge indicators are derived from the rendered offset, not
-// the selected chapter or animation target. Ramp in/out near each boundary.
-typedef struct { double width,leftAlpha,rightAlpha; } CBCarouselEdges;
-static inline CBCarouselEdges cb_carousel_edges(double viewport,double length,double offset){
-    if(viewport<=0||length<=viewport)return (CBCarouselEdges){0,0,0};
+// The rendered offset determines only the binary target. Opacity is
+// integrated in time using the same global fade policy as other UI modes.
+typedef struct {double alpha,last;bool target,valid;} CBEdgeFade;
+typedef struct {CBEdgeFade left,right;} CBCarouselEdgeState;
+typedef struct {double width,leftAlpha,rightAlpha;} CBCarouselEdges;
+static inline double cb_edge_fade_step(CBEdgeFade *f,bool target,double now){
+    if(!f->valid||!isfinite(now)||now<f->last){
+        *f=(CBEdgeFade){.alpha=target?1:0,.last=now,.target=target,.valid=isfinite(now)};
+        return f->alpha;
+    }
+    // Integrate the previous target until this observed boundary crossing.
+    // Retarget at the current alpha, without jumps or restarting at 0/1.
+    f->alpha=cb_fade_alpha_step(f->alpha,now-f->last,f->target);
+    if(f->alpha<=1e-9)f->alpha=0;
+    if(f->alpha>=1-1e-9)f->alpha=1;
+    f->last=now;f->target=target;
+    return f->alpha;
+}
+static inline bool cb_edge_fade_active(CBEdgeFade f){
+    return f.valid&&f.alpha!=(f.target?1.0:0.0);
+}
+static inline bool cb_carousel_edges_active(CBCarouselEdgeState s){
+    return cb_edge_fade_active(s.left)||cb_edge_fade_active(s.right);
+}
+static inline CBCarouselEdges cb_carousel_edges(CBCarouselEdgeState *s,double viewport,double length,double offset,double now){
+    if(viewport<=0||length<=viewport){
+        // All cards fit: neither edge hides content.
+        *s=(CBCarouselEdgeState){0};
+        return (CBCarouselEdges){0,0,0};
+    }
     double width=fmin(18,viewport*.25);
-    double left=fmax(0,-offset),right=fmax(0,length+offset-viewport);
-    return (CBCarouselEdges){width,cb_mode_clamp(left/width,0,1),cb_mode_clamp(right/width,0,1)};
+    double left=cb_edge_fade_step(&s->left,offset<0,now);
+    double right=cb_edge_fade_step(&s->right,offset>viewport-length,now);
+    return (CBCarouselEdges){width,left,right};
 }
 typedef struct { double from,to,start,duration; bool valid; } CBModeMotion;
 static inline double cb_motion_value(CBModeMotion m,double now){
     if(!m.valid)return 0;
     double u=m.duration>0?cb_mode_clamp((now-m.start)/m.duration,0,1):1;
+    // Land exactly at the endpoints, including fractional-point geometry.
+    if(u<=0)return m.from;
+    if(u>=1)return m.to;
     double ease=u*u*(3-2*u);
     return m.from+(m.to-m.from)*ease;
 }

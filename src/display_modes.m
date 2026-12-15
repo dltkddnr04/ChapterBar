@@ -61,6 +61,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     [self cancelCarouselInput];
     self.wideMotion=(CBModeMotion){0};self.carouselMotion=(CBModeMotion){0};
     self.carouselFill=(CBCarouselFill){0};self.carouselFillEdge=0;
+    self.carouselEdgeState=(CBCarouselEdgeState){0};self.carouselEdges=(CBCarouselEdges){0};
     self.modeTrackRect=NSZeroRect;self.modeInputRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     self.wideRenderedLayout=(CBWideLayout){0};
     self.wideTitleFade=(CBWideFade){0};self.wideShownTitleKey=nil;
@@ -164,6 +165,9 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     }
     self.carouselMotion=m;
     self.carouselOffset=cb_carousel_offset(viewport,self.carouselLength,cb_motion_value(m,now));
+    CBCarouselEdgeState edges=self.carouselEdgeState;
+    self.carouselEdges=cb_carousel_edges(&edges,viewport,self.carouselLength,self.carouselOffset,now);
+    self.carouselEdgeState=edges;
 }
 - (void)stopCarouselHoldTimer {
     [self.carouselHoldTimer invalidate];self.carouselHoldTimer=nil;
@@ -362,7 +366,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
         [NSGraphicsContext restoreGraphicsState];
     }
     if(expansion<1){
-        CBCarouselEdges edges=cb_carousel_edges(NSWidth(viewport),self.carouselLength,self.carouselOffset);
+        CBCarouselEdges edges=self.carouselEdges;
         edges.leftAlpha*=1-expansion;edges.rightAlpha*=1-expansion;
         CBModeDrawCarouselEdges(viewport,edges);
     }
@@ -406,7 +410,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     double cw=fmin(w,self.modeClockWidth);
     CBModeDrawText(clock,CBModeRect(w-cw,0,cw,h),CBModeClock(),YES,NO,cw,0);
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
-    BOOL animate=self.displayMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now));
+    BOOL animate=self.displayMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
     BOOL continuous=advancing||animate||self.dragging||self.modeMarqueeAnimating;
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
     [self updateTimeFadeTimer:continuous];
