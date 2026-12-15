@@ -12,6 +12,7 @@
 @property(nonatomic,readonly) double modeLabelAlpha;
 @property(nonatomic,strong) NSTimer *modeTransitionTimer;
 @property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
+@property CBCarouselPan carouselPan;
 @property CBCarouselFill carouselFill;
 @property CBCarouselEdgeState carouselEdgeState;
 @property CBCarouselEdges carouselEdges;

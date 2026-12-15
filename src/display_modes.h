@@ -50,6 +50,62 @@ static inline double cb_carousel_offset(double viewport,double length,double ide
 static inline double cb_carousel_center(double viewport,double length,double cardCenter){
     return cb_carousel_offset(viewport,length,viewport*.5-cardCenter);
 }
+// Touch Bar pans use points and monotonic seconds. Evaluate closed forms from
+// release time so skipped frames cannot accumulate error or skip a collision.
+typedef struct {
+    double sampleTime,sampleX,speed,origin,released;
+    bool running,interrupted;
+} CBCarouselPan;
+static inline double cb_pan_drag(double view,double length,double start,double dx){
+    if(length<=view||view<=0)return cb_carousel_offset(view,length,start);
+    double bound=cb_carousel_offset(view,length,start),over=start-bound;
+    double limit=fmin(84,view*.36);
+    // Invert resistance when a finger catches a spring in flight.
+    double raw=bound+over*limit/(.55*fmax(.001,limit-fabs(over)))+dx;
+    bound=cb_carousel_offset(view,length,raw);
+    double pull=raw-bound;
+    return bound+.55*pull*limit/(limit+.55*fabs(pull));
+}
+static inline void cb_pan_sample(CBCarouselPan *p,double x,double now){
+    double dt=now-p->sampleTime,dx=x-p->sampleX;
+    if(dt<.001||fabs(dx)<.01)return;
+    double v=cb_mode_clamp(dx/dt,-3600,3600);
+    if(dt>.12||p->speed*v<0)p->speed=0;
+    p->speed+=(v-p->speed)*(p->speed==0?1:-expm1(-dt/.028));
+    p->sampleTime=now;p->sampleX=x;
+}
+static inline void cb_pan_release(CBCarouselPan *p,double view,double length,double x,double now){
+    double age=fmax(0,now-p->sampleTime);
+    p->speed*=cb_mode_clamp((.09-age)/.06,0,1);
+    if(fabs(p->speed)<45)p->speed=0;
+    p->released=now;p->origin=x;
+    p->running=length>view&&view>0&&(p->speed!=0||x!=cb_carousel_offset(view,length,x));
+}
+static inline double cb_pan_value(CBCarouselPan *p,double view,double length,double now){
+    double x=p->origin,v=p->speed,t=fmax(0,now-p->released);
+    double edge=cb_carousel_offset(view,length,x);
+    if(!p->running||length<=view||view<=0){p->running=false;return edge;}
+    const double drag=4.6,omega=21;
+    if(x==edge){
+        edge=v>0?0:view-length;
+        double ratio=(edge-x)*drag/v;
+        double hit=ratio<1?-log1p(-ratio)/drag:INFINITY;
+        double stop=log(fabs(v)/3)/drag;
+        if(t<hit||stop<hit){
+            if(t>=stop){p->running=false;t=stop;}
+            return x-v*expm1(-drag*t)/drag;
+        }
+        t-=hit;x=edge;v*=1-ratio;
+    }
+    // Critical damping returns to the edge once, without oscillating.
+    double d=x-edge;
+    if(d*v<0)v=copysign(fmin(fabs(v),omega*fabs(d)),v);
+    double cap=fmin(84,view*.36);
+    v=cb_mode_clamp(v,-omega*fmax(0,cap-fabs(d)),omega*fmax(0,cap-fabs(d)));
+    double delta=(d+(v+omega*d)*t)*exp(-omega*t);
+    if(t>.06&&fabs(delta)<.08){p->running=false;return edge;}
+    return edge+delta;
+}
 // The rendered offset determines only the binary target. Opacity is
 // integrated in time using the same global fade policy as other UI modes.
 typedef struct {double alpha,last;bool target,valid;} CBEdgeFade;

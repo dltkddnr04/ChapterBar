@@ -144,6 +144,10 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     NSArray *cs=CBModeChapters(self.state);
     BOOL rebuilt=!self.carouselGeometry||![self.carouselChapters isEqualToArray:cs]||fabs(self.carouselCachedWidth-viewport)>.001;
     if(rebuilt){
+        if(self.carouselPan.running){
+            self.carouselPan=(CBCarouselPan){0};
+            self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;
+        }
         NSMutableData *geometry=[NSMutableData dataWithLength:cs.count*sizeof(CBCardGeometry)];
         CBCardGeometry *cards=geometry.mutableBytes;
         double x=0;
@@ -167,7 +171,13 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselFillEdge=cb_carousel_fill_step(&fill,edge,(long)i,now,rebuilt||self.carouselScrubbing||self.carouselExpandedIndex>=0||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue]);
     self.carouselFill=fill;
     CBModeMotion m=self.carouselMotion;
-    if(self.carouselLength<=viewport){
+    CBCarouselPan pan=self.carouselPan;
+    if(pan.running){
+        double offset=cb_pan_value(&pan,viewport,self.carouselLength,now);
+        self.carouselPan=pan;
+        cb_motion_target(&m,offset,now,0,true);
+        if(!pan.running)self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;
+    }else if(self.carouselLength<=viewport){
         self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,0,true);
     }else if(!self.carouselTracking&&self.carouselExpandedIndex<0){
         if(now>=self.carouselBrowseUntil){
@@ -175,7 +185,8 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         }
     }
     self.carouselMotion=m;
-    self.carouselOffset=cb_carousel_offset(viewport,self.carouselLength,cb_motion_value(m,now));
+    double position=cb_motion_value(m,now);
+    self.carouselOffset=(pan.running||self.carouselTracking)?position:cb_carousel_offset(viewport,self.carouselLength,position);
     CBCarouselEdgeState edges=self.carouselEdgeState;
     self.carouselEdges=cb_carousel_edges(&edges,viewport,self.carouselLength,self.carouselOffset,now);
     self.carouselEdgeState=edges;
@@ -193,13 +204,14 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(NSIsEmptyRect(self.carouselViewport)||self.carouselExpandedIndex>=0)[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
     if(!isfinite(x)||x<NSMinX(self.carouselViewport)||x>=NSMaxX(self.carouselViewport)||NSIsEmptyRect(self.carouselViewport)||!self.carouselGeometry.length||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue])return NO;
     [self expireTouchLearning];self.inputBeganAt=now;
+    self.carouselPan=(CBCarouselPan){.sampleTime=now,.sampleX=self.carouselOffset,.interrupted=self.carouselPan.running};
     self.moved=NO;self.carouselTracking=YES;self.carouselMoved=NO;self.carouselOriginX=x;self.carouselOriginOffset=self.carouselOffset;
     self.carouselVideoID=self.state[@"id"];self.carouselDocumentToken=self.state[@"documentToken"];
     self.carouselPressedIndex=cb_card_at(self.carouselGeometry.bytes,self.carouselChapters.count,x-self.carouselOffset);
     CBModeMotion m=self.carouselMotion;cb_motion_target(&m,self.carouselOffset,now,0,true);self.carouselMotion=m;
     self.carouselBrowseUntil=0;
     [self stopCarouselHoldTimer];
-    if(self.carouselPressedIndex>=0){
+    if(self.carouselPressedIndex>=0&&!self.carouselPan.interrupted){
         TBTouchModel model=self.touchModel;
         double threshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;
         self.carouselHoldDeadline=now+threshold;
@@ -244,7 +256,12 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(!self.carouselMoved)return;
     double v=NSWidth(self.carouselViewport);
     if(self.carouselLength<=v)return;
-    self.carouselOffset=cb_carousel_offset(v,self.carouselLength,self.carouselOriginOffset+x-self.carouselOriginX);
+    double dx=x-self.carouselOriginX;
+    self.carouselOffset=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion?
+        cb_carousel_offset(v,self.carouselLength,self.carouselOriginOffset+dx):
+        cb_pan_drag(v,self.carouselLength,self.carouselOriginOffset,dx);
+    CBCarouselPan pan=self.carouselPan;
+    cb_pan_sample(&pan,self.carouselOffset,now);self.carouselPan=pan;
     CBModeMotion m=self.carouselMotion;cb_motion_target(&m,self.carouselOffset,now,0,true);self.carouselMotion=m;
     self.needsDisplay=YES;
 }
@@ -254,7 +271,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     [self moveCarouselTo:x];
     if(!self.carouselTracking)return; // preview can synchronously invalidate the target
     [self stopCarouselHoldTimer];self.carouselHoldDeadline=0;
-    BOOL moved=self.carouselMoved,precise=self.carouselScrubbing;
+    BOOL moved=self.carouselMoved||self.carouselPan.interrupted,precise=self.carouselScrubbing;
     BOOL same=[self carouselContactMatches]&&![self.state[@"scrubbing"] boolValue]&&![self.state[@"scrubSettling"] boolValue];
     NSInteger pressed=self.carouselPressedIndex;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselPressedIndex=-1;
@@ -270,7 +287,13 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         self.carouselBrowseUntil=0;
         if(self.command&&same)self.command(@"scrubEnd",target,gesture);
         else if(self.command)self.command(@"scrubCancel",0,gesture);
-    }else if(moved&&self.carouselLength>NSWidth(self.carouselViewport))self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;
+    }else if(moved&&same&&self.carouselLength>NSWidth(self.carouselViewport)){
+        CBCarouselPan pan=self.carouselPan;
+        if(!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+            cb_pan_release(&pan,NSWidth(self.carouselViewport),self.carouselLength,self.carouselOffset,now);
+        self.carouselPan=pan;
+        self.carouselBrowseUntil=pan.running?0:now+CB_CAROUSEL_BROWSE_SECONDS;
+    }
     else {
         self.carouselBrowseUntil=0;
         if(!moved&&same&&self.command&&pressed>=0&&pressed<(NSInteger)self.carouselChapters.count&&x>=NSMinX(self.carouselViewport)&&x<NSMaxX(self.carouselViewport)){
@@ -280,6 +303,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.needsDisplay=YES;[self updateTimeFadeTimer:YES];
 }
 - (void)cancelCarouselInput {
+    self.carouselPan=(CBCarouselPan){0};
     [self stopCarouselHoldTimer];self.carouselHoldDeadline=0;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;self.carouselBrowseUntil=0;
     self.carouselScrubbing=NO;self.carouselPressedIndex=-1;self.carouselExpandedIndex=-1;self.carouselExpandMotion=(CBModeMotion){0};
@@ -455,7 +479,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     }
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
     BOOL animate=self.renderedMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
-    BOOL continuous=advancing||animate||self.dragging||self.carouselTracking||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
+    BOOL continuous=advancing||animate||self.carouselPan.running||self.dragging||self.carouselTracking||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
     [self updateTimeFadeTimer:continuous];
     BOOL needsWake=!continuous&&self.window&&self.modeWakeAt>now;

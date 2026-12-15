@@ -7,7 +7,43 @@ static NSDictionary *state(NSArray *chapters,double t){
     return @{@"id":@"video",@"documentToken":@"doc",@"duration":@300,@"time":@(t),@"paused":@YES,@"rate":@1,@"seeking":@NO,@"chapters":chapters,@"diagnostics":@{}};
 }
 static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title":title};}
+static void test_carousel_pan(void){
+    const double view=320,length=1500;
+    assert(cb_pan_drag(320,200,60,90)==60);
+    double a=cb_pan_drag(view,length,0,50),b=cb_pan_drag(view,length,0,100);
+    assert(a>0&&b>a&&b-a<a);
+    assert(fabs(cb_pan_drag(view,length,a,0)-a)<1e-8);
+    assert(fabs(cb_pan_drag(view,length,view-length,-50)-(view-length-a))<1e-8);
+    CBCarouselPan sample={.sampleX=-100};
+    cb_pan_sample(&sample,-130,.02);
+    cb_pan_release(&sample,view,length,-130,.03);
+    assert(sample.running&&cb_pan_value(&sample,view,length,.06)<-130);
+    cb_pan_release(&sample,view,length,-130,.22);
+    assert(!sample.running);
+    for(int speed=-3600;speed<=3600;speed+=100){
+        for(int origin=-1240;origin<=60;origin+=20){
+            double final=0;
+            for(int hz=30;hz<=120;hz*=2){
+                CBCarouselPan p={.speed=speed};
+                cb_pan_release(&p,view,length,origin,0);
+                double x=origin;
+                for(int frame=0;frame<=3*hz&&p.running;frame++){
+                    x=cb_pan_value(&p,view,length,(double)frame/hz);
+                    assert(isfinite(x)&&x>=view-length-84&&x<=84);
+                }
+                assert(!p.running&&x>=view-length&&x<=0);
+                if(hz>30)assert(fabs(x-final)<1e-6);
+                final=x;
+            }
+        }
+    }
+    CBCarouselPan edge={.speed=1200};
+    cb_pan_release(&edge,view,length,-4,0);
+    assert(cb_pan_value(&edge,view,length,.05)>0);
+    assert(cb_pan_value(&edge,view,length,2)==0&&!edge.running);
+}
 int main(void){@autoreleasepool{
+    test_carousel_pan();
     for(int i=0;i<=100;i++){
         double w=49.9+i*.002;
         double dots=cb_dots_alpha(w,50,49.9,50.1);
@@ -155,6 +191,18 @@ int main(void){@autoreleasepool{
     // Resize invalidates the previous hit-test geometry, even before repaint.
     [v setFrameSize:NSMakeSize(490,30)];assert(NSIsEmptyRect(v.carouselViewport));
     [v updateAlternateLayoutAt:10 time:195];assert(v.carouselOffset>=NSWidth(v.carouselViewport)-v.carouselLength-.01);
+    CBCarouselPan fling={.speed=-600,.sampleTime=11};
+    cb_pan_release(&fling,NSWidth(v.carouselViewport),v.carouselLength,-100,11);
+    v.carouselPan=fling;
+    [v updateAlternateLayoutAt:11.05 time:195];
+    assert(v.carouselOffset < -100&&v.carouselPan.running);
+    int beforeCatch=seeks;
+    assert([v beginCarouselAt:20]);
+    assert(!v.carouselPan.running&&!v.carouselHoldTimer);
+    [v endCarouselAt:20];assert(seeks==beforeCatch);
+    v.carouselPan=fling;v.carouselBrowseUntil=0;
+    [v updateAlternateLayoutAt:13 time:195];
+    assert(!v.carouselPan.running&&fabs(v.carouselBrowseUntil-13-CB_CAROUSEL_BROWSE_SECONDS)<.001);
     [v acceptState:state(many,195)];v.displayMode=CB_MODE_TIMELINE;
     assert(v.state!=nil&&v.displayMode==CB_MODE_TIMELINE&&!v.carouselTracking);
     // Asynchronous raster completion must never replace a new video's image.

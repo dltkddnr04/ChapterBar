@@ -102,6 +102,8 @@
     if(self.carouselTracking||self.carouselExpandedIndex>=0)return;
     double now=CACurrentMediaTime();[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
     if(self.carouselLength<=NSWidth(self.carouselViewport))return;
+    // Wheel events already include system momentum.
+    self.carouselPan=(CBCarouselPan){0};
     double delta=fabs(event.scrollingDeltaX)>fabs(event.scrollingDeltaY)?event.scrollingDeltaX:event.scrollingDeltaY;
     self.carouselOffset=cb_carousel_offset(NSWidth(self.carouselViewport),self.carouselLength,self.carouselOffset+delta);
     CBModeMotion motion=self.carouselMotion;cb_motion_target(&motion,self.carouselOffset,now,0,true);self.carouselMotion=motion;
