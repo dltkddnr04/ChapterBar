@@ -21,6 +21,7 @@ static id CBDecodeReply(NSString *text){
 }
 - (void)activeSpaceChanged:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(),^{
+        self.autoUpdateIdleSince=-1;
         if(!self.enabled||self.setupWizard.isRunning)return;
         NSLog(@"Safari Space changed: invalidate presentation and target");
         BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
@@ -72,6 +73,7 @@ static id CBDecodeReply(NSString *text){
     NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
     BOOL safariActivated=[activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
+        self.autoUpdateIdleSince=-1;
         if(![self safariFront]){[self invalidatePresentation];return;}
         if(!self.enabled||self.setupWizard.isRunning)return;
         if(safariActivated){

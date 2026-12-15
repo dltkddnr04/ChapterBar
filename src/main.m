@@ -85,6 +85,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.modeMenuItem.title=self.enabled?@"순정 Touch Bar로 돌아가기":@"ChapterBar 활성화";
     self.modeMenuItem.action=self.enabled?@selector(returnToSystem:):@selector(toggle:);
     self.reopenMenuItem.hidden=!self.enabled;
+    self.autoUpdateMenuItem.state=self.autoUpdateEnabled?NSControlStateValueOn:NSControlStateValueOff;
     for(NSMenuItem *item in self.displayModeMenu.itemArray)item.state=item.tag==self.timeline.displayMode?NSControlStateValueOn:NSControlStateValueOff;
 }
 - (void)chooseDisplayMode:(NSMenuItem *)sender {
@@ -92,6 +93,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [NSUserDefaults.standardUserDefaults setInteger:self.timeline.displayMode forKey:@"displayModeV1"];
     [self updateStatusMenu];
 }
+- (void)menuWillOpen:(NSMenu *)menu {if(menu==self.status.menu){self.updateMenuTracking=YES;self.autoUpdateIdleSince=-1;}}
+- (void)menuDidClose:(NSMenu *)menu {if(menu==self.status.menu){self.updateMenuTracking=NO;self.autoUpdateIdleSince=-1;}}
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     if(menu==self.status.menu){[self.timeline expireTouchLearning];[self updateStatusMenu];}
 }
@@ -117,7 +120,10 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.combinedJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"combined" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     if(!self.stateJS.length||!self.scrubJS.length||!self.combinedJS.length||!self.sessionJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
-    self.enabled=YES;self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"displayEnabledV1":@YES,@"autoUpdateEnabledV1":@NO}];
+    self.enabled=[NSUserDefaults.standardUserDefaults boolForKey:@"displayEnabledV1"];
+    self.autoUpdateEnabled=[NSUserDefaults.standardUserDefaults boolForKey:@"autoUpdateEnabledV1"];
+    self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     self.timeline.displayMode=cb_display_mode([NSUserDefaults.standardUserDefaults integerForKey:@"displayModeV1"]);
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t,NSString *gesture){[weakSelf send:op time:t gesture:gesture];};
@@ -184,6 +190,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     versionItem.enabled=NO;[menu addItem:versionItem];
     self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
     self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];
+    self.autoUpdateMenuItem=[[NSMenuItem alloc] initWithTitle:@"자동 업데이트" action:@selector(toggleAutoUpdate:) keyEquivalent:@""];
+    self.autoUpdateMenuItem.target=self;[menu addItem:self.autoUpdateMenuItem];
     NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];
     NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:@"표시 모드" action:NULL keyEquivalent:@""];
     self.displayModeMenu=[[NSMenu alloc] initWithTitle:@"표시 모드"];
@@ -200,7 +208,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.reopenMenuItem.target=self;[menu addItem:self.reopenMenuItem];
     NSMenuItem *quitItem=[[NSMenuItem alloc] initWithTitle:@"ChapterBar 종료" action:@selector(quit:) keyEquivalent:@""];
     quitItem.target=self;[menu addItem:quitItem];
-    self.status.menu=menu;[self updateStatusMenu];
+    self.status.menu=menu;[self updateStatusMenu];[self startAutoUpdater];
     CBCloseBox(!self.emptyEscapeConfigured||[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"]);
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
     if(showTray){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];if(CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"addSystemTrayItem:"),@[self.tray]))CBTrayPresence(trayID,YES);else self.tray=nil;}
@@ -271,14 +279,14 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
-- (void)toggle:(id)sender {self.enabled=!self.enabled;if(!self.enabled)[self invalidatePresentation];else {[self resetBridgeBackoff];[self tick:nil];}[self updateStatusIcon];}
+- (void)toggle:(id)sender {self.enabled=!self.enabled;[NSUserDefaults.standardUserDefaults setBool:self.enabled forKey:@"displayEnabledV1"];if(!self.enabled)[self invalidatePresentation];else {[self resetBridgeBackoff];[self tick:nil];}[self updateStatusIcon];}
 - (void)returnToSystem:(id)sender {
-    self.enabled=NO;[self updateStatusIcon];BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
+    self.enabled=NO;[NSUserDefaults.standardUserDefaults setBool:NO forKey:@"displayEnabledV1"];[self updateStatusIcon];BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
 }
 - (void)manual:(id)sender {
     // The system close button can dismiss the modal without informing us.
     // Never trust our cached presented flag on an explicit reopen request.
-    self.enabled=YES;[self updateStatusIcon];
+    self.enabled=YES;[NSUserDefaults.standardUserDefaults setBool:YES forKey:@"displayEnabledV1"];[self updateStatusIcon];
     self.reopenNotBefore=0;[self resetBridgeBackoff];
     NSLog(@"manual reopen: cached presented=%d",self.presented);
     BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
@@ -294,7 +302,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {
-    self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
+    [self stopAutoUpdater];self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[self.timer invalidate];[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"removeSystemTrayItem:"),@[self.tray]);CBTrayPresence(trayID,NO);}
     CBCloseBox(YES);
 }

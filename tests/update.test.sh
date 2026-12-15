@@ -27,3 +27,43 @@ startup_process_alive(){ return 1; }
 ! await_startup "$tmp/stage" 0.3.6
 [[ ! -e "$tmp/stage/committed" ]]
 echo 'PASS: startup receipt is not a transaction commit'
+
+# Publisher continuity and prepared stage deletion fencing.
+codesign(){
+    case "$1" in
+        -dv) cat "$2" >/dev/null 2>&1 || true
+             local last
+             for last in "$@"; do :; done
+             cat "$last/signature" >&2 ;;
+        --verify) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+mkdir "$tmp/old" "$tmp/new"
+printf 'Signature=adhoc\nTeamIdentifier=not set\n' > "$tmp/old/signature"
+printf 'Signature=adhoc\nTeamIdentifier=not set\n' > "$tmp/new/signature"
+verify_publisher "$tmp/old" "$tmp/new"
+printf 'TeamIdentifier=ABCDE12345\n' > "$tmp/old/signature"
+! verify_publisher "$tmp/old" "$tmp/new"
+printf 'TeamIdentifier=ABCDE12345\n' > "$tmp/new/signature"
+verify_publisher "$tmp/old" "$tmp/new"
+printf 'TeamIdentifier=ABCDE54321\n' > "$tmp/new/signature"
+! verify_publisher "$tmp/old" "$tmp/new"
+app="$tmp/ChapterBar.app"; stage="$tmp/.chapterbar-update.ABCDE123"
+mkdir "$stage"; printf '%s\n' "$$" > "$stage/prepared-owner"
+discardable_stage "$app" "$stage" "$$"
+! discardable_stage "$app" "$stage" 1234567
+touch "$stage/transaction"
+! discardable_stage "$app" "$stage" "$$"
+rm "$stage/transaction"; ln -s "$stage" "$tmp/.chapterbar-update.FGHIJ123"
+! discardable_stage "$app" "$tmp/.chapterbar-update.FGHIJ123" "$$"
+echo 'PASS: publisher continuity and prepared-stage transaction fencing'
+
+# A dead parent without a separate approval is not an authorized update.
+! approval_matches "$stage" "$$" 0.3.26
+printf '%s\n%s\n' "$$" 0.3.26 > "$stage/apply-go"
+approval_matches "$stage" "$$" 0.3.26
+! approval_matches "$stage" "$$" 0.3.27
+rm "$stage/apply-go"; ln -s "$stage/prepared-owner" "$stage/apply-go"
+! approval_matches "$stage" "$$" 0.3.26
+echo 'PASS: explicit update handoff approval'

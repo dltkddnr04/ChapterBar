@@ -16,7 +16,11 @@
 @property(strong) NSStatusItem *status;
 @property(strong) NSMenu *displayModeMenu;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
-@property BOOL updating;
+@property BOOL updating,autoUpdateEnabled,updateMenuTracking;
+@property(strong) NSMenuItem *autoUpdateMenuItem;
+@property(strong) NSTimer *autoUpdateTimer;
+@property(copy) NSString *autoUpdateStage,*autoUpdateTarget;
+@property double autoUpdateNextCheck,autoUpdateIdleSince,autoUpdatePreparedAt;
 @property(copy) NSString *playbackRequest;
 @property BOOL playbackDesiredPaused,playbackDelivered;
 @property double playbackDeadline;
@@ -79,5 +83,9 @@
 - (void)updateNotice:(NSString *)title detail:(NSString *)detail;
 - (void)setUpdateBusy:(BOOL)busy title:(NSString *)title;
 - (void)checkUpdate:(id)sender;
+- (void)startAutoUpdater;
+- (void)stopAutoUpdater;
+- (void)toggleAutoUpdate:(id)sender;
+- (void)autoUpdateTick:(id)sender;
 @end
 #endif
