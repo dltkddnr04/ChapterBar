@@ -316,6 +316,11 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     }
     const TBSegment *segments=self.wideGeometrySegments.bytes;
     NSBezierPath *heatMask=self.wideGeometryMask,*bars=self.wideGeometryBars,*fill=[NSBezierPath bezierPath];
+    BOOL moving=cb_track_moving(self.resizingTrack,self.wideFraction,self.dragging,self.wideMotion,now);
+    double full=NSWidth(self.bounds),clockWidth=self.modeClockWidth;
+    BOOL morph=self.resizingTrack&&self.wideFraction<1;
+    double first=morph?full:cb_wide_layout(full,clockWidth,self.wideMotion.from).trackWidth;
+    double last=cb_wide_layout(full,clockWidth,self.wideMotion.to).trackWidth;
     NSUInteger active=self.resizingTrack?CBActive(cs,time):NSNotFound;
     for(NSUInteger i=0;i<cs.count;i++){
         TBSegment seg=segments[i];
@@ -324,7 +329,14 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         if(filled>0)[fill appendBezierPathWithRoundedRect:CBModeRect(seg.left,y,filled,5) xRadius:2 yRadius:2];
         if(seg.width>8){
             double alpha=i==active?self.wideFraction:1;
-            [self drawBottomLabel:CBCardTitle(cs,i,NO) inRect:CBModeRect(seg.left,0,seg.width,10) alpha:alpha];
+            NSSize widths=NSZeroSize;
+            if(moving){
+                double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
+                double prev=i?[cs[i-1][@"start"] doubleValue]:a,next=i+2<cs.count?[cs[i+2][@"start"] doubleValue]:d;
+                widths=NSMakeSize(tb_segment(0,tb_axis_span(first),d,a,b,prev,next).width,
+                                  tb_segment(0,tb_axis_span(last),d,a,b,prev,next).width);
+            }
+            [self drawBottomLabel:CBCardTitle(cs,i,NO) inRect:CBModeRect(seg.left,0,seg.width,10) alpha:alpha moving:moving widths:widths];
         }
     }
     if(self.heatImage){

@@ -8,6 +8,22 @@ static NSDictionary *state(NSArray *chapters,double t){
 }
 static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title":title};}
 int main(void){@autoreleasepool{
+    for(int i=0;i<=100;i++){
+        double w=49.9+i*.002;
+        double dots=cb_dots_alpha(w,50,49.9,50.1);
+        assert(dots==cb_dots_alpha(w,50,50.1,49.9));
+        assert(fabs(dots-cb_label_ease(1-i*.01))<1e-9);
+        assert(cb_dots_alpha(w,55,49.9,50.1)==1);
+        assert(cb_dots_alpha(w,49,49.9,50.1)==0);
+    }
+    CBModeMotion still={0},changing={20,80,1,.25,true};
+    assert(!cb_track_moving(false,0,false,still,1));
+    assert(!cb_track_moving(true,0,false,still,1));
+    assert(cb_track_moving(true,.5,false,still,1));
+    assert(!cb_track_moving(true,1,false,still,1));
+    assert(cb_track_moving(false,0,false,changing,1.24));
+    assert(!cb_track_moving(false,0,false,changing,1.25));
+    assert(!cb_track_moving(false,0,true,changing,1.1));
     for(int n=1;n<=300;n++){
         CBBottomLabel prev=cb_bottom_label(0,n,8);
         for(int i=1;i<=5200;i++){

@@ -13,6 +13,15 @@ static inline double cb_label_ease(double x){
     return x*x*(3-2*x);
 }
 // Derive the mask from the current segment, so reversing a resize needs no timer.
+// Keep the fade inside the actual range, even if only a fraction of a point is missing.
+static inline double cb_dots_alpha(double width,double natural,double a,double b){
+    double lo=fmin(a,b),hi=fmax(a,b);
+    if(natural<=lo)return 0;
+    if(natural>hi)return 1;
+    double range=hi-lo,fade=fmin(range,fmax(6,range*.3));
+    double end=cb_mode_clamp(natural,lo+fade,hi);
+    return cb_label_ease((end-width)/fade);
+}
 static inline CBBottomLabel cb_bottom_label(double width,double natural,double dots){
     double end=fmax(0,width-dots);
     return (CBBottomLabel){fmax(0,(width-natural)*.5),cb_label_ease((width-8)/6),
@@ -88,6 +97,12 @@ static inline double cb_motion_value(CBModeMotion m,double now){
 }
 static inline bool cb_motion_active(CBModeMotion m,double now){
     return m.valid&&fabs(m.to-m.from)>.01&&now<m.start+m.duration;
+}
+// Label fades at the endpoints do not move the track.
+static inline bool cb_track_moving(bool resizing,double fraction,bool dragging,CBModeMotion title,double now){
+    if(dragging)return false;
+    if(resizing&&fraction<1)return fraction>0;
+    return cb_motion_active(title,now);
 }
 static inline void cb_motion_target(CBModeMotion *m,double target,double now,double duration,bool instant){
     if(!m->valid||instant){*m=(CBModeMotion){target,target,now,0,true};return;}

@@ -21,7 +21,7 @@ static NSString *fmt(uint64_t seconds,uint64_t total){
 }
 // Literal periods keep the dots on the same baseline in Latin and CJK text.
 static NSString *const CBTouchDots=@"...";
-static NSString *CBFitUpperTitle(NSString *title,CGFloat width,NSDictionary *font){
+static NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font){
     if([title sizeWithAttributes:font].width<=width)return title;
     CGFloat available=width-[CBTouchDots sizeWithAttributes:font].width;
     if(available<0)return @"";
@@ -30,7 +30,7 @@ static NSString *CBFitUpperTitle(NSString *title,CGFloat width,NSDictionary *fon
         NSUInteger mid=lo+(hi-lo)/2;
         NSRange cluster=[title rangeOfComposedCharacterSequenceAtIndex:mid];
         NSString *prefix=[title substringToIndex:NSMaxRange(cluster)];
-        if([prefix sizeWithAttributes:font].width<=available)lo=NSMaxRange(cluster);
+        if([[prefix stringByAppendingString:CBTouchDots] sizeWithAttributes:font].width<=width)lo=NSMaxRange(cluster);
         else hi=cluster.location;
     }
     return [[title substringToIndex:lo] stringByAppendingString:CBTouchDots];
@@ -65,6 +65,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) NSString *clockTotalLabel;
 @property CGFloat clockReservedWidth;
 @property(strong) NSCache<NSString *,NSNumber *> *titleWidths,*bottomWidths;
+@property(strong) NSCache<NSArray *,NSString *> *bottomFits;
 @property(strong) NSOperationQueue *heatDecodeQueue;
 @property(copy) NSString *heatDecodeToken;
 @property NSUInteger heatDecodeGeneration;
@@ -208,7 +209,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
-    self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];[self.bottomWidths removeAllObjects];
+    self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];[self.bottomWidths removeAllObjects];[self.bottomFits removeAllObjects];
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
@@ -358,7 +359,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     double externalTime=[self.state[@"scrubbing"] boolValue]&&blend.valid?tb_scrub_blend_value(blend,now):[self.state[@"scrubTime"] isKindOfClass:NSNumber.class]?[self.state[@"scrubTime"] doubleValue]:0;
     return tb_clamp(external?externalTime:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
 }
-- (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha {
+- (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths {
     if(!title.length||alpha<=0||NSWidth(rect)<=8)return;
     static NSDictionary *attr;
     static CGFloat dotsWidth;
@@ -379,7 +380,27 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         width=@([title sizeWithAttributes:attr].width);
         [self.bottomWidths setObject:width forKey:title];
     }
+    if(!moving){
+        // Draw one complete string at rest. Only chapter visibility affects opacity.
+        NSString *label=title;
+        if(width.doubleValue>NSWidth(rect)){
+            if(!self.bottomFits){self.bottomFits=[NSCache new];self.bottomFits.countLimit=512;}
+            NSArray *key=@[title,@(NSWidth(rect))];
+            label=[self.bottomFits objectForKey:key];
+            if(!label){
+                label=CBFitTitle(title,NSWidth(rect),attr);
+                [self.bottomFits setObject:label forKey:key];
+            }
+        }
+        CGFloat left=NSMidX(rect)-[label sizeWithAttributes:attr].width*.5;
+        [NSGraphicsContext saveGraphicsState];NSRectClip(rect);
+        CGContextSetAlpha(NSGraphicsContext.currentContext.CGContext,alpha);
+        [label drawAtPoint:NSMakePoint(left,NSMinY(rect)) withAttributes:attr];
+        [NSGraphicsContext restoreGraphicsState];
+        return;
+    }
     CBBottomLabel l=cb_bottom_label(NSWidth(rect),width.doubleValue,dotsWidth);
+    l.dotsAlpha=cb_dots_alpha(NSWidth(rect),width.doubleValue,widths.width,widths.height);
     CGFloat x=NSMinX(rect),y=NSMinY(rect),opacity=alpha*l.opacity;
     CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
     [NSGraphicsContext saveGraphicsState];NSRectClip(rect);
@@ -463,7 +484,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         if(width<=8||alpha<=0)continue;
         NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";
         if(_chapterFade.phase!=TB_CHAPTER_STABLE&&(long)i==_chapterFade.other.index)title=self.otherChapterTitle?:@"";
-        [self drawBottomLabel:title inRect:NSMakeRect(left,0,width,10) alpha:alpha];
+        [self drawBottomLabel:title inRect:NSMakeRect(left,0,width,10) alpha:alpha moving:NO widths:NSZeroSize];
     }
     NSString *visibleTitle=self.shownChapterTitle?:@"";
     CGFloat titleWidth=[self cachedTitleWidth:visibleTitle attributes:white];
@@ -516,7 +537,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByClipping;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
         if(titleWidth>overlay.titleWidth)
-            visibleTitle=CBFitUpperTitle(visibleTitle,overlay.titleWidth,white);
+            visibleTitle=CBFitTitle(visibleTitle,overlay.titleWidth,white);
         drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha*self.modeLabelAlpha);
     }
 }
