@@ -80,3 +80,8 @@ assert.equal(evalGuard(idleGuard,{focused:false}),'busy');
 assert.equal(evalGuard(idleGuard,{fullscreen:true}),'busy');
 assert.ok(source.includes('return !err&&[reply.stringValue isEqualToString:@"idle"]&&CBCurrentSafariContext()==expected;'));
 console.log('PASS: final update proof ignores hidden watch tabs and fails closed on ambiguous transport');
+
+assert.ok(source.includes('!expectedDocument&&[NSProcessInfo.processInfo.arguments containsObject:@"--experimental-raw-fullscreen"]'));
+assert.ok(source.includes('if(compiled){'));
+assert.ok(source.includes('executeAppleEvent:event error:error'));
+console.log('PASS: experimental transport is gated and ambiguous command execution is not replayed');

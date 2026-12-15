@@ -4,7 +4,16 @@
 #import <QuartzCore/QuartzCore.h>
 
 static NSDictionary *CBModeText(NSColor *color){
-    return @{NSFontAttributeName:[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold],NSForegroundColorAttributeName:color};
+    static NSFont *font;static NSDictionary *light,*dark;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        font=[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+        light=@{NSFontAttributeName:font,NSForegroundColorAttributeName:NSColor.whiteColor};
+        dark=@{NSFontAttributeName:font,NSForegroundColorAttributeName:[NSColor colorWithWhite:.08 alpha:1]};
+    });
+    if([color isEqual:light[NSForegroundColorAttributeName]])return light;
+    if([color isEqual:dark[NSForegroundColorAttributeName]])return dark;
+    return @{NSFontAttributeName:font,NSForegroundColorAttributeName:color};
 }
 static NSDictionary *CBModeClock(void){
     static NSDictionary *attr;static dispatch_once_t once;
@@ -414,11 +423,15 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     BOOL continuous=advancing||animate||self.dragging||self.modeMarqueeAnimating;
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
     [self updateTimeFadeTimer:continuous];
-    [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;
-    if(!continuous&&self.window&&self.modeWakeAt>now){
+    BOOL needsWake=!continuous&&self.window&&self.modeWakeAt>now;
+    if(self.modeWakeTimer&&(!needsWake||fabs(self.modeScheduledWakeAt-self.modeWakeAt)>.001)){
+        [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0;
+    }
+    if(needsWake&&!self.modeWakeTimer){
+        self.modeScheduledWakeAt=self.modeWakeAt;
         __weak Timeline *weakSelf=self;
         self.modeWakeTimer=[NSTimer timerWithTimeInterval:fmax(.001,self.modeWakeAt-now) repeats:NO block:^(NSTimer *timer){
-            Timeline *view=weakSelf;if(view.modeWakeTimer!=timer)return;view.modeWakeTimer=nil;view.needsDisplay=YES;
+            Timeline *view=weakSelf;if(view.modeWakeTimer!=timer)return;view.modeWakeTimer=nil;view.modeScheduledWakeAt=0;view.needsDisplay=YES;
         }];
         [[NSRunLoop mainRunLoop] addTimer:self.modeWakeTimer forMode:NSRunLoopCommonModes];
     }

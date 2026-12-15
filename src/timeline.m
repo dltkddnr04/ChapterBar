@@ -99,9 +99,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     return self;
 }
 - (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
-- (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;[self.modeWakeTimer invalidate];self.modeWakeTimer=nil; }
+- (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;[self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0; }
 - (void)updateTimeFadeTimer:(BOOL)needed {
-    if(!needed||!self.window){[self stopTimeFadeTimer];return;}
+    if(!self.window){[self stopTimeFadeTimer];return;}
+    if(!needed){[self.timeFadeTimer invalidate];self.timeFadeTimer=nil;return;}
     if(self.timeFadeTimer)return;
     __weak Timeline *weakSelf=self;
     self.timeFadeTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){

@@ -31,7 +31,7 @@
 @property(strong) NSMutableDictionary<NSArray *,NSValue *> *modeMarquees;
 @property(strong) NSMutableSet<NSArray *> *modeMarqueeVisible;
 @property BOOL modeMarqueeAnimating;
-@property double modeWakeAt;
+@property double modeWakeAt,modeScheduledWakeAt;
 @property(strong) NSTimer *modeWakeTimer;
 @property(copy) NSArray *wideGeometryChapters;
 @property(copy) NSData *wideGeometrySegments;

@@ -156,3 +156,8 @@ Space 및 Safari 활성화 이벤트가 기존 저빈도 스케줄러를 즉시 
 
 ### 캐러셀 경계 페이드 (v0.3.32)
 좌우 끝의 페이드는 각 경계에서 숨겨진 콘텐츠가 있는지에 따라 독립적으로 켜지고 꺼집니다. 이동 거리와 투명도는 무관하며, 경계 진입·이탈 시 전역 `CB_FADE_IN_SECONDS` / `CB_FADE_OUT_SECONDS` (각 200ms)를 사용합니다. 중간에 방향을 바꿔도 현재 알파에서 이어지고, 전체 카드가 들어오면 양쪽 페이드가 없습니다.
+
+### 통신 및 렌더링 최적화 (v0.3.33)
+`--experimental-raw-fullscreen`은 실제 설치된 Safari의 SDEF에서 탭 코드를 읽어 전체화면 읽기 경로에 Raw Apple Events를 시험합니다. 오류 시 해당 실행 세션에서 비활성화하며 명령에는 적용하지 않습니다. `--experimental-cached-applescript`는 고정 AppleScript 핸들러를 컴파일해 재사용하는 실험 옵션입니다. 실제 Safari 검증 전에는 기존 통신 경로가 기본입니다. 와이드/캐러셀 공통 글꼴·색상 속성 캐시 및 동일한 절대 시각의 대기 타이머 재사용을 적용했습니다. `bash tools/soak-session.sh`는 기본 86400초 오프라인 회귀 스트레스를 실행합니다(실제 Touch Bar 검증과 별개).
+
+실기기에서는 앱을 실행한 상태에서 `bash tools/profile-live.sh 120`을 실행하고 화면 전환을 반복하면 프로세스 CPU/RSS 및 전환 로그가 기록됩니다. `tests/apple-events.test.m`은 Safari를 실행하지 않고 컴파일된 핸들러 인자 전달과 Apple Event 객체 지정자 생성을 검증합니다.

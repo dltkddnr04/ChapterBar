@@ -23,6 +23,8 @@ for f in tests/*.test.c; do
   "$tmp/test"
 done
 if [[ $(uname -s) == Darwin ]]; then
+  xcrun clang -fobjc-arc -framework Foundation -framework ApplicationServices tests/apple-events.test.m -o "$tmp/apple-events"
+  "$tmp/apple-events"
   xcrun clang -fobjc-arc -framework Foundation tests/payload.test.m -o "$tmp/payload"
   "$tmp/payload"
   xcrun clang -fobjc-arc -framework Cocoa tests/time-format-layout.test.m -o "$tmp/time-format-layout"

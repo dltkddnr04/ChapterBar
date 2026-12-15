@@ -132,6 +132,56 @@ void CBResetSafariDiscoveryThrottle(void){
     cbLastEmptyDiscovery=0;cbLastFullscreenAudit=0;
 }
 NSString *const cbRouteMiss=@"__chapterbar_route_miss__";
+static OSType CBInstalledSafariTabCode(void){
+    static OSType code;static dispatch_once_t once;
+    dispatch_once(&once,^{
+        NSURL *url=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Safari"];
+        if(!url)return;
+        NSURL *sdef=[url URLByAppendingPathComponent:@"Contents/Resources/Safari.sdef"];
+        NSData *data=[NSData dataWithContentsOfURL:sdef];
+        if(!data.length||data.length>1024*1024)return;
+        NSXMLDocument *doc=[[NSXMLDocument alloc] initWithData:data options:NSXMLNodeLoadExternalEntitiesNever error:nil];
+        NSArray *nodes=[doc nodesForXPath:@"//class[@name='tab']/@code" error:nil];
+        if(nodes.count!=1)return;
+        NSData *bytes=[[nodes.firstObject stringValue] dataUsingEncoding:NSASCIIStringEncoding];
+        if(bytes.length!=4)return;
+        const unsigned char *p=bytes.bytes;
+        code=((OSType)p[0]<<24)|((OSType)p[1]<<16)|((OSType)p[2]<<8)|(OSType)p[3];
+    });
+    return code;
+}
+// Fixed handler source, with JS and route passed as Apple Event arguments.
+// A failed compile is known to precede execution; an execution error is
+// never replayed for commands. All callers remain on the serial bridge queue.
+static NSAppleEventDescriptor *CBRunCachedFullscreen(NSString *js,int32_t windowID,int32_t tabIndex,BOOL command,NSDictionary **error,BOOL *compiled){
+    static NSAppleScript *script;
+    if(!script){
+        NSString *source=@"on cbread(jsText, windowID, tabIndex, isCommand)\n"
+            "tell application \"Safari\"\n"
+            "with timeout of 2 seconds\n"
+            "if (count of windows) is 0 then return \"__chapterbar_route_miss__\"\n"
+            "try\n"
+            "return do JavaScript jsText in tab tabIndex of window id windowID\n"
+            "on error errMsg number errNum\n"
+            "if not isCommand and (errNum is -1728 or errNum is -1719) then return \"__chapterbar_route_miss__\"\n"
+            "error errMsg number errNum\n"
+            "end try\n"
+            "end timeout\n"
+            "end tell\n"
+            "end cbread";
+        NSAppleScript *candidate=[[NSAppleScript alloc] initWithSource:source];
+        if(![candidate compileAndReturnError:error]){*compiled=NO;return nil;}
+        script=candidate;
+    }
+    *compiled=YES;
+    NSAppleEventDescriptor *event=CBScriptHandlerEvent(@"cbread",@[
+        [NSAppleEventDescriptor descriptorWithString:js],
+        [NSAppleEventDescriptor descriptorWithInt32:windowID],
+        [NSAppleEventDescriptor descriptorWithInt32:tabIndex],
+        [NSAppleEventDescriptor descriptorWithBoolean:command]]);
+    if(!event)return nil;
+    return [script executeAppleEvent:event error:error];
+}
 static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,BOOL residentReader){
     if(!routeDocument.length||(fullscreen&&(cbFullscreenWindow<=0||cbFullscreenTab<=0)))return cbRouteMiss;
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[routeDocument] options:0 error:nil];
@@ -150,6 +200,32 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
         if(failed)*failed=error!=nil||result==nil;
         if(error)NSLog(@"Safari raw bridge: %@",error);
         return result;
+    }
+    // Raw fullscreen transport is opt-in pending live Safari verification.
+    // Restrict it to reads; no ambiguous command can ever be replayed.
+    if(!expectedDocument&&[NSProcessInfo.processInfo.arguments containsObject:@"--experimental-raw-fullscreen"]){
+        static BOOL rawDisabled=NO;
+        OSType code=CBInstalledSafariTabCode();
+        if(code&&!rawDisabled){
+            NSString *error=nil;
+            NSString *result=CBRawFullscreen(guard,(int32_t)cbFullscreenWindow,(int32_t)cbFullscreenTab,code,&error,1.0);
+            if(!error&&result!=nil){if(failed)*failed=NO;return result;}
+            rawDisabled=YES;
+            NSLog(@"Experimental fullscreen read disabled after transport failure: %@",error?:@"empty reply");
+            if(failed)*failed=YES;return nil;
+        }
+    }
+    // The handler path is also opt-in until tested against real fullscreen
+    // windows. Keep the proven dynamic script as the default fallback.
+    if([NSProcessInfo.processInfo.arguments containsObject:@"--experimental-cached-applescript"]){
+        NSDictionary *error=nil;BOOL compiled=NO;
+        NSAppleEventDescriptor *reply=CBRunCachedFullscreen(guard,(int32_t)cbFullscreenWindow,(int32_t)cbFullscreenTab,expectedDocument!=nil,&error,&compiled);
+        if(compiled){
+            if(failed)*failed=error!=nil||reply==nil;
+            if(error)NSLog(@"Safari cached handler: %@",error);
+            return reply.stringValue;
+        }
+        NSLog(@"Safari handler compilation failed, using existing transport: %@",error);
     }
     NSString *target=fullscreen?[NSString stringWithFormat:@"tab %ld of window id %ld",(long)cbFullscreenTab,(long)cbFullscreenWindow]:@"current tab of front window";
     NSString *script=[NSString stringWithFormat:@"tell application \"Safari\"\nwith timeout of 2 seconds\nif (count of windows) is 0 then return \"%@\"\ntry\nreturn do JavaScript %@ in %@\non error errMsg number errNum\n%@\nerror errMsg number errNum\nend try\nend timeout\nend tell",cbRouteMiss,quote(guard),target,expectedDocument?@"": [NSString stringWithFormat:@"if errNum is -1728 or errNum is -1719 then return \"%@\"",cbRouteMiss]];
