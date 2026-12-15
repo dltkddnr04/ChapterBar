@@ -118,7 +118,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         self.modeClockWidth=ceil([max sizeWithAttributes:CBModeClock()].width)+2;
     }
     double clock=fmin(w,self.modeClockWidth);
-    if(self.displayMode==CB_MODE_WIDE){
+    if(self.renderedMode==CB_MODE_WIDE){
         // Exchange only at zero alpha; use the latest request rather than
         // queueing intermediate chapters during a seek.
         NSArray *requested=@[@(CBActive(CBModeChapters(self.state),time)),[self wideTitleAt:time]?:@""];
@@ -133,10 +133,12 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         double desired=cb_wide_title_target(w,clock,[self modeTitleWidth:self.wideShownTitleKey.lastObject]);
         CBModeMotion m=self.wideMotion;cb_motion_target(&m,desired,now,CB_WIDE_RESIZE_SECONDS,false);self.wideMotion=m;
         CBWideLayout layout=cb_wide_layout(w,clock,cb_motion_value(m,now));self.wideRenderedLayout=layout;
-        self.modeTrackRect=CBModeRect(layout.trackX,0,layout.trackWidth,h);
+        // Interpolate both edges, then rebuild segments at the live width.
+        double f=self.resizingTrack?self.wideFraction:1;
+        self.modeTrackRect=CBModeRect(layout.trackX*f,0,w+(layout.trackWidth-w)*f,h);
         return;
     }
-    if(self.displayMode!=CB_MODE_CAROUSEL)return;
+    if(self.renderedMode!=CB_MODE_CAROUSEL)return;
     double viewport=cb_wide_available(w,clock);
     self.carouselViewport=CBModeRect(0,0,viewport,h);
     NSArray *cs=CBModeChapters(self.state);
@@ -287,9 +289,10 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     NSString *title=self.wideShownTitleKey.lastObject;
     double natural=[self modeTitleWidth:title];
     double offset=[self marqueeOffsetFor:self.wideShownTitleKey natural:natural width:l.titleWidth now:now];
-    if(self.wideTitleFade.alpha>0){
-        NSColor *color=[NSColor.whiteColor colorWithAlphaComponent:self.wideTitleFade.alpha];
-        CBModeDrawText(title,CBModeRect(l.titleX,0,l.titleWidth,NSHeight(self.bounds)),CBModeText(color),NO,YES,natural,offset);
+    double labelAlpha=self.resizingTrack?self.wideFraction:1;
+    if(self.wideTitleFade.alpha>0&&labelAlpha>0){
+        NSColor *color=[NSColor.whiteColor colorWithAlphaComponent:self.wideTitleFade.alpha*labelAlpha];
+        CBModeDrawText(title,CBModeRect(l.titleX,0,l.titleWidth*labelAlpha,NSHeight(self.bounds)),CBModeText(color),NO,YES,natural,offset);
     }
     NSRect track=self.modeTrackRect;
     if(NSWidth(track)<8)return;
@@ -411,15 +414,16 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     if(!self.modeMarquees)self.modeMarquees=[NSMutableDictionary dictionary];
     if(!self.modeMarqueeVisible)self.modeMarqueeVisible=[NSMutableSet set];
     [self.modeMarqueeVisible removeAllObjects];self.modeMarqueeAnimating=NO;self.modeWakeAt=0;
-    if(self.displayMode==CB_MODE_WIDE)[self drawWideAt:t duration:d now:now];else [self drawCarouselAt:t duration:d now:now];
+    if(self.renderedMode==CB_MODE_WIDE)[self drawWideAt:t duration:d now:now];else [self drawCarouselAt:t duration:d now:now];
     // Reset a title after it leaves the screen, and bound retained state to
     // visible cards. Both color passes use the exact same sampled offset.
     for(NSArray *key in self.modeMarquees.allKeys)if(![self.modeMarqueeVisible containsObject:key])[self.modeMarquees removeObjectForKey:key];
     NSString *clock=[NSString stringWithFormat:@"%@ / %@",CBModeFormat(t,d),self.modeClockTotal];
     double cw=fmin(w,self.modeClockWidth);
+    if(self.resizingTrack)cw*=self.wideFraction;
     CBModeDrawText(clock,CBModeRect(w-cw,0,cw,h),CBModeClock(),YES,NO,cw,0);
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
-    BOOL animate=self.displayMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
+    BOOL animate=self.renderedMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
     BOOL continuous=advancing||animate||self.dragging||self.carouselTracking||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
     [self updateTimeFadeTimer:continuous];

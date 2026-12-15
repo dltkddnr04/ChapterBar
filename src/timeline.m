@@ -57,17 +57,63 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @implementation Timeline
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
 - (void)setFrameSize:(NSSize)size{
-    if(!NSEqualSizes(size,self.frame.size)&&self.displayMode!=CB_MODE_TIMELINE){
+    if(!NSEqualSizes(size,self.frame.size)&&self.renderedMode!=CB_MODE_TIMELINE){
         if(self.dragging||self.carouselTracking)[self cancelInput];
         self.modeTrackRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     }
     [super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty{} // parent is only the input surface
-- (void)setDisplayMode:(CBDisplayMode)mode {
-    mode=cb_display_mode(mode);if(_displayMode==mode)return;
-    [self cancelInput];[self stopTimeFadeTimer];_displayMode=mode;
+- (void)showMode:(CBDisplayMode)mode {
+    if(self.renderedMode==mode)return;
+    [self stopTimeFadeTimer];self.renderedMode=mode;
     [self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];
     self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+}
+- (void)finishModeTransition {
+    [self.modeTransitionTimer invalidate];self.modeTransitionTimer=nil;
+    self.resizingTrack=NO;self.alphaValue=1;
+    [self showMode:_displayMode];self.needsDisplay=YES;
+}
+- (void)setDisplayMode:(CBDisplayMode)mode {
+    mode=cb_display_mode(mode);if(_displayMode==mode)return;
+    [self cancelInput];_displayMode=mode;
+    [self.modeTransitionTimer invalidate];self.modeTransitionTimer=nil;
+    if(!self.window||[self.state[@"duration"] doubleValue]<=0||
+       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion){
+        [self finishModeTransition];return;
+    }
+    // Keep the requested mode available to the menu while the old view fades.
+    CBDisplayMode source=self.renderedMode;
+    double initialAlpha=self.alphaValue;
+    double startWidth=self.resizingTrack?self.wideFraction:(source==CB_MODE_WIDE?1:0);
+    BOOL resize=mode!=CB_MODE_CAROUSEL&&source!=CB_MODE_CAROUSEL;
+    if(resize){
+        self.resizingTrack=YES;self.wideFraction=startWidth;
+        [self showMode:CB_MODE_WIDE];
+    }
+    double start=CACurrentMediaTime();
+    __weak Timeline *weakSelf=self;
+    self.modeTransitionTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
+        Timeline *view=weakSelf;
+        if(!view||view.modeTransitionTimer!=timer){[timer invalidate];return;}
+        double t=(CACurrentMediaTime()-start)/.24;
+        if(!view.window||t>=1){[view finishModeTransition];return;}
+        if(resize){
+            double eased=t*t*(3-2*t);
+            view.wideFraction=startWidth+((mode==CB_MODE_WIDE?1:0)-startWidth)*eased;
+            view.alphaValue=initialAlpha+(1-initialAlpha)*eased;
+            view.needsDisplay=YES;
+        }else if(source==mode){
+            view.alphaValue=initialAlpha+(1-initialAlpha)*t;
+        }else if(t<.5){
+            view.alphaValue=initialAlpha*(1-2*t);
+        }else{
+            view.resizingTrack=NO;
+            [view showMode:mode];
+            view.alphaValue=2*t-1;
+        }
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.modeTransitionTimer forMode:NSRunLoopCommonModes];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -111,12 +157,13 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    [super viewDidMoveToWindow];[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
+    [self finishModeTransition];
     self.browserScrubBlend=(TBScrubBlend){0};
     self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
     self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
@@ -244,7 +291,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 }
 - (void)drawStatic {
     [[NSColor blackColor] setFill];NSRectFill(self.bounds);
-    if(self.displayMode!=CB_MODE_TIMELINE)return;
+    if(self.renderedMode!=CB_MODE_TIMELINE)return;
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue],x=tb_axis_left(),span=tb_axis_span(w),y=11;
     if(w<8||d<=0)return;
     [self prepareGeometry];
@@ -273,7 +320,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     return tb_clamp(external?externalTime:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
 }
 - (void)drawDynamic {
-    if(self.displayMode!=CB_MODE_TIMELINE){[self drawAlternateMode];return;}
+    if(self.renderedMode!=CB_MODE_TIMELINE){[self drawAlternateMode];return;}
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
     [[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
     static NSDictionary *white,*dim,*clock;static NSParagraphStyle *bottomStyle;static dispatch_once_t once;
