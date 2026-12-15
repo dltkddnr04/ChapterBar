@@ -8,7 +8,8 @@
 @property(nonatomic) CBDisplayMode displayMode;
 @property(nonatomic) CBDisplayMode renderedMode;
 @property(nonatomic) BOOL resizingTrack;
-@property(nonatomic) double wideFraction;
+@property(nonatomic) double wideFraction, resizeProgress, contentFade;
+@property(nonatomic,readonly) double modeLabelAlpha;
 @property(nonatomic,strong) NSTimer *modeTransitionTimer;
 @property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
 @property CBCarouselFill carouselFill;

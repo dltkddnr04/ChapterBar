@@ -69,9 +69,22 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];
     self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
+// Fade labels at the two endpoints. Only the track moves in between.
+- (double)modeLabelAlpha {
+    if(!self.resizingTrack)return 1;
+    double p=self.resizeProgress;
+    return self.renderedMode==CB_MODE_TIMELINE?fmax(0,1-4*p):fmax(0,4*p-3);
+}
+- (void)applyResizeProgress:(double)p {
+    self.resizingTrack=YES;self.resizeProgress=p;
+    double u=tb_clamp((p-.25)*2,0,1);
+    self.wideFraction=u*u*(3-2*u);
+    [self showMode:p<=.25?CB_MODE_TIMELINE:CB_MODE_WIDE];
+    self.needsDisplay=YES;
+}
 - (void)finishModeTransition {
     [self.modeTransitionTimer invalidate];self.modeTransitionTimer=nil;
-    self.resizingTrack=NO;self.alphaValue=1;
+    self.resizingTrack=NO;self.alphaValue=1;self.contentFade=0;
     [self showMode:_displayMode];self.needsDisplay=YES;
 }
 - (void)setDisplayMode:(CBDisplayMode)mode {
@@ -85,30 +98,40 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     // Keep the requested mode available to the menu while the old view fades.
     CBDisplayMode source=self.renderedMode;
     double initialAlpha=self.alphaValue;
-    double startWidth=self.resizingTrack?self.wideFraction:(source==CB_MODE_WIDE?1:0);
+    double initialFade=self.contentFade;
+    BOOL sharedClock=!self.resizingTrack&&source!=CB_MODE_TIMELINE&&mode!=CB_MODE_TIMELINE;
+    double startProgress=self.resizingTrack?self.resizeProgress:(source==CB_MODE_WIDE?1:0);
     BOOL resize=mode!=CB_MODE_CAROUSEL&&source!=CB_MODE_CAROUSEL;
-    if(resize){
-        self.resizingTrack=YES;self.wideFraction=startWidth;
-        [self showMode:CB_MODE_WIDE];
-    }
+    double endProgress=mode==CB_MODE_WIDE?1:0;
+    double duration=resize?fmax(.01,.44*fabs(endProgress-startProgress)):.24;
+    if(resize)[self applyResizeProgress:startProgress];
     double start=CACurrentMediaTime();
     __weak Timeline *weakSelf=self;
     self.modeTransitionTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
         Timeline *view=weakSelf;
         if(!view||view.modeTransitionTimer!=timer){[timer invalidate];return;}
-        double t=(CACurrentMediaTime()-start)/.24;
+        double t=(CACurrentMediaTime()-start)/duration;
         if(!view.window||t>=1){[view finishModeTransition];return;}
         if(resize){
-            double eased=t*t*(3-2*t);
-            view.wideFraction=startWidth+((mode==CB_MODE_WIDE?1:0)-startWidth)*eased;
-            view.alphaValue=initialAlpha+(1-initialAlpha)*eased;
+            [view applyResizeProgress:startProgress+(endProgress-startProgress)*t];
+            view.alphaValue=initialAlpha+(1-initialAlpha)*t;
+            view.contentFade=initialFade*(1-t);
+        }else if(sharedClock){
+            // Leave the common clock outside the fading content group.
+            view.alphaValue=initialAlpha+(1-initialAlpha)*t;
+            if(source==mode)view.contentFade=initialFade*(1-t);
+            else if(t<.5)view.contentFade=initialFade+(1-initialFade)*2*t;
+            else{
+                [view showMode:mode];
+                view.contentFade=2*(1-t);
+            }
             view.needsDisplay=YES;
         }else if(source==mode){
             view.alphaValue=initialAlpha+(1-initialAlpha)*t;
         }else if(t<.5){
             view.alphaValue=initialAlpha*(1-2*t);
         }else{
-            view.resizingTrack=NO;
+            view.resizingTrack=NO;view.contentFade=0;
             [view showMode:mode];
             view.alphaValue=2*t-1;
         }
@@ -424,7 +447,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         BOOL right=_timeFade.side==TB_TIME_RIGHT;
         NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
         NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
-        drawUpperLabel(timeLabel,NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12),timeAttr,_timeFade.alpha);
+        drawUpperLabel(timeLabel,NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12),timeAttr,_timeFade.alpha*self.modeLabelAlpha);
     }
     // Keep title full-width, and temporarily constrain only its position while
     // the clock is still visible. Once alpha is zero, release the constraint.
@@ -433,7 +456,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         // The active label has priority over the time label.
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
-        drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha);
+        drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha*self.modeLabelAlpha);
     }
 }
 
