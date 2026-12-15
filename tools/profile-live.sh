@@ -19,5 +19,5 @@ while (( $(date +%s)-start < seconds )); do
     printf '%s,%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(echo "$row" | awk '{print $1","$2","$3}')" >> "$out/resources.csv"
     sleep 1
 done
-/usr/bin/log show --last "$(( $(date +%s)-start+1 ))s" --style compact --predicate 'process == "ChapterBar" AND (eventMessage CONTAINS "transition " OR eventMessage CONTAINS "Safari bridge" OR eventMessage CONTAINS "fullscreen read disabled" OR eventMessage CONTAINS "cached handler")' > "$out/transition.log" 2>/dev/null || true
+/usr/bin/log show --last "$(( $(date +%s)-start+1 ))s" --style compact --predicate 'process == "ChapterBar" AND (eventMessage CONTAINS "transition " OR eventMessage CONTAINS "Safari bridge" OR eventMessage CONTAINS "fullscreen read disabled" OR eventMessage CONTAINS "cached handler" OR eventMessage CONTAINS "scrub sample" OR eventMessage CONTAINS "scrub trace")' > "$out/transition.log" 2>/dev/null || true
 echo "Profile: $out"

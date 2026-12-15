@@ -45,6 +45,7 @@
 @property(copy) NSString *scrubGesture;
 @property double lastScrubSend;
 @property double received;
+@property TBScrubBlend browserScrubBlend;
 @property BOOL dragging;
 @property double dragTime, originX, inputBeganAt;
 @property TBTouchModel touchModel;

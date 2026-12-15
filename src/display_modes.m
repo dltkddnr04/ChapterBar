@@ -420,7 +420,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     CBModeDrawText(clock,CBModeRect(w-cw,0,cw,h),CBModeClock(),YES,NO,cw,0);
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
     BOOL animate=self.displayMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
-    BOOL continuous=advancing||animate||self.dragging||self.modeMarqueeAnimating;
+    BOOL continuous=advancing||animate||self.dragging||self.carouselTracking||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
     [self updateTimeFadeTimer:continuous];
     BOOL needsWake=!continuous&&self.window&&self.modeWakeAt>now;

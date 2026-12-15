@@ -7,10 +7,10 @@ function eventTarget(obj={}){
   return Object.assign(obj,{addEventListener(k,fn){if(!events.has(k))events.set(k,new Set());events.get(k).add(fn);},removeEventListener(k,fn){events.get(k)?.delete(fn);},emit(k,e={}){for(const fn of [...(events.get(k)||[])])fn({...e,type:k});}});
 }
 function setup(paused=false,ignoreEvents=false){
-  const seeks=[],events=[],timers=new Map();let n=0,held=false,scans=0,now=10000,sliderValue=null,tipValue=null;
+  const seeks=[],events=[],timers=new Map();let n=0,held=false,scans=0,layoutReads=0,now=10000,sliderValue=null,tipValue=null;
   const v={duration:300,currentTime:42,paused,ended:false,playbackRate:1,pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();}};
   const window=eventTarget({PointerEvent:function(){}});
-  let bar={getBoundingClientRect:()=>({left:100,top:50,width:600,height:10,right:700}),contains:x=>x===bar,getAttribute:k=>sliderValue===null?null:({'aria-valuemin':'0','aria-valuemax':'300','aria-valuenow':String(sliderValue)}[k]??null),dispatchEvent(e){
+  let bar={getBoundingClientRect:()=>{layoutReads++;return {left:100,top:50,width:600,height:10,right:700};},contains:x=>x===bar,getAttribute:k=>sliderValue===null?null:({'aria-valuemin':'0','aria-valuemax':'300','aria-valuenow':String(sliderValue)}[k]??null),dispatchEvent(e){
     events.push(e);window.emit(e.type,{...e,target:{closest:()=>bar}});
     if(ignoreEvents)return true;
     if(e.type==='mousedown'){held=true;v.pause();}
@@ -27,7 +27,7 @@ function setup(paused=false,ignoreEvents=false){
   const send=(op,t=0,g='g',bounds=null)=>execute(op,'abc',t,g,bounds);
   const event=(x,extra={})=>({button:0,buttons:1,isPrimary:true,isTrusted:true,pointerId:1,pointerType:'mouse',clientX:x,target:{closest:()=>bar},...extra});
   const claim=vm.runInContext(session,ctx);
-  return {v,get p(){return p;},window,document,location,send,poll,claim,event,seeks,events,timers,scans:()=>scans,setSlider(t){sliderValue=t;},setTip(t){tipValue=t;},advance(ms){now+=ms;},replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
+  return {v,get p(){return p;},window,document,location,send,poll,claim,event,seeks,events,timers,scans:()=>scans,layoutReads:()=>layoutReads,setSlider(t){sliderValue=t;},setTip(t){tipValue=t;},advance(ms){now+=ms;},replacePlayer(){const old=p;bar={...bar,getBoundingClientRect:()=>({left:0,top:50,width:900,height:10,right:900})};p={...old};},expire(){for(const fn of [...timers.values()])fn();}};
 }
 let a=setup();a.poll();
 assert.equal(a.send('scrubPreview',100),'ok');assert.equal(a.v.paused,true);
@@ -194,3 +194,25 @@ console.log('PASS: missing/replaced UI fallback, no preview media writes and no 
   r.poll();assert.equal(r.window.__chapterBarPresentationV1,legacyRevision);
 }
 console.log('PASS: native process generation isolation, abandoned gesture cleanup, listener disposal, migration and bidirectional recovery');
+
+// Whole-second tooltips must not quantize a matching fractional pointer.
+// Disagreeing fine-scrub mappings remain authoritative (earlier fixture).
+a=setup();a.poll();a.window.emit('pointerdown',a.event(280.5));
+a.setTip('1:30');assert.equal(a.poll(true).scrubTime,90.25);
+a.window.emit('pointermove',a.event(281));assert.equal(a.poll(true).scrubTime,90.5);
+a.window.emit('pointermove',a.event(280.5));assert.equal(a.poll(true).scrubTime,90.25);
+a.setSlider(90.75);assert.equal(a.poll(true).scrubTime,90.75);
+let scanCount=a.scans();a.advance(10000);a.poll(false);assert.equal(a.scans(),scanCount);
+a.window.emit('pointercancel',a.event(280.5));a.poll(true);assert.ok(a.scans()>scanCount);
+a=setup();a.poll();scanCount=a.scans();a.send('scrubPreview',90);a.advance(10000);
+a.poll(false);assert.equal(a.scans(),scanCount);
+a.send('scrubEnd',90);a.poll(true);assert.ok(a.scans()>scanCount);
+console.log('PASS: fractional bidirectional scrub and metadata deferral for both input sources');
+
+a=setup();a.poll();a.window.emit('pointerdown',a.event(200));a.poll(true);
+const reads=a.layoutReads();
+for(let x=201;x<=400;x++)a.window.emit('pointermove',a.event(x));
+assert.equal(a.layoutReads(),reads);
+assert.equal(a.poll(true).scrubTime,150);
+assert.equal(a.layoutReads(),reads+1);
+console.log('PASS: coalesced trusted pointer events require one layout sample per read');

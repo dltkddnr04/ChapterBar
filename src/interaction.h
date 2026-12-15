@@ -135,6 +135,31 @@ static inline bool tb_dragged(double origin,double x,bool already){return alread
 #define TB_LONG_PRESS_SECONDS 0.1765
 static inline bool tb_precise_seek(bool dragged,double heldSeconds){return dragged||(isfinite(heldSeconds)&&heldSeconds>=TB_LONG_PRESS_SECONDS);}
 static inline double tb_target(double t,bool precise,const double *starts,unsigned long count){if(precise||!count)return t;for(unsigned long i=count;i>0;i--)if(t>=starts[i-1])return starts[i-1];return starts[0];}
+// A bounded, continuous display-only resampler for trusted browser input.
+// Native direct touch and all media commands bypass this state entirely.
+typedef struct {double from,to,at,duration,lastSample;bool valid;} TBScrubBlend;
+static inline double tb_scrub_blend_value(TBScrubBlend b,double now){
+    if(!b.valid)return 0;
+    double u=b.duration>0?tb_clamp((now-b.at)/b.duration,0,1):1;
+    if(u<=0)return b.from;
+    if(u>=1)return b.to;
+    return b.from+(b.to-b.from)*u;
+}
+static inline bool tb_scrub_blend_active(TBScrubBlend b,double now){
+    return b.valid&&b.from!=b.to&&now<b.at+b.duration;
+}
+static inline void tb_scrub_blend_sample(TBScrubBlend *b,double target,double now){
+    if(!isfinite(target)||!isfinite(now)){*b=(TBScrubBlend){0};return;}
+    if(!b->valid||now<b->lastSample){
+        *b=(TBScrubBlend){.from=target,.to=target,.at=now,.lastSample=now,.valid=true};return;
+    }
+    double interval=now-b->lastSample;b->lastSample=now;
+    if(target==b->to)return; // identical samples must not prolong the movement
+    double rendered=tb_scrub_blend_value(*b,now);
+    *b=(TBScrubBlend){.from=rendered,.to=target,.at=now,
+        .duration=tb_clamp(interval,CB_SCRUB_BLEND_MIN_SECONDS,CB_SCRUB_BLEND_MAX_SECONDS),
+        .lastSample=now,.valid=true};
+}
 // External seeking must freeze extrapolation until Safari reports the new position.
 static inline double tb_display_time(double actual,double duration,double rate,double elapsed,bool paused,bool seeking){
     if(!isfinite(actual)||!isfinite(duration)||duration<=0)return 0;

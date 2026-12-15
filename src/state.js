@@ -42,12 +42,12 @@
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
   // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&browser.version!==6){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
+  if(browser&&browser.version!==7){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={version:6,id:null,player:null,video:null,active:false,time:0,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    browser={version:7,id:null,player:null,video:null,active:false,time:0,pendingX:null,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
     const b=browser;
     const clock=()=>Date.now();
-    const stop=()=>{b.active=false;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
+    const stop=()=>{b.active=false;b.pendingX=null;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
     const current=()=>{
       if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return null;
       const id=new URL(location.href).searchParams.get('v'),player=document.querySelector('#movie_player'),video=document.querySelector('video.html5-main-video');
@@ -59,7 +59,7 @@
     const bind=target=>{
       if(!target){stop();return false;}
       if(b.id!==target.id||b.video!==target.video)stop();
-      if(b.player!==target.player&&b.active)b.bar=null;
+      if(b.player!==target.player&&b.active){b.bar=null;b.pendingX=null;}
       Object.assign(b,target);return true;
     };
     const validBar=bar=>bar&&b.player?.contains(bar);
@@ -75,12 +75,16 @@
       }
       return null;
     };
-    const sample=e=>{
-      if(!validBar(b.bar))b.bar=barAt(e)||b.player?.querySelector?.('.ytp-progress-bar');
-      if(!validBar(b.bar))return false;
+    const sampleX=x=>{
+      if(!validBar(b.bar)||!Number.isFinite(x))return false;
       const r=b.bar.getBoundingClientRect?.();
-      if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0||!Number.isFinite(e.clientX))return false;
-      b.time=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*b.video.duration;return true;
+      if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.width)||r.width<=0)return false;
+      b.time=Math.max(0,Math.min(1,(x-r.left)/r.width))*b.video.duration;return true;
+    };
+    const sample=e=>{
+      b.pendingX=null;
+      if(!validBar(b.bar))b.bar=barAt(e)||b.player?.querySelector?.('.ytp-progress-bar');
+      return sampleX(e.clientX);
     };
     // The pointer's x-coordinate is only a fallback: chapter gaps and
     // YouTube fine-scrubbing can use a different mapping from the visible bar.
@@ -103,11 +107,25 @@
       return t>=0&&t<=b.video.duration+.5?Math.min(t,b.video.duration):null;
     };
     const preview=()=>{
+      // Coalesce high-rate trusted pointer events. Read the bar geometry
+      // once per preview sample rather than forcing layout on each move.
+      if(b.pendingX!==null){sampleX(b.pendingX);b.pendingX=null;}
       const actual=b.video.currentTime,value=slider(),tip=tooltip();
-      // Prefer YouTube's own preview clock. An ARIA slider still reporting the
-      // pre-drag position is not evidence of a new scrub target.
-      if(tip!==null)return {time:tip,source:'preview-clock'};
-      if(value!==null&&(b.initialSlider===null||Math.abs(value-b.initialSlider)>.01||Math.abs(value-b.time)<=1))return {time:value,source:'player-slider'};
+      // Preserve YouTube's semantic preview when its mapping differs from
+      // pointer geometry (fine scrub/chapter gaps). When the whole-second
+      // clock agrees with a precise coordinate, retain the fractional value.
+      const sliderValid=value!==null&&(b.initialSlider===null||Math.abs(value-b.initialSlider)>.01||Math.abs(value-b.time)<=1);
+      if(tip!==null){
+        if(sliderValid&&!Number.isInteger(value)&&Math.abs(value-tip)<1&&Math.abs(value-b.time)>.01)
+          return {time:value,source:'player-slider'};
+        if(Math.abs(b.time-tip)<1&&(!sliderValid||Math.abs(value-b.time)<1))
+          return {time:b.time,source:'preview-clock'};
+        return {time:tip,source:'preview-clock'};
+      }
+      if(sliderValid){
+        if(Number.isInteger(value)&&Math.abs(b.time-value)<1)return {time:b.time,source:'player-slider'};
+        return {time:value,source:'player-slider'};
+      }
       if(Number.isFinite(actual)&&(b.video.seeking||Math.abs(actual-b.initialMedia)>.5))return {time:actual,source:'media-clock'};
       return {time:b.time,source:'pointer-fallback'};
     };
@@ -128,7 +146,9 @@
       if(b.active){
         if(!matches(e))return;
         if(e.buttons===0&&e.pointerType!=='touch'){stop();return;}
-        sample(e);return;
+        if(validBar(b.bar)&&Number.isFinite(e.clientX))b.pendingX=e.clientX;
+        else sample(e);
+        return;
       }
       // A fullscreen transition can swallow the first down. Recover only from
       // a held primary button and positive progress-bar/scrubbing evidence.
@@ -173,7 +193,7 @@
       }
       return {scrubbing:false,scrubSettling:false,scrubTime:null,scrubSource:'media-clock'};
     };
-    const fullscreen=()=>{b.fullscreenAt=clock();bind(current());if(b.active)b.bar=null;};
+    const fullscreen=()=>{b.fullscreenAt=clock();bind(current());if(b.active){b.bar=null;b.pendingX=null;}};
     // Blur can interrupt the down/up sequence during fullscreen transition.
     // Clear ownership and let the next held move recover it.
     const blur=()=>{stop();};
@@ -199,7 +219,14 @@
   // at least every two seconds of active polling. A missing graph must not
   // become a permanent negative cache. Do not run synthetic hover events.
   const heatNow=Date.now(),heatAge=heatNow-(window.__chapterBarHeatCheckedAt??-Infinity);
-  if(fast&&snapshot?.id===id&&snapshot.duration===v.duration&&heatAge>=0&&heatAge<2000){
+  // An ongoing gesture must not trigger SVG rasterization or chapter scans.
+  // A missing/mismatched snapshot still requires the verified full path.
+  // Native previews are synthetic gestures and are not browser-owned scrubs.
+  const nativeGesture=window.__chapterBarNativeScrubV1;
+  const deferMetadata=position.scrubbing||position.scrubSettling||
+    (nativeGesture?.id===id&&nativeGesture.video===v&&nativeGesture.player===p);
+  if(snapshot?.id===id&&snapshot.duration===v.duration&&
+      (deferMetadata||(fast&&heatAge>=0&&heatAge<2000))){
     const diagnostic=snapshot.diagnostics||{};
     const chapters=snapshot.chapters||[];let index=chapters.length?0:null;
     if(index!==null){

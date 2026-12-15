@@ -176,7 +176,7 @@ static id CBDecodeReply(NSString *text){
     BOOL interactive=browserScrub||[self.timeline.state[@"seeking"] boolValue]||self.timeline.pendingSeek||self.timeline.dragging;
     if(self.timeline.dragging&&self.timeline.moved&&pollNow-self.lastPreviewAt<.45)return;
     if(pollNow-self.lastPollAt<tb_transition_poll_interval(self.timeline.state!=nil,self.targetUncertain,interactive,[self.timeline.state[@"paused"] boolValue],transitioning))return;
-    BOOL fast=self.timeline.state&&!self.targetUncertain&&pollNow-self.lastFullPollAt<(interactive?2.0:1.0);
+    BOOL fast=self.timeline.state&&!self.targetUncertain&&(interactive||pollNow-self.lastFullPollAt<1.0);
     NSString *routeDocument=self.timeline.state&&!self.targetUncertain?self.timeline.state[@"documentToken"]:nil;
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
     self.lastPollAt=pollNow;if(!fast)self.lastFullPollAt=pollNow;
@@ -270,6 +270,9 @@ static id CBDecodeReply(NSString *text){
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
     if(self.invalidatingPresentation)return;
+    // A busy preview is superseded by the latest local coordinate, not
+    // queued. Avoid repeated native context checks on every touch event.
+    if([op isEqual:@"scrubPreview"]&&(self.busy||[self.timeline.state[@"scrubbing"] boolValue]))return;
     [self expireDeferredInput];
     TBSessionPhase phase=[self sessionPhase];
     if(!tb_session_can_send(phase)){
@@ -326,7 +329,9 @@ static id CBDecodeReply(NSString *text){
     NSData *meta=[NSJSONSerialization dataWithJSONObject:@[known,documentToken,self.timeline.state[@"presentationRevision"]?:@0,self.timeline.state[@"metadataToken"]?:@"",@(routeFullscreen)] options:0 error:nil];
     NSString *params=[[NSString alloc] initWithData:meta encoding:NSUTF8StringEncoding];if(!params)return;
     if(toggle){self.playbackRequest=gesture;self.playbackDelivered=NO;self.playbackDeadline=CACurrentMediaTime()+5;}
-    BOOL full=CACurrentMediaTime()-self.lastFullPollAt>=2.0;
+    // Preview and release prioritize the gesture; the next ordinary poll
+    // refreshes overdue metadata once the gesture has finished.
+    BOOL full=!(preview||ending||cancel)&&CACurrentMediaTime()-self.lastFullPollAt>=2.0;
     // Keep steady-state messages short, just as in the measured F4 path.
     NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV3(window.__chapterBarCommandV3,window.__chapterBarStateReaderV5,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
     NSString *direct=[NSString stringWithFormat:@"(()=>{if(window.__chapterBarOwner!=='%@'||window.__chapterBarProtocol!==11||typeof window.__chapterBarCommandV3!=='function'||typeof window.__chapterBarCombinedV3!=='function')return '%@';return (%@);})()",self.bridgeOwner,cbRouteMiss,invoke];

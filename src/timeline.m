@@ -117,6 +117,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
+    self.browserScrubBlend=(TBScrubBlend){0};
     self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
     self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
@@ -150,7 +151,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     if(browserActive){
         if(self.dragging||self.carouselTracking)NSLog(@"input cancel: trusted browser scrub");
-        [self cancelInput];[self clearPending];
+        if(![oldState[@"scrubbing"] boolValue]||contact||self.scrubGesture)[self cancelInput];
+        if(self.pendingSeek)[self clearPending];
     }else if([obj[@"scrubSettling"] boolValue]&&(self.dragging||self.carouselTracking||self.pendingSeek)){
         // Old browser release settling cannot take ownership of a newer
         // local contact or its committed seek.
@@ -161,6 +163,20 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         else if(now>self.pendingDeadline){os_log(OS_LOG_DEFAULT,"seek confirmation expired target=%.3f actual=%.3f seeking=%d phase=%d",self.pendingTime,[obj[@"time"] doubleValue],[obj[@"seeking"] boolValue],(int)self.seekState);[self finishSeek:CB_SEEK_TIMEOUT];}
         else if(self.seekState==CB_SEEK_DELIVERED&&![obj[@"seeking"] boolValue]&&tb_seek_confirmed([obj[@"time"] doubleValue],self.pendingTime,now-self.pendingSince,[obj[@"rate"] doubleValue],[obj[@"paused"] boolValue])){NSLog(@"seek confirmed");[self finishSeek:CB_SEEK_CONFIRMED];}
     }
+    // Resample only while the genuine browser gesture is held. A release,
+    // cancel, revision or document change immediately returns to authoritative
+    // settling/media time; the visual filter never feeds a command.
+    if(browserActive){
+        TBScrubBlend blend=self.browserScrubBlend;
+        if(!same||durationChanged||![oldState[@"presentationRevision"] isEqual:obj[@"presentationRevision"]])
+            blend=(TBScrubBlend){0};
+        double previous=blend.lastSample;
+        BOOL hadSample=blend.valid;
+        tb_scrub_blend_sample(&blend,[obj[@"scrubTime"] doubleValue],now);
+        self.browserScrubBlend=blend;
+        if(hadSample&&[NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])
+            os_log(OS_LOG_DEFAULT,"scrub sample interval=%.1fms blend=%.1fms target=%.3f",1000*(now-previous),1000*blend.duration,blend.to);
+    }else self.browserScrubBlend=(TBScrubBlend){0};
     NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";
     NSString *encoded=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:nil;
     // Decode off the presentation critical path. Only a matching document,
@@ -252,7 +268,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     BOOL external=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
     BOOL paused=[self.state[@"paused"] boolValue],seeking=[self.state[@"seeking"] boolValue]||external||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
     double elapsed=now-self.received;if(self.state[@"advancing"])elapsed=fmin(elapsed,.25);
-    return tb_clamp(external?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
+    TBScrubBlend blend=self.browserScrubBlend;
+    double externalTime=[self.state[@"scrubbing"] boolValue]&&blend.valid?tb_scrub_blend_value(blend,now):[self.state[@"scrubTime"] isKindOfClass:NSNumber.class]?[self.state[@"scrubTime"] doubleValue]:0;
+    return tb_clamp(external?externalTime:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
 }
 - (void)drawDynamic {
     if(self.displayMode!=CB_MODE_TIMELINE){[self drawAlternateMode];return;}
@@ -264,10 +282,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
     BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
     BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
-    double elapsed=CACurrentMediaTime()-self.received;
-    // A delayed or missing live update must not extrapolate far ahead of the media clock.
-    if(self.state[@"advancing"])elapsed=fmin(elapsed,.25);
-    double time=externalScrub?[self.state[@"scrubTime"] doubleValue]:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking);time=tb_clamp(time,0,d);
+    double time=[self displayTimeAt:CACurrentMediaTime()];
     CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
     // The time label shares the upper overlay row, not timeline width.
     uint64_t totalSeconds=cb_clock_seconds(d);
@@ -355,7 +370,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         if(!tb_time_side_fits(nextOverlay,_timeFade.side,x,span,timeWidth,6))desired=TB_TIME_HIDDEN;
     }
     BOOL animating=tb_time_fade_step(&_timeFade,desired,frameNow);
-    [self updateTimeFadeTimer:animating||warmup||chapterAnimating||self.dragging||(!paused&&!seeking&&rate!=0&&time<d)];
+    [self updateTimeFadeTimer:animating||warmup||chapterAnimating||self.dragging||tb_scrub_blend_active(self.browserScrubBlend,frameNow)||(!paused&&!seeking&&rate!=0&&time<d)];
     // Never discard nonzero clock alpha because its previous side collides.
     // Draw that side until the fade state reaches zero, then change sides.
     if(tb_time_should_draw(_timeFade)){
