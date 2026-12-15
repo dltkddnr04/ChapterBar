@@ -15,6 +15,10 @@ int main(void){
     assert(cb_auto_update_can_approve(true,false));
     assert(!cb_auto_update_can_approve(false,false)); // discovery found a target
     assert(!cb_auto_update_can_approve(false,true));
+    for(unsigned mask=0;mask<32;mask++){
+        bool safe=mask&1,polling=mask&2,fresh=mask&4,same=mask&8,deadline=mask&16;
+        assert(cb_auto_update_proof_valid(safe,polling,fresh,same,deadline)==(mask==29));
+    }
     double since=-1;
     assert(!cb_auto_update_idle(&since,100,true)&&since==100);
     assert(!cb_auto_update_idle(&since,114,true));

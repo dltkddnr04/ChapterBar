@@ -3,16 +3,15 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
 #import "time_format.h"
-static NSImage *CBDecodeHeat(NSString *encoded){
-    if(!encoded.length||encoded.length>2*1024*1024)return nil;
-    NSData *data=[[NSData alloc] initWithBase64EncodedString:encoded options:0];if(!data)return nil;
-    CGImageSourceRef source=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);if(!source)return nil;
+static CGImageRef CBDecodeHeat(NSString *encoded){
+    if(!encoded.length||encoded.length>2*1024*1024)return NULL;
+    NSData *data=[[NSData alloc] initWithBase64EncodedString:encoded options:0];if(!data)return NULL;
+    CGImageSourceRef source=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);if(!source)return NULL;
     NSDictionary *props=CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL));
     NSUInteger w=[props[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedIntegerValue],h=[props[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedIntegerValue];
-    NSImage *image=nil;
+    CGImageRef image=NULL;
     if(CGImageSourceGetType(source)&&CFEqual(CGImageSourceGetType(source),CFSTR("public.png"))&&CGImageSourceGetCount(source)==1&&w>0&&w<=2400&&h>0&&h<=100){
-        CGImageRef raster=CGImageSourceCreateImageAtIndex(source,0,NULL);
-        if(raster){image=[[NSImage alloc] initWithCGImage:raster size:NSMakeSize(w,h)];CGImageRelease(raster);}
+        image=CGImageSourceCreateImageAtIndex(source,0,(__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES});
     }
     CFRelease(source);return image;
 }
@@ -50,6 +49,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) NSString *clockTotalLabel;
 @property CGFloat clockReservedWidth;
 @property(strong) NSCache<NSString *,NSNumber *> *titleWidths;
+@property(strong) NSOperationQueue *heatDecodeQueue;
+@property(copy) NSString *heatDecodeToken;
+@property NSUInteger heatDecodeGeneration;
+@property double heatDecodeRetryAt;
 @end
 @implementation Timeline
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
@@ -113,6 +116,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
+    self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
+    self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
     self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];
@@ -157,10 +162,43 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     NSString *token=[obj[@"heatToken"] isKindOfClass:NSString.class]?obj[@"heatToken"]:@"";
     NSString *encoded=[obj[@"heatImage"] isKindOfClass:NSString.class]?obj[@"heatImage"]:nil;
-    // An omitted image is valid only for the exact raster already decoded here.
+    // Decode off the presentation critical path. Only a matching document,
+    // video and raster token may commit its result.
     if(!token.length||![token isEqualToString:self.heatImageKey]||!self.heatImage){
-        self.heatImage=CBDecodeHeat(encoded);
-        self.heatImageKey=self.heatImage&&token.length?token:nil;
+        self.heatImage=nil;self.heatImageKey=nil;
+        if((self.heatDecodeToken||token.length)&&![token isEqualToString:self.heatDecodeToken]){
+            self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
+            self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
+        }
+        if(token.length&&encoded.length&&(!self.heatDecodeToken||
+            (self.heatDecodeRetryAt>0&&now>=self.heatDecodeRetryAt))){
+            if(!self.heatDecodeQueue){
+                self.heatDecodeQueue=[NSOperationQueue new];
+                self.heatDecodeQueue.maxConcurrentOperationCount=1;
+                self.heatDecodeQueue.qualityOfService=NSQualityOfServiceUtility;
+            }
+            [self.heatDecodeQueue cancelAllOperations];
+            NSUInteger generation=++self.heatDecodeGeneration;
+            self.heatDecodeToken=token;self.heatDecodeRetryAt=0;
+            NSString *document=[obj[@"documentToken"] copy],*video=[obj[@"id"] copy];
+            __weak Timeline *weakSelf=self;
+            [self.heatDecodeQueue addOperationWithBlock:^{@autoreleasepool{
+                CGImageRef raster=CBDecodeHeat(encoded);
+                dispatch_async(dispatch_get_main_queue(),^{
+                    Timeline *view=weakSelf;
+                    if(view&&generation==view.heatDecodeGeneration&&
+                        [view.state[@"documentToken"] isEqual:document]&&[view.state[@"id"] isEqual:video]&&
+                        [view.state[@"heatToken"] isEqual:token]){
+                        if(raster){
+                            view.heatImage=[[NSImage alloc] initWithCGImage:raster size:NSMakeSize(CGImageGetWidth(raster),CGImageGetHeight(raster))];
+                            view.heatImageKey=token;
+                            view.staticView.needsDisplay=YES;view.needsDisplay=YES;
+                        }else view.heatDecodeRetryAt=CACurrentMediaTime()+2;
+                    }
+                    if(raster)CGImageRelease(raster);
+                });
+            }}];
+        }
     }
     NSString *oldSource=self.state[@"scrubSource"],*newSource=obj[@"scrubSource"];
     if(([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue])&&![oldSource isEqual:newSource]&&[NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"scrub source=%@ preview=%@ actual=%@",newSource,obj[@"scrubTime"],obj[@"time"]);

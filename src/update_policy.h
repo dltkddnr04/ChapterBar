@@ -17,6 +17,10 @@ static inline bool cb_auto_update_safe(bool enabled,bool presented,bool attached
 static inline bool cb_auto_update_can_approve(bool safe,bool polling){
     return safe&&!polling;
 }
+static inline bool cb_auto_update_proof_valid(bool safe,bool polling,bool freshIdle,bool sameGeneration,bool deadlineValid){
+    return cb_auto_update_can_approve(safe,polling)&&freshIdle&&sameGeneration&&deadlineValid;
+}
+#define CB_AUTO_UPDATE_METADATA_RETRY_SECONDS 60.0
 static inline bool cb_auto_update_idle(double *since,double now,bool safe){
     if(!safe||!isfinite(now)){*since=-1;return false;}
     if(!isfinite(*since)||*since<0||now<*since){*since=now;return false;}

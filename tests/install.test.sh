@@ -45,3 +45,11 @@ if [[ $(uname -s) == Darwin ]]; then
     # The earlier shell mock shadows this function; invoke the real command.
     [[ "$(/usr/bin/osascript -l JavaScript -e "$(release_selector_source)" "$tmp/api.json")" == '1 0.3.27 ready' ]]
 fi
+
+install_version_allowed 0.3.30 0.3.30
+install_version_allowed 0.3.30 0.3.31
+install_version_allowed 0.9.99 0.10.0
+if install_version_allowed 0.3.30 0.3.29; then exit 1; fi
+if install_version_allowed 0.10.0 0.9.99; then exit 1; fi
+if install_version_allowed 0.3.30 '0.3.031'; then exit 1; fi
+echo 'PASS: same-version repair and monotonic installer version policy'

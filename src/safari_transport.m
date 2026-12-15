@@ -59,6 +59,58 @@ TBSafariContext CBCurrentSafariContext(void){
     BOOL finder=[front isEqualToString:@"com.apple.finder"];
     return tb_safari_context(safari,finder,finder&&CBOnscreenSafariFullscreen());
 }
+// This proof is used only immediately before unattended replacement.
+// A visible watch page is conservatively busy, even during ads/loading.
+// Any transport error or ambiguous window list fails closed.
+BOOL CBVerifySafariIdle(TBSafariContext expected){
+    TBSafariContext now=CBCurrentSafariContext();
+    if(now!=expected)return NO;
+    if(now==TB_SAFARI_NONE)return CBCurrentSafariContext()==expected;
+    NSString *idleGuard=@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||document.hidden===true||document.visibilityState!=='visible')return 'idle';return 'busy';})()";
+    NSString *fullscreenIdle=[NSString stringWithFormat:@"(()=>{if(!%@)return 'idle';return (%@);})()",fullscreenPredicate,idleGuard];
+    // Safari may display a fullscreen Space distinct from its selected tab.
+    // Inspect every watch candidate without installing or running page code.
+    NSString *script=[NSString stringWithFormat:
+        @"tell application \"Safari\"\n"
+         "with timeout of 2 seconds\n"
+         "set deadline to (current date) + 2\n"
+         "if (count of windows) is 0 then return \"idle\"\n"
+         "set ordinaryAllowed to %@\n"
+         "set selectedURL to missing value\n"
+         "if ordinaryAllowed then\n"
+         "set selectedURL to URL of current tab of front window\n"
+         "if selectedURL is not missing value then\n"
+         "if selectedURL starts with \"https://www.youtube.com/watch\" then\n"
+         "if (do JavaScript %@ in current tab of front window) is not \"idle\" then return \"busy\"\n"
+         "end if\n"
+         "end if\n"
+         "end if\n"
+         "set winIDs to id of every window\n"
+         "repeat with widRef in winIDs\n"
+         "if (current date) > deadline then return \"uncertain\"\n"
+         "set wid to contents of widRef\n"
+         "set tabURLs to URL of every tab of window id wid\n"
+         "repeat with ti from 1 to count of tabURLs\n"
+         "if (current date) > deadline then return \"uncertain\"\n"
+         "set u to item ti of tabURLs\n"
+         "if u is not missing value then\n"
+         "if u starts with \"https://www.youtube.com/watch\" then\n"
+         "if (do JavaScript %@ in tab ti of window id wid) is not \"idle\" then return \"busy\"\n"
+         "end if\n"
+         "end if\n"
+         "end repeat\n"
+         "end repeat\n"
+         "if (current date) > deadline then return \"uncertain\"\n"
+         "if ordinaryAllowed then\n"
+         "if URL of current tab of front window is not selectedURL then return \"uncertain\"\n"
+         "end if\n"
+         "return \"idle\"\n"
+         "end timeout\n"
+         "end tell",now==TB_SAFARI_FOREGROUND?@"true":@"false",quote(idleGuard),quote(fullscreenIdle)];
+    NSDictionary *err=nil;
+    NSAppleEventDescriptor *reply=[[[NSAppleScript alloc] initWithSource:script] executeAndReturnError:&err];
+    return !err&&[reply.stringValue isEqualToString:@"idle"]&&CBCurrentSafariContext()==expected;
+}
 static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expectedDocument,BOOL allowUnfocused){
     NSString *prefix=[NSString stringWithFormat:@"(()=>{const fs=%@;const focused=document.hasFocus()&&document.visibilityState==='visible';if((document.hidden===true||document.visibilityState!=='visible')||fs!==%@||(fs&&!focused&&!%@))return '';",fullscreenPredicate,requireFullscreen?@"true":@"false",allowUnfocused?@"true":@"false"];
     if(expectedDocument){
@@ -94,7 +146,7 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     // Do not replay ambiguous errors; only the explicit pre-execution miss
     // sentinel can trigger the legacy route discovery.
     if(!fullscreen){
-        NSString *error=nil,*result=CBRaw(guard,&error,expectedDocument?3.0:2.0);
+        NSString *error=nil,*result=CBRaw(guard,&error,expectedDocument?3.0:1.0);
         if(failed)*failed=error!=nil||result==nil;
         if(error)NSLog(@"Safari raw bridge: %@",error);
         return result;
@@ -133,7 +185,7 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
             if(failed)*failed=directFailed;return result;
         }
         cbFullscreenWindow=0;cbFullscreenTab=0;cbFullscreenUnfocused=NO;
-        if(directFailed&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
+        if(directFailed&&NSProcessInfo.processInfo.systemUptime-started>=.9){if(failed)*failed=YES;return nil;}
     }
     NSString *js=bootstrap();
     if(!js.length){if(failed)*failed=YES;return nil;}
@@ -143,7 +195,7 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
     NSString *ordinaryCandidate=nil;
     if(!expectedDocument&&!fullscreenOnly){
         NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||(document.hidden===true||document.visibilityState!=='visible')||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil,NO)];
-        NSString *error=nil,*result=CBRaw(ordinary,&error,2.0);
+        NSString *error=nil,*result=CBRaw(ordinary,&error,1.0);
         if(!error&&result.length&&![result isEqualToString:cbRouteMiss]){
             NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id payload=data.length<=4*1024*1024?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
             if([payload isKindOfClass:NSDictionary.class]&&[payload[@"active"] isEqual:@YES]){
@@ -157,7 +209,7 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
         // No selected video: scan for a visible fullscreen tab at most once
         // per second while no previous target is cached. Ordinary tab probes
         // remain responsive at the normal discovery cadence.
-        if(error&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
+        if(error&&NSProcessInfo.processInfo.systemUptime-started>=.9){if(failed)*failed=YES;return nil;}
         if(!routeDocument.length&&!error){
             double now=NSProcessInfo.processInfo.systemUptime;
             if(now-cbLastEmptyDiscovery<tb_fullscreen_scan_interval(NO,nativeFullscreen,transitioning)){if(failed)*failed=NO;return nativeFullscreen?@"":(ordinaryCandidate?:@"");}

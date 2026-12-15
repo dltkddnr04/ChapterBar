@@ -22,29 +22,12 @@ check_app(){
     [[ "$(bundle_version "$1")" == "$2" ]] &&
     codesign --verify --deep --strict "$1"
 }
-# Preserve a real signing identity when one exists.
-signed_team(){
-    local details team
-    details=$(codesign -dv --verbose=4 "$1" 2>&1) || return 1
-    team=$(printf '%s\n' "$details" | sed -n 's/^TeamIdentifier=//p')
-    if [[ "$team" =~ ^[A-Z0-9]{10}$ ]]; then printf '%s\n' "$team"
-    elif [[ "$team" == 'not set' ]] && printf '%s\n' "$details" | grep -q '^Signature=adhoc$'; then printf '%s\n' adhoc
-    else return 1; fi
-}
-verify_publisher(){
-    local team next_team
-    team=$(signed_team "$1") || return 1
-    if [[ "$team" == adhoc ]]; then return 0; fi
-    next_team=$(signed_team "$2") || return 1
-    [[ "$team" == "$next_team" ]] &&
-    codesign --verify --deep --strict -R "anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$2"
-}
 installed_path(){
     [[ "$1" == /Applications/ChapterBar.app || "$1" == "$HOME/Applications/ChapterBar.app" ]] &&
     [[ -d "$1" && ! -L "$1" && -w "$(dirname "$1")" ]]
 }
 download(){
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 15 --max-time 180 "$@"
+    curl --disable --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 15 --max-time 180 "$@"
 }
 check_latest(){
     local current="${1:-}" v
@@ -139,7 +122,7 @@ apply_update(){
     local app="$1" current="$2" target="$3" parent="$4" mode="${5:-legacy}"
     [[ "$mode" == quiet || "$mode" == interactive || "$mode" == legacy ]] || die "Invalid update launch mode."
     launch_app(){
-        if [[ "$mode" == quiet ]]; then open -g "$@"; else open "$@"; fi
+        if [[ "$apply_mode" == quiet ]]; then open -g "$@"; else open "$@"; fi
     }
     [[ "$parent" =~ ^[1-9][0-9]*$ ]] || die "Invalid parent process."
     installed_path "$app" || die "Invalid installed app path."

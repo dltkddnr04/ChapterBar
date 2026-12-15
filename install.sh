@@ -99,6 +99,28 @@ latest_release_version() (
     return 1
 )
 
+# Preserve a real signing identity when one exists.
+signed_team(){
+    local details team
+    details=$(codesign -dv --verbose=4 "$1" 2>&1) || return 1
+    team=$(printf '%s\n' "$details" | sed -n 's/^TeamIdentifier=//p')
+    if [[ "$team" =~ ^[A-Z0-9]{10}$ ]]; then printf '%s\n' "$team"
+    elif [[ "$team" == 'not set' ]] && printf '%s\n' "$details" | grep -q '^Signature=adhoc$'; then printf '%s\n' adhoc
+    else return 1; fi
+}
+verify_publisher(){
+    local team next_team
+    team=$(signed_team "$1") || return 1
+    if [[ "$team" == adhoc ]]; then return 0; fi
+    next_team=$(signed_team "$2") || return 1
+    [[ "$team" == "$next_team" ]] &&
+    codesign --verify --deep --strict -R "anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$2"
+}
+# A reinstall may repair the same version, but must not silently downgrade.
+install_version_allowed(){
+    release_version_valid "$1" && release_version_valid "$2" &&
+        { [[ "$1" == "$2" ]] || release_version_newer "$2" "$1"; }
+}
 verify_archive(){
     local expected actual
     expected=$(awk -v asset="$asset" 'NF==2 && $2==asset && length($1)==64 && $1 ~ /^[a-fA-F0-9]+$/ {n++; h=tolower($1)} END {if(n!=1)exit 1; print h}' "$2") || return 1
@@ -246,8 +268,8 @@ main(){
     tag="v$version"
     say "ChapterBar $tag"
     say "다운로드 중…"
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 180 -o "$work/$asset" "$repo/releases/download/$tag/$asset"
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o "$work/SHA256SUMS.txt" "$repo/releases/download/$tag/SHA256SUMS.txt"
+    curl --disable --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 180 -o "$work/$asset" "$repo/releases/download/$tag/$asset"
+    curl --disable --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o "$work/SHA256SUMS.txt" "$repo/releases/download/$tag/SHA256SUMS.txt"
     verify_archive "$work/$asset" "$work/SHA256SUMS.txt" || die "SHA-256 mismatch. Nothing installed."
     mkdir "$work/unpacked"
     ditto -x -k "$work/$asset" "$work/unpacked"
@@ -283,9 +305,24 @@ main(){
             xattr -dr com.apple.quarantine "$stage/ChapterBar.app" || die "Could not remove quarantine."
         fi
     fi
+    # Validate version and publisher before executing any downloaded helper.
+    if [[ -e "$app" ]]; then
+        old_version=$(recovery_bundle_version "$app") || die "Installed bundle failed verification."
+        install_version_allowed "$old_version" "$version" || die "Refusing to downgrade installed v$old_version to v$version."
+        verify_publisher "$app" "$backup" || die "Publisher verification failed."
+    fi
     swap_helper="$work/unpacked/ChapterBar.app/Contents/MacOS/ChapterBarSwap"
+    if [[ -x "$app/Contents/MacOS/ChapterBarSwap" ]]; then
+        cp "$app/Contents/MacOS/ChapterBarSwap" "$work/ChapterBarSwap"
+        swap_helper="$work/ChapterBarSwap"
+    fi
     [[ -x "$swap_helper" ]] || die "Atomic installation helper missing."
     take_mutation_lock "$swap_helper" "$dest" "$stage/lock-ready"
+    if [[ -e "$app" ]]; then
+        old_version=$(recovery_bundle_version "$app") || die "Installed bundle failed verification."
+        install_version_allowed "$old_version" "$version" || die "Refusing to downgrade installed v$old_version to v$version."
+        verify_publisher "$app" "$backup" || die "Publisher verification failed."
+    fi
     say "설치 중…"
     # Stop only ChapterBar processes belonging to this user.
     if pgrep -u "$(id -u)" -x ChapterBar >/dev/null; then
@@ -302,6 +339,8 @@ main(){
     if [[ -e "$app" ]]; then
         [[ -d "$app" && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" == local.touchbarchapters.app ]] || die "Destination changed during installation."
         old_version=$(recovery_bundle_version "$app") || die "Installed bundle failed verification."
+        install_version_allowed "$old_version" "$version" || die "Refusing to downgrade installed v$old_version to v$version."
+        verify_publisher "$app" "$backup" || die "Publisher verification failed."
         if [[ "$old_version" != "$version" ]]; then printf '%s\n%s\n' "$old_version" "$version" > "$stage/transaction"; fi
         swap_attempted=1
         "$swap_helper" "$app" "$backup" || die "Atomic replacement failed; installed app unchanged."

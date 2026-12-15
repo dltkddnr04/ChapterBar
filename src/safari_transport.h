@@ -10,5 +10,7 @@ typedef NSString * (^CBBootstrap)(void);
 NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS);
 // Safari queue only. Reset timestamps, never skip target validation.
 void CBResetSafariDiscoveryThrottle(void);
+// Strict read-only absence proof for update handoff, never a cached route.
+BOOL CBVerifySafariIdle(TBSafariContext expected);
 NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS,BOOL transitioning);
 #endif

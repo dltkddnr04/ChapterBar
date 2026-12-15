@@ -12,12 +12,34 @@ static id CBDecodeReply(NSString *text){
 @implementation Delegate (Session)
 - (void)invalidatePresentation {
     BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
+    self.invalidatingPresentation=YES;
     self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.deferredOp=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.playbackRequest=nil;
     // Cancel input without dispatching a command to a departing document.
     self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);[self.timeline clearState];self.lastStateKey=nil;
     if(hadTarget)[self dismissModal];
     self.targetState=cb_target_transition(self.targetState,CB_TARGET_INVALIDATE);self.targetUncertainSince=0;
+    self.deferredOp=nil;self.pendingCommand=nil;self.invalidatingPresentation=NO;
     [self updatePlaybackButton];
+}
+- (void)expireDeferredInput {
+    if(self.deferredOp&&(CACurrentMediaTime()>self.deferredDeadline||
+       self.deferredPresentation!=self.presentationEpoch||
+       ![self.deferredDocument isEqual:self.timeline.state[@"documentToken"]]||
+       ![self.deferredVideo isEqual:self.timeline.state[@"id"]]))self.deferredOp=nil;
+}
+- (void)verifyIdleForUpdate:(void (^)(BOOL))completion {
+    if(!self.enabled){completion(YES);return;}
+    NSUInteger activity=self.activityEpoch,presentation=self.presentationEpoch,command=self.commandEpoch;
+    TBSafariContext before=CBCurrentSafariContext();
+    if(tb_transition_active(CACurrentMediaTime(),self.transitionUntil)){completion(NO);return;}
+    dispatch_async(self.queue,^{@autoreleasepool{
+        BOOL idle=CBVerifySafariIdle(before);
+        dispatch_async(dispatch_get_main_queue(),^{
+            completion(idle&&activity==self.activityEpoch&&presentation==self.presentationEpoch&&
+                command==self.commandEpoch&&before==CBCurrentSafariContext()&&
+                !tb_transition_active(CACurrentMediaTime(),self.transitionUntil));
+        });
+    }});
 }
 - (void)beginPresentationTransition:(NSString *)reason settle:(double)settle {
     double now=CACurrentMediaTime();
@@ -36,6 +58,7 @@ static id CBDecodeReply(NSString *text){
 }
 - (void)activeSpaceChanged:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(),^{
+        self.activityEpoch++;
         if(!self.enabled||self.setupWizard.isRunning)return;
         NSLog(@"Safari Space changed: invalidate presentation and target");
         BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
@@ -90,6 +113,7 @@ static id CBDecodeReply(NSString *text){
     NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
     BOOL safariActivated=[activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
+        self.activityEpoch++;
         if(![self safariFront]){
             [self invalidatePresentation];
             if(self.enabled&&!self.setupWizard.isRunning&&
@@ -124,6 +148,7 @@ static id CBDecodeReply(NSString *text){
     return tb_session_phase(self.enabled,[self safariFront],self.setupWizard.isRunning,CACurrentMediaTime()<self.bridgeRetryAt,self.targetUncertain,self.targetState==CB_TARGET_VERIFIED&&self.timeline.state!=nil,interactive);
 }
 - (void)tick:(id)sender {
+    [self expireDeferredInput];
     TBSessionPhase phase=[self sessionPhase];
     BOOL transitioning=tb_transition_active(CACurrentMediaTime(),self.transitionUntil);
     double interval=tb_transition_scheduler_interval(phase,[self.timeline.state[@"paused"] boolValue],self.playbackRequest!=nil||self.busy||self.polling,transitioning);
@@ -171,8 +196,11 @@ static id CBDecodeReply(NSString *text){
     NSUInteger sequence=self.transitionSequence;double transitionStart=self.transitionStartedAt;
     dispatch_async(self.queue,^{@autoreleasepool{
         double bridgeStart=CACurrentMediaTime();
-        if(resetDiscovery)CBResetSafariDiscoveryThrottle();
-        BOOL failed=NO;NSString *result=evalJSWithDiscoveryPriority(bootstrap,&failed,nil,routeDocument,routeFullscreen,fastJS,transitioning);
+        // Skip reads queued before a newer presentation/command generation.
+        __block BOOL current=NO;
+        dispatch_sync(dispatch_get_main_queue(),^{current=self.enabled&&epoch==self.commandEpoch&&presentation==self.presentationEpoch;});
+        if(current&&resetDiscovery)CBResetSafariDiscoveryThrottle();
+        BOOL failed=NO;NSString *result=current?evalJSWithDiscoveryPriority(bootstrap,&failed,nil,routeDocument,routeFullscreen,fastJS,transitioning):nil;
         id rawState=CBDecodeReply(result);
         double bridgeEnd=CACurrentMediaTime();
         dispatch_async(dispatch_get_main_queue(),^{
@@ -199,7 +227,12 @@ static id CBDecodeReply(NSString *text){
                 if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
             }
             NSDictionary *obj=tb_expand_state(rawState,self.timeline.state);
-            if(!tb_valid_state(obj)||!tb_safari_target_allowed(context,[obj[@"fullscreenTarget"] boolValue])){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
+            if(!tb_valid_state(obj)||!tb_safari_target_allowed(context,[obj[@"fullscreenTarget"] boolValue])){
+                // Repeated absence is not a new presentation transition.
+                if(self.timeline.state||self.presented||self.panelAttached||self.targetUncertain||self.deferredOp||self.pendingCommand)
+                    [self invalidatePresentation];
+                self.lastPollAt=CACurrentMediaTime();return;
+            }
             BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
             if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;}
             if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]){
@@ -236,6 +269,8 @@ static id CBDecodeReply(NSString *text){
     }
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
+    if(self.invalidatingPresentation)return;
+    [self expireDeferredInput];
     TBSessionPhase phase=[self sessionPhase];
     if(!tb_session_can_send(phase)){
         BOOL terminal=[op isEqual:@"seek"]||[op isEqual:@"scrubEnd"]||[op isEqual:@"scrubCancel"];

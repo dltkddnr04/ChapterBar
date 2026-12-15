@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 static NSDictionary *state(NSArray *chapters,double t){
     return @{@"id":@"video",@"documentToken":@"doc",@"duration":@300,@"time":@(t),@"paused":@YES,@"rate":@1,@"seeking":@NO,@"chapters":chapters,@"diagnostics":@{}};
 }
@@ -115,5 +116,21 @@ int main(void){@autoreleasepool{
     [v updateAlternateLayoutAt:10 time:195];assert(v.carouselOffset>=NSWidth(v.carouselViewport)-v.carouselLength-.01);
     [v acceptState:state(many,195)];v.displayMode=CB_MODE_TIMELINE;
     assert(v.state!=nil&&v.displayMode==CB_MODE_TIMELINE&&!v.carouselTracking);
+    // Asynchronous raster completion must never replace a new video's image.
+    Timeline *rasterView=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    NSBitmapImageRep *png=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:8 bitsPerPixel:32];
+    memset(png.bitmapData,255,16);
+    NSString *encoded=[[png representationUsingType:NSBitmapImageFileTypePNG properties:@{}] base64EncodedStringWithOptions:0];
+    NSMutableDictionary *old=[state(chapters,1) mutableCopy];old[@"heatToken"]=@"old";old[@"heatImage"]=encoded;
+    [rasterView acceptState:old];
+    assert(rasterView.heatImage==nil);
+    NSMutableDictionary *fresh=[state(chapters,2) mutableCopy];fresh[@"documentToken"]=@"new-doc";fresh[@"heatToken"]=@"new";fresh[@"heatImage"]=encoded;
+    [rasterView acceptState:fresh];
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
+    while(!rasterView.heatImage&&deadline.timeIntervalSinceNow>0)
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    assert(rasterView.heatImage&&[rasterView.heatImageKey isEqual:@"new"]);
+    [rasterView clearState];assert(!rasterView.heatImage&&!rasterView.state);
+    puts("PASS: asynchronous heat raster is fenced by document and token");
     puts("PASS: native mode transitions, wide stable seek coordinates, carousel fit and edge bounds, tap versus scroll");
 }return 0;}

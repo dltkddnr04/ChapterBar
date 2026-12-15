@@ -70,3 +70,13 @@ assert.ok(source.includes('com.apple.finder'));
 assert.ok(source.includes('kCGWindowListOptionOnScreenOnly'));
 assert.ok(source.includes('if(window.__chapterBarDocumentToken!==%@ [0])'));
 console.log('PASS: focusless fullscreen recovery requires native witness and unique visible target; hidden/stale/mismatched routes rejected');
+
+const idleGuard=source.match(/NSString \*idleGuard=@"([^"]+)";/)?.[1];
+assert.ok(idleGuard);
+assert.equal(evalGuard(idleGuard,{host:'example.com'}),'idle');
+assert.equal(evalGuard(idleGuard,{hidden:true}),'idle');
+assert.equal(evalGuard(idleGuard,{visible:false}),'idle');
+assert.equal(evalGuard(idleGuard,{focused:false}),'busy');
+assert.equal(evalGuard(idleGuard,{fullscreen:true}),'busy');
+assert.ok(source.includes('return !err&&[reply.stringValue isEqualToString:@"idle"]&&CBCurrentSafariContext()==expected;'));
+console.log('PASS: final update proof ignores hidden watch tabs and fails closed on ambiguous transport');

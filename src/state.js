@@ -202,7 +202,11 @@
   if(fast&&snapshot?.id===id&&snapshot.duration===v.duration&&heatAge>=0&&heatAge<2000){
     const diagnostic=snapshot.diagnostics||{};
     const chapters=snapshot.chapters||[];let index=chapters.length?0:null;
-    if(index!==null)while(index+1<chapters.length&&chapters[index+1].start<=live.time)index++;
+    if(index!==null){
+      let lo=0,hi=chapters.length;
+      while(lo+1<hi){const mid=lo+Math.floor((hi-lo)/2);if(chapters[mid].start<=live.time)lo=mid;else hi=mid;}
+      index=lo;
+    }
     const title=index===null?null:chapters[index].title||null;
     const result={...snapshot,...live,diagnostics:{activeIndex:index,activeTitle:title,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration}};
     if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;

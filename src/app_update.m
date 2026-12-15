@@ -69,6 +69,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     if(!self.updating)[self setUpdateBusy:NO title:nil];
 }
 - (BOOL)automaticUpdateSafe {
+    [self expireDeferredInput];
     BOOL pendingPresentation=self.enabled&&self.timeline.state!=nil;
     BOOL command=self.busy||self.pendingCommand!=nil||self.deferredOp!=nil||self.playbackRequest!=nil||
         self.timeline.pendingSeek||self.timeline.dragging||self.timeline.carouselTracking||self.timeline.carouselScrubbing;
@@ -135,7 +136,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     NSString *expected=[NSString stringWithFormat:@"%d\n%@\n",getpid(),target];
     double deadline=CACurrentMediaTime()+15;
     double preparedAt=self.autoUpdatePreparedAt;
-    __block BOOL cancelled=NO;
+    __block BOOL cancelled=NO,finished=NO,verificationStarted=NO;
     NSTimer *timer=[NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer){
         BOOL safe=!automatic||[self automaticUpdateSafe];
         if(automatic&&!cancelled&&!safe){
@@ -144,21 +145,34 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
         }
         NSString *value=[NSString stringWithContentsOfFile:receipt encoding:NSUTF8StringEncoding error:nil];
         if(!cancelled&&task.running&&[value isEqualToString:expected]){
-            // The dwell ignores read-only polls, but their final result must
-            // not be dropped. Drain the existing one without starting more.
-            if(automatic&&self.polling)self.autoUpdateDrainingPoll=YES;
-            if(!automatic||cb_auto_update_can_approve(safe,self.polling)){
-                if(CBApproveUpdate(stage,expected)){
-                    self.autoUpdateDrainingPoll=NO;
-                    [timer invalidate];[NSApp terminate:nil];return;
-                }
-                self.autoUpdateDrainingPoll=NO;
-                [timer invalidate];if(task.running)[task terminate];
-                [self updateFailed:@"업데이트 인계 실패" detail:@"교체 승인 기록을 생성하지 못했습니다." automatic:automatic];return;
+            // No approval on a cached absence. Stop scheduling regular reads,
+            // drain the current read, then obtain a fresh independent proof.
+            if(automatic)self.autoUpdateDrainingPoll=YES;
+            if(!verificationStarted&&(!automatic||cb_auto_update_can_approve(safe,self.polling))){
+                verificationStarted=YES;
+                NSUInteger activity=self.activityEpoch,presentation=self.presentationEpoch,command=self.commandEpoch;
+                void (^approve)(BOOL)=^(BOOL idle){
+                    if(finished||cancelled)return;
+                    BOOL same=activity==self.activityEpoch&&presentation==self.presentationEpoch&&command==self.commandEpoch;
+                    BOOL timely=task.running&&CACurrentMediaTime()<deadline&&
+                        [[NSString stringWithContentsOfFile:receipt encoding:NSUTF8StringEncoding error:nil] isEqualToString:expected];
+                    if(automatic&&!cb_auto_update_proof_valid([self automaticUpdateSafe],self.polling,idle,same,timely)){
+                        cancelled=YES;self.autoUpdateDrainingPoll=NO;if(task.running)[task terminate];return;
+                    }
+                    if(!timely||!CBApproveUpdate(stage,expected)){
+                        finished=YES;self.autoUpdateDrainingPoll=NO;
+                        [timer invalidate];if(task.running)[task terminate];
+                        [self updateFailed:@"업데이트 인계 실패" detail:@"교체 승인 기록을 생성하지 못했습니다." automatic:automatic];return;
+                    }
+                    finished=YES;self.autoUpdateDrainingPoll=NO;
+                    [timer invalidate];[NSApp terminate:nil];
+                };
+                if(automatic)[self verifyIdleForUpdate:approve];else approve(YES);
+                if(finished)return;
             }
         }
         if(!task.running||CACurrentMediaTime()>=deadline){
-            self.autoUpdateDrainingPoll=NO;
+            finished=YES;self.autoUpdateDrainingPoll=NO;
             [timer invalidate];BOOL stopped=!task.running;
             if(!stopped)[task terminate];
             if(cancelled){
@@ -208,10 +222,14 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_CHECK_SECONDS;
     runUpdateTask(script,@[@"check",current],^(int status,NSString *output){
         if(status!=0||!CBValidVersion(output)){
-            // A previously downloaded update is not proof of current release
-            // metadata. Do not install it after a failed fresh lookup.
-            [self clearPreparedUpdate];[self updateFailed:@"업데이트 확인 실패" detail:output automatic:automatic];return;
+            // Retain the verified download, but never approve it while
+            // release metadata is unconfirmed. Retry independently of dwell.
+            self.autoUpdateMetadataUnconfirmed=YES;
+            [self updateFailed:@"업데이트 확인 실패" detail:output automatic:automatic];
+            self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_METADATA_RETRY_SECONDS;
+            return;
         }
+        self.autoUpdateMetadataUnconfirmed=NO;
         NSComparisonResult comparison=[output compare:current options:NSNumericSearch];
         if(comparison==NSOrderedAscending){
             [self clearPreparedUpdate];[self updateFailed:@"최신 버전 확인 실패" detail:[NSString stringWithFormat:@"설치: v%@ / 서버: v%@. 서버 응답이 이전 버전입니다.",current,output] automatic:automatic];return;
@@ -253,6 +271,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
         // Continue checking while waiting for a safe restart so the staged
         // version cannot indefinitely hide a newer release.
         if(now>=self.autoUpdateNextCheck){[self performUpdateCheck:YES];return;}
+        if(self.autoUpdateMetadataUnconfirmed)return;
         double since=self.autoUpdateIdleSince;BOOL ready=cb_auto_update_idle(&since,now,[self automaticUpdateSafe]);self.autoUpdateIdleSince=since;
         if(ready){
             NSString *stage=self.autoUpdateStage,*target=self.autoUpdateTarget;
