@@ -188,10 +188,12 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     NSMenu *menu=[NSMenu new];menu.delegate=self;
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
     versionItem.enabled=NO;[menu addItem:versionItem];
+    [menu addItem:NSMenuItem.separatorItem];
     self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
     self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];
     self.autoUpdateMenuItem=[[NSMenuItem alloc] initWithTitle:@"자동 업데이트" action:@selector(toggleAutoUpdate:) keyEquivalent:@""];
     self.autoUpdateMenuItem.target=self;[menu addItem:self.autoUpdateMenuItem];
+    [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];
     NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:@"표시 모드" action:NULL keyEquivalent:@""];
     self.displayModeMenu=[[NSMenu alloc] initWithTitle:@"표시 모드"];
