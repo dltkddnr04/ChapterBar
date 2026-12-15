@@ -216,3 +216,28 @@ assert.equal(a.layoutReads(),reads);
 assert.equal(a.poll(true).scrubTime,150);
 assert.equal(a.layoutReads(),reads+1);
 console.log('PASS: coalesced trusted pointer events require one layout sample per read');
+
+a=setup();a.poll();a.window.emit('pointerdown',a.event(200));
+assert.equal(a.poll(true).scrubTime,50);
+a.window.emit('pointermove',a.event(530));
+a.window.emit('pointermove',a.event(350));
+a.window.emit('pointerup',a.event(650));
+assert.equal(a.poll(true).scrubTime,125,'last held sample, not previous poll or mouse-up');
+a=setup();a.poll();a.window.emit('pointerdown',a.event(200));
+a.setTip('1:10');assert.equal(a.poll(true).scrubTime,70);
+a.window.emit('pointermove',a.event(470));a.setTip(null);
+a.window.emit('pointerup',a.event(600));
+assert.equal(a.poll(true).scrubTime,70,'preserve semantic fine-scrub when tooltip disappears');
+console.log('PASS: pending last move, reversal and fine-scrub release');
+
+a=setup();a.poll();a.send('scrubPreview',70);
+let identityReads=0;
+a.p.getVideoData=()=>{identityReads++;return {video_id:'abc'};};
+assert.equal(a.send('scrubPreview',110),'ok');
+assert.equal(identityReads,2,'one player ID lookup per command and per dispatch check');
+assert.equal(a.send('scrubPreview',65),'ok');
+assert.equal(a.events.at(-1).clientX,230);
+assert.equal(a.v.currentTime,42);
+assert.equal(a.send('scrubEnd',63.25),'ok');
+assert.equal(a.v.currentTime,63.25);
+console.log('PASS: reverse native previews, identity checks and exact release');

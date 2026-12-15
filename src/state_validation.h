@@ -10,7 +10,7 @@ static inline BOOL tb_boolean_number(id value) {
 }
 // The bridge is an untrusted JSON boundary. Reject invalid shape before using
 // numeric selectors or indexed subscripting in the AppKit drawing code.
-static inline BOOL tb_valid_state(id payload) {
+static inline BOOL tb_valid_state_reusing(id payload,NSDictionary *verified) {
     if(![payload isKindOfClass:NSDictionary.class])return NO;
     NSDictionary *s=payload;
     if(!tb_boolean_number(s[@"active"])||![s[@"active"] boolValue])return NO;
@@ -36,6 +36,13 @@ static inline BOOL tb_valid_state(id payload) {
     }
     if(![s[@"chapters"] isKindOfClass:NSArray.class]||![s[@"diagnostics"] isKindOfClass:NSDictionary.class])return NO;
     if([s[@"chapters"] count]>2048)return NO;
+    // Only tb_expand_state can supply this exact immutable array from a
+    // previously verified reply. A matching token alone never skips validation.
+    if(verified&&s[@"chapters"]==verified[@"chapters"]&&
+       [s[@"duration"] isEqual:verified[@"duration"]]&&
+       [s[@"documentToken"] isEqual:verified[@"documentToken"]]&&
+       [s[@"id"] isEqual:verified[@"id"]]&&
+       [s[@"metadataToken"] isEqual:verified[@"metadataToken"]])return YES;
     double previous=-1;
     for(id c in s[@"chapters"]){
         if(![c isKindOfClass:NSDictionary.class]||!tb_finite_number(c[@"start"])||![c[@"title"] isKindOfClass:NSString.class])return NO;
@@ -45,6 +52,9 @@ static inline BOOL tb_valid_state(id payload) {
         previous=start;
     }
     return YES;
+}
+static inline BOOL tb_valid_state(id payload) {
+    return tb_valid_state_reusing(payload,nil);
 }
 // A delta may reuse metadata only from exactly the acknowledged document/video.
 static inline NSDictionary *tb_expand_state(id payload,NSDictionary *previous){

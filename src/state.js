@@ -7,7 +7,7 @@
   else if(native&&!p?.contains(native.bar))native.release('cancel');
   if(!watch)return JSON.stringify({active:false});
   if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});
-  const id=new URL(location.href).searchParams.get('v'); if(!id)return JSON.stringify({active:false});
+  const id=urlID; if(!id)return JSON.stringify({active:false});
   const flexy=document.querySelector('ytd-watch-flexy');
   const flexID=flexy?.getAttribute('video-id'); if(flexID&&flexID!==id)return JSON.stringify({active:false});
   const playerID=p.getVideoData?.()?.video_id; if(playerID&&playerID!==id)return JSON.stringify({active:false});
@@ -42,9 +42,9 @@
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
   // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&browser.version!==7){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
+  if(browser&&browser.version!==8){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={version:7,id:null,player:null,video:null,active:false,time:0,pendingX:null,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    browser={version:8,id:null,player:null,video:null,active:false,time:0,pendingX:null,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
     const b=browser;
     const clock=()=>Date.now();
     const stop=()=>{b.active=false;b.pendingX=null;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
@@ -142,9 +142,11 @@
       const bar=barAt(e);if(bar)begin(e,bar);
     };
     const move=e=>{
-      if(e.isTrusted!==true||e.isPrimary===false||!bind(current()))return;
+      if(e.isTrusted!==true||e.isPrimary===false)return;
+      // Reject compatibility mouse duplicates and idle hover before DOM discovery.
+      if(b.active?!matches(e):!(e.buttons&1))return;
+      if(!bind(current()))return;
       if(b.active){
-        if(!matches(e))return;
         if(e.buttons===0&&e.pointerType!=='touch'){stop();return;}
         if(validBar(b.bar)&&Number.isFinite(e.clientX))b.pendingX=e.clientX;
         else sample(e);
@@ -168,7 +170,14 @@
       if(e.type==='pointercancel'){stop();return;}
       // Do not resample mouse-up: the player may already have changed its
       // geometry or switched out of fine scrubbing. Never pin that estimate.
-      const last=b.preview||preview(),actual=b.video.currentTime,at=clock();
+      // Consume the last held move even if release beats the next bridge read.
+      // Never replace a semantic preview with raw geometry after UI teardown.
+      let last=b.preview;
+      if(!last||b.pendingX!==null){
+        const fresh=preview();
+        if(!last||fresh.source!=='pointer-fallback'||last.source==='pointer-fallback')last=fresh;
+      }
+      const actual=b.video.currentTime,at=clock();
       stop();
       b.settle={last,actual,at,seeked:false};
     };

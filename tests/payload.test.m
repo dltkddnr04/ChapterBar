@@ -20,6 +20,15 @@ int main(void){@autoreleasepool{
     NSMutableDictionary *seed=[valid mutableCopy];seed[@"metadataToken"]=@"m1";
     NSMutableDictionary *delta=[seed mutableCopy];[delta removeObjectForKey:@"chapters"];
     assert(tb_valid_state(tb_expand_state(delta,seed)));
+    assert(tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
+    delta[@"duration"]=@30;
+    assert(!tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
+    delta[@"duration"]=@100;delta[@"scrubbing"]=@YES;delta[@"scrubTime"]=@101;
+    assert(!tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
+    delta[@"scrubTime"]=@50;
+    delta[@"chapters"]=@[@{@"start":@5,@"title":@"Invalid first chapter"}];
+    assert(!tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
+    [delta removeObjectForKey:@"chapters"];
     delta[@"documentToken"]=@"other";assert(tb_expand_state(delta,seed)==nil);
     delta[@"documentToken"]=@"doc";delta[@"metadataToken"]=@"m2";assert(tb_expand_state(delta,seed)==nil);
     NSArray *keys=@[@"id",@"documentToken",@"fullscreenTarget",@"presentationRevision",@"duration",@"time",@"rate",@"paused",@"seeking",@"chapters",@"diagnostics",@"heatImage",@"metadataToken"];

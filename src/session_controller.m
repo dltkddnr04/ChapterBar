@@ -227,7 +227,7 @@ static id CBDecodeReply(NSString *text){
                 if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
             }
             NSDictionary *obj=tb_expand_state(rawState,self.timeline.state);
-            if(!tb_valid_state(obj)||!tb_safari_target_allowed(context,[obj[@"fullscreenTarget"] boolValue])){
+            if(!tb_valid_state_reusing(obj,self.timeline.state)||!tb_safari_target_allowed(context,[obj[@"fullscreenTarget"] boolValue])){
                 // Repeated absence is not a new presentation transition.
                 if(self.timeline.state||self.presented||self.panelAttached||self.targetUncertain||self.deferredOp||self.pendingCommand)
                     [self invalidatePresentation];
@@ -244,6 +244,9 @@ static id CBDecodeReply(NSString *text){
                 NSLog(@"transition %lu verified: queue=%.1fms bridge+decode=%.1fms elapsed=%.1fms",(unsigned long)sequence,(bridgeStart-pollNow)*1000,(bridgeEnd-bridgeStart)*1000,(CACurrentMediaTime()-transitionStart)*1000);
             }
             [self acceptSafariState:obj];
+            // A touch may have moved several times while Safari was reading.
+            // Send the current coordinate only after the reply verified identity.
+            if(self.timeline.dragging&&self.timeline.moved)[self.timeline sendScrubPreview];
             if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)
                 dispatch_async(dispatch_get_main_queue(),^{if(presentation==self.presentationEpoch)[self tick:nil];});
         });
@@ -272,7 +275,11 @@ static id CBDecodeReply(NSString *text){
     if(self.invalidatingPresentation)return;
     // A busy preview is superseded by the latest local coordinate, not
     // queued. Avoid repeated native context checks on every touch event.
-    if([op isEqual:@"scrubPreview"]&&(self.busy||[self.timeline.state[@"scrubbing"] boolValue]))return;
+    if([op isEqual:@"scrubPreview"]){
+        if(self.busy||self.polling||[self.timeline.state[@"scrubbing"] boolValue])return;
+        if([self.lastPreviewGesture isEqualToString:gesture]&&fabs(t-self.lastPreviewTarget)<1e-6&&
+           CACurrentMediaTime()-self.lastPreviewAt<.40)return;
+    }
     [self expireDeferredInput];
     TBSessionPhase phase=[self sessionPhase];
     if(!tb_session_can_send(phase)){
@@ -297,16 +304,11 @@ static id CBDecodeReply(NSString *text){
     if(self.busy&&!seek&&!preview&&!cancel)return;
     if(preview&&([self.timeline.state[@"scrubbing"] boolValue]||self.busy))return;
     if(seek||preview)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
-    if(preview){
-        double now=CACurrentMediaTime();
-        if([self.lastPreviewGesture isEqualToString:gesture]){
-            double interval=fabs(t-self.lastPreviewTarget)<1e-6?.40:0;
-            if(now-self.lastPreviewAt<interval)return;
-        }
-        self.lastPreviewAt=now;self.lastPreviewTarget=t;self.lastPreviewGesture=gesture;
-    }
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
     if(!tb_safari_target_allowed(CBCurrentSafariContext(),routeFullscreen))return;
+    if(preview){
+        self.lastPreviewAt=CACurrentMediaTime();self.lastPreviewTarget=t;self.lastPreviewGesture=gesture;
+    }
     // A cancel from an older gesture must not invalidate a queued final seek.
     if(cancel&&self.busy&&self.pendingCommand&&self.timeline.pendingSeek)return;
     NSUInteger epoch=++self.commandEpoch, presentation=self.presentationEpoch;
@@ -377,7 +379,7 @@ static id CBDecodeReply(NSString *text){
                 }
                 if(allowed&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&self.enabled&&[self safariFront]){
                     NSDictionary *state=tb_expand_state(reply[@"state"],self.timeline.state);
-                    if(tb_valid_state(state)&&[state[@"id"] isEqual:videoID]&&[state[@"documentToken"] isEqual:documentToken]){
+                    if(tb_valid_state_reusing(state,self.timeline.state)&&[state[@"id"] isEqual:videoID]&&[state[@"documentToken"] isEqual:documentToken]){
                         self.lastPollAt=CACurrentMediaTime();if(full)self.lastFullPollAt=self.lastPollAt;
                         [self acceptSafariState:state];
                     }else {self.lastPollAt=0;self.lastFullPollAt=0;self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);self.targetUncertainSince=CACurrentMediaTime();self.playbackRequest=nil;[self.timeline cancelInput];}
@@ -388,7 +390,7 @@ static id CBDecodeReply(NSString *text){
                 // the media-clock fallback. Identity/ownership errors still cancel.
                 if(preview&&epoch==self.commandEpoch&&presentation==self.presentationEpoch&&![commandResult isEqualToString:@"ok"]&&![commandResult isEqualToString:@"scrub-ui-unavailable"]){NSLog(@"input cancel: preview result=%@",commandResult);[self.timeline cancelInput];}
                 if(next&&!self.targetUncertain&&CACurrentMediaTime()>=self.bridgeRetryAt&&CACurrentMediaTime()<=self.pendingCommandDeadline)next();
-                else {if(next){NSLog(@"Unsent queued command cancelled: target changed, bridge unavailable or deadline expired");[self.timeline clearPending];}if(preview&&!failed&&reply&&[commandResult isEqual:@"ok"])[self.timeline sendScrubPreview];[self updatePlaybackButton];[self tick:nil];}
+                else {if(next){NSLog(@"Unsent queued command cancelled: target changed, bridge unavailable or deadline expired");[self.timeline clearPending];}[self tick:nil];}
             });
         }});
     };

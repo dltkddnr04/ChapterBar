@@ -2,7 +2,12 @@
 // Mouse events are intentionally synthetic: the page may reject them.
 ((op,id,t,gesture,bounds=null) => {
   const v=document.querySelector('video.html5-main-video'),p=document.querySelector('#movie_player');
-  const same=()=>location.hostname==='www.youtube.com'&&location.pathname==='/watch'&&new URL(location.href).searchParams.get('v')===id&&document.querySelector('video.html5-main-video')===v&&document.querySelector('#movie_player')===p&&!p?.classList.contains('ad-showing')&&(!p?.getVideoData?.()?.video_id||p.getVideoData().video_id===id)&&(!document.querySelector('ytd-watch-flexy')?.getAttribute('video-id')||document.querySelector('ytd-watch-flexy').getAttribute('video-id')===id);
+  const same=()=>{
+    if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==id||
+       document.querySelector('video.html5-main-video')!==v||document.querySelector('#movie_player')!==p||p?.classList.contains('ad-showing'))return false;
+    const playerID=p?.getVideoData?.()?.video_id,flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');
+    return (!playerID||playerID===id)&&(!flexID||flexID===id);
+  };
   if(!v||!p||!same()||!Number.isFinite(v.duration)||v.duration<=0)return 'stale';
   const browser=window.__chapterBarBrowserScrubV1;
   let s=window.__chapterBarNativeScrubV1;
