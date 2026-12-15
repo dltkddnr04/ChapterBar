@@ -9,6 +9,8 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(nonatomic) CBDisplayMode displayMode;
 @property BOOL remainingTime,clockLocked,clockTracking;
 @property(copy) void (^clockChanged)(BOOL remaining);
+@property BOOL clockFading;
+- (void)drawClockLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha upper:(BOOL)upper;
 - (void)selectRemainingTime:(BOOL)remaining;
 - (NSString *)clockAt:(double)time duration:(double)duration total:(NSString *)label;
 @property(nonatomic) CBDisplayMode renderedMode;

@@ -7,6 +7,11 @@
 #include <stddef.h>
 #define CB_CLOCK_MAX_SECONDS UINT64_C(1000000000000)
 #define CB_CLOCK_BUFFER 32
+// Negative is elapsed, positive is remaining. Swap only at zero opacity.
+static inline double cb_clock_phase(double from,int remaining,double elapsed){
+    double step=fmax(0,elapsed)/.12;
+    return remaining?fmin(1,from+step):fmax(-1,from-step);
+}
 // Same finite bound as the validated bridge duration. Avoid undefined
 // floating-point conversions and preserve the existing floor semantics.
 static inline uint64_t cb_clock_seconds(double value){

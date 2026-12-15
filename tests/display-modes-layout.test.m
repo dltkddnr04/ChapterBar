@@ -1,3 +1,4 @@
+#import "../src/time_format.h"
 #import "../src/timeline.h"
 #import <QuartzCore/QuartzCore.h>
 #include <assert.h>
@@ -79,6 +80,14 @@ static void test_wide_title_scroll(void){
     assert(s.x==caught);
 }
 int main(void){@autoreleasepool{
+    assert(cb_clock_phase(-1,1,0)==-1);
+    assert(cb_clock_phase(-1,1,.12)==0);
+    assert(cb_clock_phase(1,0,.12)==0);
+    assert(cb_clock_phase(1,0,.24)==-1);
+    assert(cb_clock_phase(-1,1,.24)==1);
+    double interrupted=cb_clock_phase(-1,1,.06);
+    assert(interrupted==-.5&&cb_clock_phase(interrupted,0,.06)==-1);
+
     test_wide_title_scroll();
     NSDictionary *labelFont=@{NSFontAttributeName:[NSFont systemFontOfSize:8]};
     for(NSString *first in @[@"대",@"W",@"e\u0301",@"👩‍💻"]){

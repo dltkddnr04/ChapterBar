@@ -64,6 +64,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)drawRect:(NSRect)dirty{if(self.staticPlane)[self.owner drawStatic];else [self.owner drawDynamic];}
 @end
 @interface Timeline ()
+@property double clockFrom,clockStarted,clockPhase;
 @property uint64_t clockTotalSeconds;
 @property(copy) NSString *clockTotalLabel;
 @property CGFloat clockReservedWidth;
@@ -77,15 +78,49 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @implementation Timeline
 - (void)selectRemainingTime:(BOOL)remaining {
     self.clockTracking=NO;
+    if(self.remainingTime==remaining)return;
+    double now=CACurrentMediaTime();
+    self.clockFrom=self.clockFading?cb_clock_phase(self.clockFrom,self.remainingTime,now-self.clockStarted):(self.remainingTime?1:-1);
+    self.clockStarted=now;
+    self.clockFading=self.window&&[self.state[@"duration"] doubleValue]>0&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     self.remainingTime=remaining;
     self.needsDisplay=YES;
     if(self.clockChanged)self.clockChanged(remaining);
 }
 - (NSString *)clockAt:(double)time duration:(double)duration total:(NSString *)label {
+    double target=self.remainingTime?1:-1;
+    self.clockPhase=self.clockFading?cb_clock_phase(self.clockFrom,self.remainingTime,CACurrentMediaTime()-self.clockStarted):target;
+    if(self.clockPhase==target)self.clockFading=NO;
+    BOOL shown=self.clockPhase>0;
     uint64_t total=cb_clock_seconds(duration);
     // Subtract displayed whole seconds to keep the two readings complementary.
-    return [NSString stringWithFormat:@"%@%@ / %@",self.remainingTime?@"−":@"",
-            fmt(cb_clock_reading(time,total,self.remainingTime),total),label];
+    return [NSString stringWithFormat:@"%@%@ / %@",shown?@"−":@"",
+            fmt(cb_clock_reading(time,total,shown),total),label];
+}
+- (void)drawClockLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha upper:(BOOL)upper {
+    if(alpha<=0||NSWidth(rect)<=0)return;
+    NSRange split=[label rangeOfString:@" / "];
+    if(split.location==NSNotFound)return;
+    NSString *suffix=[label substringFromIndex:split.location];
+    NSString *reading=[label substringToIndex:split.location];
+    NSSize size=[suffix sizeWithAttributes:attributes];
+    CGFloat divider=NSMaxX(rect)-1-size.width;
+    CGFloat y=upper?NSMinY(rect):NSMidY(rect)-size.height*.5;
+    CGFloat left=divider-[reading sizeWithAttributes:attributes].width;
+    CGFloat opacity=fabs(self.clockPhase);
+    [NSGraphicsContext saveGraphicsState];
+    if(upper){
+        drawUpperLabel(suffix,NSMakeRect(divider,y,size.width+1,NSHeight(rect)),attributes,alpha);
+        drawUpperLabel(reading,NSMakeRect(left,y,divider-left+1,NSHeight(rect)),attributes,alpha*opacity);
+    }else{
+        NSRectClip(rect);
+        CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
+        CGContextSetAlpha(ctx,alpha);
+        [suffix drawAtPoint:NSMakePoint(divider,y) withAttributes:attributes];
+        CGContextSetAlpha(ctx,alpha*opacity);
+        [reading drawAtPoint:NSMakePoint(left,y) withAttributes:attributes];
+    }
+    [NSGraphicsContext restoreGraphicsState];
 }
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
 - (void)setFrameSize:(NSSize)size{
@@ -212,12 +247,13 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];self.clockTracking=NO;[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    [super viewDidMoveToWindow];self.clockFading=NO;self.clockTracking=NO;[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
+    self.clockFading=NO;
     [self finishModeTransition];
     self.browserScrubBlend=(TBScrubBlend){0};
     self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
@@ -554,14 +590,14 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         if(!tb_time_side_fits(nextOverlay,_timeFade.side,x,span,timeWidth,6))desired=TB_TIME_HIDDEN;
     }
     BOOL animating=tb_time_fade_step(&_timeFade,desired,frameNow);
-    [self updateTimeFadeTimer:animating||warmup||chapterAnimating||self.dragging||tb_scrub_blend_active(self.browserScrubBlend,frameNow)||(!paused&&!seeking&&rate!=0&&time<d)];
+    [self updateTimeFadeTimer:self.clockFading||animating||warmup||chapterAnimating||self.dragging||tb_scrub_blend_active(self.browserScrubBlend,frameNow)||(!paused&&!seeking&&rate!=0&&time<d)];
     // Never discard nonzero clock alpha because its previous side collides.
     // Draw that side until the fade state reaches zero, then change sides.
     if(tb_time_should_draw(_timeFade)){
         BOOL right=_timeFade.side==TB_TIME_RIGHT;
-        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByClipping;
+        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByClipping;
         NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
-        drawUpperLabel(timeLabel,NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12),timeAttr,_timeFade.alpha*self.modeLabelAlpha);
+        [self drawClockLabel:timeLabel rect:NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12) attributes:timeAttr alpha:_timeFade.alpha*self.modeLabelAlpha upper:YES];
     }
     // Keep title full-width, and temporarily constrain only its position while
     // the clock is still visible. Once alpha is zero, release the constraint.
