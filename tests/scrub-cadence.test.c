@@ -10,10 +10,10 @@ int main(void){
     double initial=b.at;
     tb_scrub_blend_sample(&b,20,.040);
     assert(b.at==initial);
-    double previous=tb_scrub_blend_value(b,.045);
-    tb_scrub_blend_sample(&b,5,.045);
-    assert(fabs(tb_scrub_blend_value(b,.045)-previous)<1e-8);
-    assert(tb_scrub_blend_value(b,.065)==5);
+    double previous=tb_scrub_blend_value(b,.055);
+    tb_scrub_blend_sample(&b,5,.055);
+    assert(fabs(tb_scrub_blend_value(b,.055)-previous)<1e-8);
+    assert(tb_scrub_blend_value(b,.075)==5);
     tb_scrub_blend_sample(&b,5,3.0);
     tb_scrub_blend_sample(&b,45,3.01);
     assert(b.duration<=CB_ANIMATION_FRAME_INTERVAL+1e-8);

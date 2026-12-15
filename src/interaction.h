@@ -159,7 +159,7 @@ static inline void tb_scrub_blend_sample(TBScrubBlend *b,double target,double no
     // stationary hold, restart promptly instead of blending across the pause.
     double changed=now-b->at;
     double interval=changed>CB_SCRUB_BLEND_MAX_SECONDS&&poll<changed?poll:changed;
-    if((target-b->to)*(b->to-b->from)<0)interval=CB_SCRUB_BLEND_MIN_SECONDS;
+    if(tb_scrub_blend_active(*b,now)&&(target-b->to)*(b->to-b->from)<0)interval=CB_SCRUB_BLEND_MIN_SECONDS;
     double rendered=tb_scrub_blend_value(*b,now);
     *b=(TBScrubBlend){.from=rendered,.to=target,.at=now,
         .duration=tb_clamp(interval,CB_SCRUB_BLEND_MIN_SECONDS,CB_SCRUB_BLEND_MAX_SECONDS),
