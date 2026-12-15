@@ -77,3 +77,20 @@ latest_release_version(){ echo 0.3.28; }
 latest_release_version(){ return 1; }
 if (check_latest 0.3.27); then echo 'Incorrectly accepted failed lookup' >&2; exit 1; fi
 echo 'PASS: older or unavailable server metadata cannot report up-to-date'
+
+# A cancelled quiet handoff retains the archive, but cannot reset an
+# approved or transactional update.
+rm "$stage/apply-go"
+touch "$stage/lock-ready" "$stage/apply-ready" "$stage/.apply-ready.tmp"
+mkdir "$stage/unpacked"
+printf 'verified app' > "$stage/unpacked/fixture"
+reset_unapproved_handoff "$app" "$stage" "$$"
+[[ ! -e "$stage/lock-ready" && ! -e "$stage/apply-ready" && ! -e "$stage/.apply-ready.tmp" && -f "$stage/unpacked/fixture" ]]
+touch "$stage/apply-ready" "$stage/apply-go"
+! reset_unapproved_handoff "$app" "$stage" "$$"
+[[ -f "$stage/apply-ready" ]]
+rm "$stage/apply-go"; touch "$stage/transaction"
+! reset_unapproved_handoff "$app" "$stage" "$$"
+[[ -f "$stage/apply-ready" ]]
+rm "$stage/transaction"
+echo 'PASS: cancelled unapproved handoff retains verified stage without touching transactions'

@@ -7,8 +7,15 @@
 #define CB_AUTO_UPDATE_IDLE_SECONDS 15.0
 #define CB_AUTO_UPDATE_STAGE_SECONDS 21600.0
 #define CB_AUTO_UPDATE_RETRY_SECONDS 86400.0
-static inline bool cb_auto_update_safe(bool enabled,bool safari,bool panel,bool work,bool ui){
-    return enabled&&!safari&&!panel&&!work&&!ui;
+// Browser activation, background videos and read-only discovery polls do
+// not occupy the Touch Bar. Pending presentation and command work do.
+static inline bool cb_auto_update_safe(bool enabled,bool presented,bool attached,bool pendingPresentation,bool command,bool ui){
+    return enabled&&!presented&&!attached&&!pendingPresentation&&!command&&!ui;
+}
+// Once the helper is ready, let an already-running read-only poll finish
+// before committing. It can still discover a newly active video.
+static inline bool cb_auto_update_can_approve(bool safe,bool polling){
+    return safe&&!polling;
 }
 static inline bool cb_auto_update_idle(double *since,double now,bool safe){
     if(!safe||!isfinite(now)){*since=-1;return false;}

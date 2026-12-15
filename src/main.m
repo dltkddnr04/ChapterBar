@@ -162,7 +162,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.playButton.accessibilityLabel=@"Play";
     PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
     panel.widthBudget=600;
-    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;if(attached){d.presentationRetries=0;}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopTimeFadeTimer];}}};
+    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){d.presentationRetries=0;}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopTimeFadeTimer];}}};
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.

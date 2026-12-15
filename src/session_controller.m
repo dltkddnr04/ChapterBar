@@ -21,7 +21,6 @@ static id CBDecodeReply(NSString *text){
 }
 - (void)activeSpaceChanged:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(),^{
-        self.autoUpdateIdleSince=-1;
         if(!self.enabled||self.setupWizard.isRunning)return;
         NSLog(@"Safari Space changed: invalidate presentation and target");
         BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
@@ -32,6 +31,8 @@ static id CBDecodeReply(NSString *text){
     });
 }
 - (void)acceptSafariState:(NSDictionary *)obj {
+    // Even a video visited briefly between update timer ticks is use.
+    self.autoUpdateIdleSince=-1;
     NSDictionary *old=self.timeline.state;
     // The private modal API reports a request, not actual visibility.
     // Fullscreen changes and tab reactivation can dismiss the modal without
@@ -73,7 +74,6 @@ static id CBDecodeReply(NSString *text){
     NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
     BOOL safariActivated=[activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
-        self.autoUpdateIdleSince=-1;
         if(![self safariFront]){[self invalidatePresentation];return;}
         if(!self.enabled||self.setupWizard.isRunning)return;
         if(safariActivated){
@@ -119,7 +119,7 @@ static id CBDecodeReply(NSString *text){
         os_log(OS_LOG_DEFAULT,"seek timeout target=%.3f actual=%.3f seeking=%d phase=%d",self.timeline.pendingTime,[self.timeline.state[@"time"] doubleValue],[self.timeline.state[@"seeking"] boolValue],(int)self.timeline.seekState);
         [self.timeline finishSeek:CB_SEEK_TIMEOUT];NSLog(@"seek confirmation timeout: actual media position restored");
     }
-    if(self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
+    if(self.autoUpdateDrainingPoll||self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
     BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
     BOOL interactive=browserScrub||[self.timeline.state[@"seeking"] boolValue]||self.timeline.pendingSeek||self.timeline.dragging;

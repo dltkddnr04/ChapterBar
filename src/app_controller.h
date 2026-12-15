@@ -16,7 +16,7 @@
 @property(strong) NSStatusItem *status;
 @property(strong) NSMenu *displayModeMenu;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
-@property BOOL updating,autoUpdateEnabled,updateMenuTracking;
+@property BOOL updating,autoUpdateEnabled,updateMenuTracking,autoUpdateDrainingPoll;
 @property(strong) NSMenuItem *autoUpdateMenuItem;
 @property(strong) NSTimer *autoUpdateTimer;
 @property(copy) NSString *autoUpdateStage,*autoUpdateTarget;

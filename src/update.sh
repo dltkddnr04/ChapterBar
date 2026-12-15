@@ -96,6 +96,14 @@ approval_matches(){
     [[ -f "$stage/apply-go" && ! -L "$stage/apply-go" && -O "$stage/apply-go" &&
        "$(cat "$stage/apply-go")" == "$(printf '%s\n%s\n' "$parent" "$target")" ]]
 }
+# Reset a cancelled, never-approved handoff while still holding the lock.
+# Do not touch transactional stages or an explicit approval.
+reset_unapproved_handoff(){
+    local app="$1" stage="$2" owner="$3"
+    discardable_stage "$app" "$stage" "$owner" || return 1
+    [[ ! -e "$stage/apply-go" && ! -L "$stage/apply-go" ]] || return 1
+    rm -f "$stage/lock-ready" "$stage/apply-ready" "$stage/.apply-ready.tmp"
+}
 # Only delete a known prepared stage with no exchange journal.
 discardable_stage(){
     local app="$1" stage="$2" owner="$3"
@@ -140,11 +148,14 @@ apply_update(){
     local next="$here/unpacked/ChapterBar.app" i ready_version ready_pid
     mutation_pid=
     take_mutation_lock "$here/ChapterBarSwap" "$(dirname "$app")" "$here/lock-ready"
-    apply_finished=0; apply_authorized=0; apply_parent="$parent"; apply_app="$app"; apply_current="$current"
+    apply_finished=0; apply_authorized=0; apply_parent="$parent"; apply_app="$app"; apply_current="$current"; apply_mode="$mode"
     if [[ "$mode" == legacy ]]; then apply_authorized=1; fi
     apply_cleanup(){
         local rc=$?
         trap - EXIT
+        if [[ "$apply_mode" == quiet && "$apply_finished" == 0 && "$apply_authorized" == 0 ]]; then
+            reset_unapproved_handoff "$apply_app" "$here" "$apply_parent" || true
+        fi
         release_mutation_lock
         if [[ "$rc" != 0 && "$apply_finished" == 0 && "$apply_authorized" == 1 ]] && ! kill -0 "$apply_parent" 2>/dev/null &&
             ! pgrep -u "$(id -u)" -x ChapterBar >/dev/null && recovery_bundle_version "$apply_app" >/dev/null 2>&1; then

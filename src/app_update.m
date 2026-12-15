@@ -69,11 +69,13 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     if(!self.updating)[self setUpdateBusy:NO title:nil];
 }
 - (BOOL)automaticUpdateSafe {
-    BOOL panel=self.presented||self.panelAttached||self.timeline.state!=nil;
-    BOOL work=self.busy||self.polling||self.pendingCommand!=nil||self.deferredOp!=nil||self.playbackRequest!=nil||
+    BOOL pendingPresentation=self.enabled&&self.timeline.state!=nil;
+    BOOL command=self.busy||self.pendingCommand!=nil||self.deferredOp!=nil||self.playbackRequest!=nil||
         self.timeline.pendingSeek||self.timeline.dragging||self.timeline.carouselTracking||self.timeline.carouselScrubbing;
-    BOOL ui=self.updateMenuTracking||self.setupWizard.isRunning||NSApp.modalWindow!=nil||NSApp.isActive;
-    return cb_auto_update_safe(self.autoUpdateEnabled,[self safariFront],panel,work,ui);
+    BOOL ui=self.updateMenuTracking||self.setupWizard.isRunning||NSApp.modalWindow!=nil;
+    // A Safari window, a background YouTube tab or passive polling is not
+    // Touch Bar use. Never make background discovery reset the idle dwell.
+    return cb_auto_update_safe(self.autoUpdateEnabled,self.presented,self.panelAttached,pendingPresentation,command,ui);
 }
 - (void)startAutoUpdater {
     [self.autoUpdateTimer invalidate];self.autoUpdateIdleSince=-1;
@@ -88,7 +90,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
 - (void)toggleAutoUpdate:(id)sender {
     if(!self.autoUpdateEnabled){
         NSAlert *alert=[NSAlert new];alert.messageText=@"자동 업데이트 활성화";
-        alert.informativeText=@"공식 GitHub 릴리스를 자동 다운로드하고 Safari 사용이 끝난 뒤 설치합니다. 현재 ad-hoc 배포는 독립적인 개발자 신원 인증을 제공하지 않습니다.";
+        alert.informativeText=@"공식 GitHub 릴리스를 자동 다운로드하고 ChapterBar가 Touch Bar를 사용하지 않을 때 설치합니다. 현재 ad-hoc 배포는 독립적인 개발자 신원 인증을 제공하지 않습니다.";
         [alert addButtonWithTitle:@"활성화"];[alert addButtonWithTitle:@"취소"];
         if([alert runModal]!=NSAlertFirstButtonReturn)return;
     }
@@ -132,26 +134,56 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     NSString *receipt=[stage stringByAppendingPathComponent:@"apply-ready"];
     NSString *expected=[NSString stringWithFormat:@"%d\n%@\n",getpid(),target];
     double deadline=CACurrentMediaTime()+15;
+    double preparedAt=self.autoUpdatePreparedAt;
     __block BOOL cancelled=NO;
     NSTimer *timer=[NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer){
-        if(automatic&&!cancelled&&![self automaticUpdateSafe]){cancelled=YES;if(task.running)[task terminate];}
+        BOOL safe=!automatic||[self automaticUpdateSafe];
+        if(automatic&&!cancelled&&!safe){
+            cancelled=YES;self.autoUpdateDrainingPoll=NO;
+            if(task.running)[task terminate];
+        }
         NSString *value=[NSString stringWithContentsOfFile:receipt encoding:NSUTF8StringEncoding error:nil];
         if(!cancelled&&task.running&&[value isEqualToString:expected]){
-            if(CBApproveUpdate(stage,expected)){
-                [timer invalidate];[NSApp terminate:nil];return;
+            // The dwell ignores read-only polls, but their final result must
+            // not be dropped. Drain the existing one without starting more.
+            if(automatic&&self.polling)self.autoUpdateDrainingPoll=YES;
+            if(!automatic||cb_auto_update_can_approve(safe,self.polling)){
+                if(CBApproveUpdate(stage,expected)){
+                    self.autoUpdateDrainingPoll=NO;
+                    [timer invalidate];[NSApp terminate:nil];return;
+                }
+                self.autoUpdateDrainingPoll=NO;
+                [timer invalidate];if(task.running)[task terminate];
+                [self updateFailed:@"업데이트 인계 실패" detail:@"교체 승인 기록을 생성하지 못했습니다." automatic:automatic];return;
             }
-            [timer invalidate];if(task.running)[task terminate];
-            [self updateFailed:@"업데이트 인계 실패" detail:@"교체 승인 기록을 생성하지 못했습니다." automatic:automatic];return;
         }
         if(!task.running||CACurrentMediaTime()>=deadline){
-            [timer invalidate];if(task.running)[task terminate];
-            if(!task.running)[self discardUpdateStage:stage];
+            self.autoUpdateDrainingPoll=NO;
+            [timer invalidate];BOOL stopped=!task.running;
+            if(!stopped)[task terminate];
             if(cancelled){
                 NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
                 [defaults removeObjectForKey:CBAutoTarget];[defaults removeObjectForKey:CBAutoRetry];
-                [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;self.autoUpdateNextCheck=CACurrentMediaTime()+60;
-                NSLog(@"Automatic update postponed: activity resumed");
-            }else [self updateFailed:@"업데이트 적용 준비 실패" detail:log automatic:automatic];
+                // The helper clears its unapproved handoff markers under
+                // the mutation lock. Retain the verified download on cancel.
+                BOOL reusable=stopped&&self.autoUpdateEnabled&&CBValidStage(stage,app)&&
+                    cb_auto_update_stage_fresh(preparedAt,CACurrentMediaTime());
+                for(NSString *marker in @[@"lock-ready",@"apply-ready",@"apply-go",@"transaction",@"ready",@"committed",@".apply-ready.tmp"]){
+                    if([NSFileManager.defaultManager fileExistsAtPath:[stage stringByAppendingPathComponent:marker]])reusable=NO;
+                }
+                if(reusable){
+                    self.autoUpdateStage=stage;self.autoUpdateTarget=target;self.autoUpdatePreparedAt=preparedAt;
+                    NSLog(@"Automatic update postponed: verified download retained");
+                }else{
+                    if(stopped)[self discardUpdateStage:stage];
+                    self.autoUpdateNextCheck=CACurrentMediaTime()+60;
+                    NSLog(@"Automatic update postponed: will recheck release");
+                }
+                [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;
+            }else{
+                if(stopped)[self discardUpdateStage:stage];
+                [self updateFailed:@"업데이트 적용 준비 실패" detail:log automatic:automatic];
+            }
         }
     }];
     [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
