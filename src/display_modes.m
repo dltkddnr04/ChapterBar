@@ -115,7 +115,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     uint64_t duration=cb_clock_seconds(d);
     if(!self.modeClockTotal||self.modeClockDuration!=duration){
         self.modeClockDuration=duration;self.modeClockTotal=CBModeFormat(d,d);
-        NSString *max=[NSString stringWithFormat:@"%@ / %@",self.modeClockTotal,self.modeClockTotal];
+        NSString *max=[NSString stringWithFormat:@"−%@ / %@",self.modeClockTotal,self.modeClockTotal];
         self.modeClockWidth=ceil([max sizeWithAttributes:CBModeClock()].width)+2;
     }
     double clock=fmin(w,self.modeClockWidth);
@@ -513,7 +513,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     // Reset a title after it leaves the screen, and bound retained state to
     // visible cards. Both color passes use the exact same sampled offset.
     for(NSArray *key in self.modeMarquees.allKeys)if(![self.modeMarqueeVisible containsObject:key])[self.modeMarquees removeObjectForKey:key];
-    NSString *clock=[NSString stringWithFormat:@"%@ / %@",CBModeFormat(t,d),self.modeClockTotal];
+    NSString *clock=[self clockAt:t duration:d total:self.modeClockTotal];
     double cw=fmin(w,self.modeClockWidth);
     if(self.modeLabelAlpha>0){
         NSDictionary *attr=CBModeClock();

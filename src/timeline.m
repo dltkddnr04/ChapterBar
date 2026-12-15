@@ -75,10 +75,22 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property double heatDecodeRetryAt;
 @end
 @implementation Timeline
+- (void)selectRemainingTime:(BOOL)remaining {
+    self.clockTracking=NO;
+    self.remainingTime=remaining;
+    self.needsDisplay=YES;
+    if(self.clockChanged)self.clockChanged(remaining);
+}
+- (NSString *)clockAt:(double)time duration:(double)duration total:(NSString *)label {
+    uint64_t total=cb_clock_seconds(duration);
+    // Subtract displayed whole seconds to keep the two readings complementary.
+    return [NSString stringWithFormat:@"%@%@ / %@",self.remainingTime?@"−":@"",
+            fmt(cb_clock_reading(time,total,self.remainingTime),total),label];
+}
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
 - (void)setFrameSize:(NSSize)size{
     if(!NSEqualSizes(size,self.frame.size)&&self.renderedMode!=CB_MODE_TIMELINE){
-        if(self.dragging||self.carouselTracking||self.titleScroll.manual)[self cancelInput];
+        if(self.clockTracking||self.dragging||self.carouselTracking||self.titleScroll.manual)[self cancelInput];
         self.modeTrackRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     }
     [super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
@@ -200,7 +212,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    [super viewDidMoveToWindow];self.clockTracking=NO;[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
@@ -464,10 +476,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(!self.clockTotalLabel||self.clockTotalSeconds!=totalSeconds){
         self.clockTotalSeconds=totalSeconds;
         self.clockTotalLabel=fmt(totalSeconds,totalSeconds);
-        NSString *maxTimeLabel=[NSString stringWithFormat:@"%@ / %@",self.clockTotalLabel,self.clockTotalLabel];
+        NSString *maxTimeLabel=[NSString stringWithFormat:@"−%@ / %@",self.clockTotalLabel,self.clockTotalLabel];
         self.clockReservedWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
     }
-    NSString *timeLabel=[NSString stringWithFormat:@"%@ / %@",fmt(cb_clock_seconds(time),totalSeconds),self.clockTotalLabel];
+    NSString *timeLabel=[self clockAt:time duration:d total:self.clockTotalLabel];
     CGFloat timeWidth=self.clockReservedWidth;
     double frameNow=CACurrentMediaTime();
     NSArray *cs=[self prepareGeometry];

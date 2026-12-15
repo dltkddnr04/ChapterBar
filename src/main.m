@@ -86,7 +86,19 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.modeMenuItem.action=self.enabled?@selector(returnToSystem:):@selector(toggle:);
     self.reopenMenuItem.hidden=!self.enabled;
     self.autoUpdateMenuItem.state=self.autoUpdateEnabled?NSControlStateValueOn:NSControlStateValueOff;
+    self.clockLockItem.state=self.timeline.clockLocked?NSControlStateValueOn:NSControlStateValueOff;
+    for(NSMenuItem *item in self.clockMenu.itemArray)
+        item.state=item.tag==(NSInteger)self.timeline.remainingTime?NSControlStateValueOn:NSControlStateValueOff;
     for(NSMenuItem *item in self.displayModeMenu.itemArray)item.state=item.tag==self.timeline.displayMode?NSControlStateValueOn:NSControlStateValueOff;
+}
+- (void)chooseClock:(NSMenuItem *)sender {
+    [self.timeline selectRemainingTime:sender.tag==1];
+}
+- (void)toggleClockLock:(id)sender {
+    self.timeline.clockTracking=NO;
+    self.timeline.clockLocked=!self.timeline.clockLocked;
+    [NSUserDefaults.standardUserDefaults setBool:self.timeline.clockLocked forKey:@"clockTouchLockedV1"];
+    [self updateStatusMenu];
 }
 - (void)chooseDisplayMode:(NSMenuItem *)sender {
     self.timeline.displayMode=cb_display_mode(sender.tag);
@@ -127,6 +139,12 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.timeline.displayMode=cb_display_mode([NSUserDefaults.standardUserDefaults integerForKey:@"displayModeV1"]);
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t,NSString *gesture){[weakSelf send:op time:t gesture:gesture];};
+    self.timeline.remainingTime=[NSUserDefaults.standardUserDefaults boolForKey:@"remainingTimeV1"];
+    self.timeline.clockLocked=[NSUserDefaults.standardUserDefaults boolForKey:@"clockTouchLockedV1"];
+    self.timeline.clockChanged=^(BOOL remaining){
+        [NSUserDefaults.standardUserDefaults setBool:remaining forKey:@"remainingTimeV1"];
+        [weakSelf updateStatusMenu];
+    };
     self.bar=[NSTouchBar new]; NSCustomTouchBarItem *item=[[NSCustomTouchBarItem alloc] initWithIdentifier:itemID];
     // Use AVKit's own private button factory, retaining the originating scrubber.
     if(![NSProcessInfo.processInfo.arguments containsObject:@"--appkit-button"]){ @try {
@@ -203,6 +221,16 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         choice.target=self;choice.tag=i;[self.displayModeMenu addItem:choice];
     }
     display.submenu=self.displayModeMenu;[menu addItem:display];
+    NSMenuItem *clockItem=[[NSMenuItem alloc] initWithTitle:@"시간 표시" action:NULL keyEquivalent:@""];
+    self.clockMenu=[[NSMenu alloc] initWithTitle:@"시간 표시"];
+    NSArray *clockNames=@[@"현재 재생 시간",@"남은 시간"];
+    for(NSInteger i=0;i<2;i++){
+        NSMenuItem *choice=[[NSMenuItem alloc] initWithTitle:clockNames[i] action:@selector(chooseClock:) keyEquivalent:@""];
+        choice.target=self;choice.tag=i;[self.clockMenu addItem:choice];
+    }
+    clockItem.submenu=self.clockMenu;[menu addItem:clockItem];
+    self.clockLockItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 시간 표시 변경 잠금" action:@selector(toggleClockLock:) keyEquivalent:@""];
+    self.clockLockItem.target=self;[menu addItem:self.clockLockItem];
     NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:@"터치 학습 초기화" action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[menu addItem:resetTouch];[menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];

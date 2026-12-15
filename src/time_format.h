@@ -14,6 +14,11 @@ static inline uint64_t cb_clock_seconds(double value){
     if(value>=(double)CB_CLOCK_MAX_SECONDS)return CB_CLOCK_MAX_SECONDS;
     return (uint64_t)floor(value);
 }
+static inline uint64_t cb_clock_reading(double time,uint64_t total,int remaining){
+    uint64_t elapsed=cb_clock_seconds(time);
+    if(elapsed>total)elapsed=total;
+    return remaining?total-elapsed:elapsed;
+}
 static inline unsigned cb_clock_digits(uint64_t n){
     unsigned width=1;while(n>=10){n/=10;width++;}return width;
 }

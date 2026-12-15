@@ -123,6 +123,26 @@ int main(void){@autoreleasepool{
             prev=cur;
         }
     }
+    Timeline *clockView=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    [clockView acceptState:state(@[ch(0,@"Title")],12)];
+    __block int changes=0;
+    clockView.clockChanged=^(BOOL remaining){(void)remaining;changes++;};
+    clockView.displayMode=CB_MODE_WIDE;
+    [clockView beginX:540];[clockView endX:540 at:1];
+    assert(clockView.remainingTime&&changes==1&&!clockView.dragging);
+    clockView.displayMode=CB_MODE_TIMELINE;
+    assert([[clockView clockAt:599.9 duration:1409 total:@"23:29"] isEqual:@"−13:30 / 23:29"]);
+    assert([[clockView clockAt:1410 duration:1409 total:@"23:29"] isEqual:@"−00:00 / 23:29"]);
+    clockView.displayMode=CB_MODE_CAROUSEL;
+    [clockView beginX:540];[clockView endX:540 at:2];
+    assert(!clockView.remainingTime&&changes==2&&!clockView.carouselTracking);
+    [clockView beginX:540];[clockView endX:500 at:3];
+    [clockView beginX:540];[clockView cancelInput];[clockView endX:540 at:4];
+    clockView.clockLocked=YES;
+    [clockView beginX:540];[clockView endX:540 at:5];
+    assert(!clockView.remainingTime&&changes==2);
+    [clockView selectRemainingTime:YES];
+    assert(clockView.remainingTime&&changes==3);
     Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     assert(v.displayMode==CB_MODE_TIMELINE);
     NSArray *chapters=@[ch(0,@"Intro"),ch(10,@"A much longer chapter title that must fade at the right edge"),ch(100,@"End")];

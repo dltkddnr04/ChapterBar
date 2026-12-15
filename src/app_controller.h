@@ -14,7 +14,8 @@
 @property NSUInteger commandEpoch, presentationEpoch;
 @property(strong) NSCustomTouchBarItem *tray;
 @property(strong) NSStatusItem *status;
-@property(strong) NSMenu *displayModeMenu;
+@property(strong) NSMenu *displayModeMenu,*clockMenu;
+@property(strong) NSMenuItem *clockLockItem;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
 @property BOOL updating,autoUpdateEnabled,updateMenuTracking,autoUpdateDrainingPoll;
 @property(strong) NSMenuItem *autoUpdateMenuItem;

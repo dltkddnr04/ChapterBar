@@ -7,6 +7,10 @@
 FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font);
 @interface Timeline : NSView
 @property(nonatomic) CBDisplayMode displayMode;
+@property BOOL remainingTime,clockLocked,clockTracking;
+@property(copy) void (^clockChanged)(BOOL remaining);
+- (void)selectRemainingTime:(BOOL)remaining;
+- (NSString *)clockAt:(double)time duration:(double)duration total:(NSString *)label;
 @property(nonatomic) CBDisplayMode renderedMode;
 @property(nonatomic) BOOL resizingTrack;
 @property(nonatomic) double wideFraction, resizeProgress, contentFade;
