@@ -87,8 +87,10 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.reopenMenuItem.hidden=!self.enabled;
     self.autoUpdateMenuItem.state=self.autoUpdateEnabled?NSControlStateValueOn:NSControlStateValueOff;
     self.clockLockItem.state=self.timeline.clockLocked?NSControlStateValueOn:NSControlStateValueOff;
-    for(NSMenuItem *item in self.clockMenu.itemArray)
+    for(NSMenuItem *item in self.clockMenu.itemArray){
+        if(item.action!=@selector(chooseClock:))continue;
         item.state=item.tag==(NSInteger)self.timeline.remainingTime?NSControlStateValueOn:NSControlStateValueOff;
+    }
     for(NSMenuItem *item in self.displayModeMenu.itemArray)item.state=item.tag==self.timeline.displayMode?NSControlStateValueOn:NSControlStateValueOff;
 }
 - (void)chooseClock:(NSMenuItem *)sender {
@@ -207,12 +209,6 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
     versionItem.enabled=NO;[menu addItem:versionItem];
     [menu addItem:NSMenuItem.separatorItem];
-    self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
-    self.updateMenuItem.target=self;[menu addItem:self.updateMenuItem];
-    self.autoUpdateMenuItem=[[NSMenuItem alloc] initWithTitle:@"자동 업데이트" action:@selector(toggleAutoUpdate:) keyEquivalent:@""];
-    self.autoUpdateMenuItem.target=self;[menu addItem:self.autoUpdateMenuItem];
-    [menu addItem:NSMenuItem.separatorItem];
-    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[menu addItem:setupItem];
     NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:@"표시 모드" action:NULL keyEquivalent:@""];
     self.displayModeMenu=[[NSMenu alloc] initWithTitle:@"표시 모드"];
     NSArray *modeNames=@[@"타임라인",@"와이드",@"챕터 캐러셀"];
@@ -229,9 +225,25 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         choice.target=self;choice.tag=i;[self.clockMenu addItem:choice];
     }
     clockItem.submenu=self.clockMenu;[menu addItem:clockItem];
-    self.clockLockItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 시간 표시 변경 잠금" action:@selector(toggleClockLock:) keyEquivalent:@""];
-    self.clockLockItem.target=self;[menu addItem:self.clockLockItem];
-    NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:@"터치 학습 초기화" action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[menu addItem:resetTouch];[menu addItem:NSMenuItem.separatorItem];
+    [self.clockMenu addItem:NSMenuItem.separatorItem];
+    self.clockLockItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar에서 변경 잠금" action:@selector(toggleClockLock:) keyEquivalent:@""];
+    self.clockLockItem.target=self;[self.clockMenu addItem:self.clockLockItem];
+    [menu addItem:NSMenuItem.separatorItem];
+
+    NSMenuItem *settingsItem=[[NSMenuItem alloc] initWithTitle:@"설정" action:NULL keyEquivalent:@""];
+    NSMenu *settings=[[NSMenu alloc] initWithTitle:settingsItem.title];
+    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[settings addItem:setupItem];
+    NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:@"터치 학습 초기화" action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[settings addItem:resetTouch];
+    settingsItem.submenu=settings;[menu addItem:settingsItem];
+
+    NSMenuItem *updatesItem=[[NSMenuItem alloc] initWithTitle:@"업데이트" action:NULL keyEquivalent:@""];
+    NSMenu *updates=[[NSMenu alloc] initWithTitle:updatesItem.title];
+    self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
+    self.updateMenuItem.target=self;[updates addItem:self.updateMenuItem];
+    self.autoUpdateMenuItem=[[NSMenuItem alloc] initWithTitle:@"자동 업데이트" action:@selector(toggleAutoUpdate:) keyEquivalent:@""];
+    self.autoUpdateMenuItem.target=self;[updates addItem:self.autoUpdateMenuItem];
+    updatesItem.submenu=updates;[menu addItem:updatesItem];
+    [menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
     self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 다시 열기" action:@selector(manual:) keyEquivalent:@""];
