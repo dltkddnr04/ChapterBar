@@ -19,6 +19,21 @@ static id CBDecodeReply(NSString *text){
     self.targetState=cb_target_transition(self.targetState,CB_TARGET_INVALIDATE);self.targetUncertainSince=0;
     [self updatePlaybackButton];
 }
+- (void)beginPresentationTransition:(NSString *)reason settle:(double)settle {
+    double now=CACurrentMediaTime();
+    self.transitionStartedAt=now;self.transitionUntil=now+CB_TRANSITION_BURST_SECONDS;
+    self.transitionSequence++;self.discoveryResetPending=YES;
+    self.lastPollAt=0;self.lastFullPollAt=0;
+    self.reopenNotBefore=fmax(self.reopenNotBefore,now+settle);
+    NSLog(@"transition %lu %@ start; settle=%.0fms",(unsigned long)self.transitionSequence,reason,settle*1000);
+    // Re-arm the repeating scheduler now, not on the previous slow tick.
+    // A one-shot wake at the exact settle deadline avoids timer quantization.
+    NSUInteger sequence=self.transitionSequence;
+    double delay=fmax(0,self.reopenNotBefore-now);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if(sequence==self.transitionSequence&&self.enabled)[self tick:nil];
+    });
+}
 - (void)activeSpaceChanged:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(),^{
         if(!self.enabled||self.setupWizard.isRunning)return;
@@ -27,7 +42,8 @@ static id CBDecodeReply(NSString *text){
         [self invalidatePresentation];
         if(!hadTarget)[self dismissModal];
         [self resetBridgeBackoff];
-        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+CB_SPACE_SETTLE_SECONDS);
+        [self beginPresentationTransition:@"space" settle:CB_SPACE_SETTLE_SECONDS];
+        [self tick:nil];
     });
 }
 - (void)acceptSafariState:(NSDictionary *)obj {
@@ -49,7 +65,7 @@ static id CBDecodeReply(NSString *text){
         self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.playbackRequest=nil;self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);
         if(preserveDeferred)self.deferredPresentation=self.presentationEpoch;else self.deferredOp=nil;
         [self dismissModal];[self.timeline clearPending];
-        self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+CB_PRESENTATION_REOPEN_SECONDS);
+        [self beginPresentationTransition:@"document/mode" settle:CB_PRESENTATION_REOPEN_SECONDS];
     }
     self.targetUncertainSince=0;
     if(self.playbackRequest&&self.playbackDelivered){
@@ -74,7 +90,15 @@ static id CBDecodeReply(NSString *text){
     NSRunningApplication *activated=note.userInfo[NSWorkspaceApplicationKey];
     BOOL safariActivated=[activated.bundleIdentifier isEqualToString:@"com.apple.Safari"];
     dispatch_async(dispatch_get_main_queue(),^{
-        if(![self safariFront]){[self invalidatePresentation];return;}
+        if(![self safariFront]){
+            [self invalidatePresentation];
+            if(self.enabled&&!self.setupWizard.isRunning&&
+               [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.finder"]){
+                [self beginPresentationTransition:@"finder" settle:CB_SPACE_SETTLE_SECONDS];
+                [self tick:nil];
+            }else{self.transitionUntil=0;self.discoveryResetPending=NO;}
+            return;
+        }
         if(!self.enabled||self.setupWizard.isRunning)return;
         if(safariActivated){
             // Even if activation notifications are delivered after a rapid
@@ -82,8 +106,9 @@ static id CBDecodeReply(NSString *text){
             BOOL hadTarget=self.timeline.state!=nil||self.presented||self.targetUncertain;
             [self invalidatePresentation];
             if(!hadTarget)[self dismissModal];
-            self.reopenNotBefore=fmax(self.reopenNotBefore,CACurrentMediaTime()+CB_PRESENTATION_REOPEN_SECONDS);
-            NSLog(@"Safari activated: re-arm Touch Bar presentation");
+            [self beginPresentationTransition:@"safari activated" settle:CB_PRESENTATION_REOPEN_SECONDS];
+        }else if(!self.timeline.state){
+            [self beginPresentationTransition:@"fullscreen activation" settle:CB_SPACE_SETTLE_SECONDS];
         }
         [self resetBridgeBackoff];[self tick:nil];
     });
@@ -100,7 +125,8 @@ static id CBDecodeReply(NSString *text){
 }
 - (void)tick:(id)sender {
     TBSessionPhase phase=[self sessionPhase];
-    double interval=tb_scheduler_interval(phase,[self.timeline.state[@"paused"] boolValue],self.playbackRequest!=nil||self.busy||self.polling);
+    BOOL transitioning=tb_transition_active(CACurrentMediaTime(),self.transitionUntil);
+    double interval=tb_transition_scheduler_interval(phase,[self.timeline.state[@"paused"] boolValue],self.playbackRequest!=nil||self.busy||self.polling,transitioning);
     if(self.timer&&fabs(self.timer.timeInterval-interval)>1e-6){
         [self.timer invalidate];self.timer=[NSTimer timerWithTimeInterval:interval target:self selector:@selector(tick:) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
@@ -124,7 +150,7 @@ static id CBDecodeReply(NSString *text){
     BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
     BOOL interactive=browserScrub||[self.timeline.state[@"seeking"] boolValue]||self.timeline.pendingSeek||self.timeline.dragging;
     if(self.timeline.dragging&&self.timeline.moved&&pollNow-self.lastPreviewAt<.45)return;
-    if(pollNow-self.lastPollAt<tb_poll_interval(self.timeline.state!=nil,self.targetUncertain,interactive,[self.timeline.state[@"paused"] boolValue]))return;
+    if(pollNow-self.lastPollAt<tb_transition_poll_interval(self.timeline.state!=nil,self.targetUncertain,interactive,[self.timeline.state[@"paused"] boolValue],transitioning))return;
     BOOL fast=self.timeline.state&&!self.targetUncertain&&pollNow-self.lastFullPollAt<(interactive?2.0:1.0);
     NSString *routeDocument=self.timeline.state&&!self.targetUncertain?self.timeline.state[@"documentToken"]:nil;
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
@@ -141,14 +167,25 @@ static id CBDecodeReply(NSString *text){
     // falls back to full discovery without executing a side effect.
     NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"(()=>{if(window.__chapterBarOwner!=='%@')return '%@';return window.__chapterBarStateReaderV5(%@ [0],%@,%@ [1]);})()",self.bridgeOwner,cbRouteMiss,tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false",tokenJSON?:@"[\"\",\"\"]"]:nil;
     self.requestState=cb_request_transition(self.requestState,CB_BEGIN_POLL);NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
+    BOOL resetDiscovery=self.discoveryResetPending;self.discoveryResetPending=NO;
+    NSUInteger sequence=self.transitionSequence;double transitionStart=self.transitionStartedAt;
     dispatch_async(self.queue,^{@autoreleasepool{
-        BOOL failed=NO;NSString *result=evalJS(bootstrap,&failed,nil,routeDocument,routeFullscreen,fastJS);
+        double bridgeStart=CACurrentMediaTime();
+        if(resetDiscovery)CBResetSafariDiscoveryThrottle();
+        BOOL failed=NO;NSString *result=evalJSWithDiscoveryPriority(bootstrap,&failed,nil,routeDocument,routeFullscreen,fastJS,transitioning);
         id rawState=CBDecodeReply(result);
+        double bridgeEnd=CACurrentMediaTime();
         dispatch_async(dispatch_get_main_queue(),^{
             self.requestState=cb_request_transition(self.requestState,CB_END_POLL);
-            if(self.busy||epoch!=self.commandEpoch||presentation!=self.presentationEpoch)return;
+            if(self.busy||epoch!=self.commandEpoch||presentation!=self.presentationEpoch){
+                // The old read is fenced by epoch. Start the new discovery
+                // promptly when the serial queue becomes free.
+                if(!self.busy&&tb_transition_active(CACurrentMediaTime(),self.transitionUntil))[self tick:nil];
+                return;
+            }
             [self recordBridgeResult:failed];
-            if(!self.enabled||![self safariFront]){[self invalidatePresentation];return;}
+            TBSafariContext context=CBCurrentSafariContext();
+            if(!self.enabled||context==TB_SAFARI_NONE){[self invalidatePresentation];return;}
             // During fullscreen Space changes Safari may briefly return no
             // focused document. Retain the last display for a bounded grace
             // period, but block all commands until identity is verified again.
@@ -162,7 +199,7 @@ static id CBDecodeReply(NSString *text){
                 if(CACurrentMediaTime()-self.targetUncertainSince<.65)return;
             }
             NSDictionary *obj=tb_expand_state(rawState,self.timeline.state);
-            if(!tb_valid_state(obj)||!tb_safari_target_allowed(CBCurrentSafariContext(),[obj[@"fullscreenTarget"] boolValue])){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
+            if(!tb_valid_state(obj)||!tb_safari_target_allowed(context,[obj[@"fullscreenTarget"] boolValue])){[self invalidatePresentation];self.lastPollAt=CACurrentMediaTime();return;}
             BOOL modeChanged=![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
             if(self.targetUncertain||modeChanged){self.lastPollAt=0;self.lastFullPollAt=0;}
             if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]){
@@ -170,6 +207,9 @@ static id CBDecodeReply(NSString *text){
             if(![key isEqualToString:self.lastStateKey]){if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"state %@ diagnostics=%@",key,obj[@"diagnostics"]);self.lastStateKey=key;}
             }
             if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]&&(![self.timeline.state[@"documentToken"] isEqualToString:obj[@"documentToken"]]||![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]]))NSLog(@"FULLSCREEN target mode=%@ video=%@",[obj[@"fullscreenTarget"] boolValue]?@"focused-fullscreen":@"selected-tab",obj[@"id"]);
+            if(transitioning&&sequence==self.transitionSequence&&transitionStart>0){
+                NSLog(@"transition %lu verified: queue=%.1fms bridge+decode=%.1fms elapsed=%.1fms",(unsigned long)sequence,(bridgeStart-pollNow)*1000,(bridgeEnd-bridgeStart)*1000,(CACurrentMediaTime()-transitionStart)*1000);
+            }
             [self acceptSafariState:obj];
             if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)
                 dispatch_async(dispatch_get_main_queue(),^{if(presentation==self.presentationEpoch)[self tick:nil];});

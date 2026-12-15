@@ -51,11 +51,32 @@ static inline double tb_scheduler_interval(TBSessionPhase phase,bool paused,bool
     if(phase==TB_SESSION_IDLE&&paused&&!outstanding)return .05;
     return CB_ANIMATION_FRAME_INTERVAL;
 }
+// A bounded wake-up window, not a permanent increase in polling rate.
+// Even in a background phase, sample the native context briefly after a
+// Space change: Finder may become eligible only after the Space settles.
+static inline bool tb_transition_active(double now,double until){
+    return isfinite(now)&&isfinite(until)&&now<until;
+}
+static inline double tb_transition_scheduler_interval(TBSessionPhase phase,bool paused,bool outstanding,bool transitioning){
+    double normal=tb_scheduler_interval(phase,paused,outstanding);
+    if(transitioning&&phase!=TB_SESSION_DISABLED&&phase!=TB_SESSION_SETUP&&phase!=TB_SESSION_BACKOFF)
+        return fmin(normal,CB_TRANSITION_POLL_SECONDS);
+    return normal;
+}
+static inline double tb_transition_poll_interval(bool hasVideo,bool uncertain,bool interactive,bool paused,bool transitioning){
+    double normal=tb_poll_interval(hasVideo,uncertain,interactive,paused);
+    return transitioning?fmin(normal,CB_TRANSITION_POLL_SECONDS):normal;
+}
+static inline double tb_fullscreen_scan_interval(bool fullscreenOnly,bool nativeFullscreen,bool transitioning){
+    if(transitioning)return nativeFullscreen?.10:.20;
+    return fullscreenOnly?.20:.80;
+}
 static inline bool tb_session_can_send(TBSessionPhase phase){return phase==TB_SESSION_IDLE||phase==TB_SESSION_INTERACTIVE;}
 // Retry slowly after the initial activation window, without permanently
 // suppressing recovery after two missed requests or spinning the modal API.
 #define TB_PRESENTATION_RETRY_LIMIT 6u
 static inline double tb_presentation_retry_delay(unsigned attempts){
+    if(attempts==0)return CB_PRESENTATION_FIRST_RETRY_SECONDS;
     return CB_PRESENTATION_RETRY_SECONDS*(1u<<(attempts>4?3:attempts>1?attempts-1:0));
 }
 static inline bool tb_presentation_retry(bool requested,bool attached,bool busy,double elapsed,unsigned attempts){

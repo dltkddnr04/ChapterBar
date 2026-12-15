@@ -15,9 +15,12 @@
 #define CB_CLOCK_PREFLIGHT_SECONDS 0.300
 #define CB_CLOCK_WARMUP_SECONDS 0.50
 #define CB_ANIMATION_FRAME_INTERVAL (1.0/60.0)
-#define CB_PRESENTATION_REOPEN_SECONDS .12
-#define CB_SPACE_SETTLE_SECONDS .20
+#define CB_PRESENTATION_REOPEN_SECONDS .04
+#define CB_SPACE_SETTLE_SECONDS .05
+#define CB_PRESENTATION_FIRST_RETRY_SECONDS .15
 #define CB_PRESENTATION_RETRY_SECONDS .65
+#define CB_TRANSITION_BURST_SECONDS .60
+#define CB_TRANSITION_POLL_SECONDS .025
 #define CB_SEEK_CONFIRM_SECONDS .25
 // Shared opacity integrator; callers own their mode-specific label snapshots.
 static inline double cb_fade_alpha_step(double alpha,double elapsed,bool fadeIn){

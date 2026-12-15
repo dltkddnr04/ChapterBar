@@ -76,6 +76,9 @@ static NSString *guardedJS(NSString *js,BOOL requireFullscreen,NSString *expecte
 static NSInteger cbFullscreenWindow=0,cbFullscreenTab=0;
 static BOOL cbFullscreenUnfocused=NO;
 static double cbLastEmptyDiscovery=0,cbLastFullscreenAudit=0;
+void CBResetSafariDiscoveryThrottle(void){
+    cbLastEmptyDiscovery=0;cbLastFullscreenAudit=0;
+}
 NSString *const cbRouteMiss=@"__chapterbar_route_miss__";
 static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,BOOL residentReader){
     if(!routeDocument.length||(fullscreen&&(cbFullscreenWindow<=0||cbFullscreenTab<=0)))return cbRouteMiss;
@@ -103,7 +106,10 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     if(err)NSLog(@"Safari direct bridge: %@",err);
     return d.stringValue;
 }
-NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS) {
+NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS){
+    return evalJSWithDiscoveryPriority(bootstrap,failed,expectedDocument,routeDocument,fullscreen,fastJS,NO);
+}
+NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS,BOOL transitioning) {
     double started=NSProcessInfo.processInfo.systemUptime;
     TBSafariContext context=CBCurrentSafariContext();
     if(context==TB_SAFARI_NONE||(expectedDocument&&!tb_safari_target_allowed(context,fullscreen))){
@@ -131,8 +137,9 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
     }
     NSString *js=bootstrap();
     if(!js.length){if(failed)*failed=YES;return nil;}
-    BOOL nativeFullscreen=CBOnscreenSafariFullscreen();
-    if(fullscreenOnly&&!nativeFullscreen){if(failed)*failed=NO;return @"";}
+    // The Finder-only context already includes the native witness from
+    // this invocation. A separate fresh context check still precedes the AE.
+    BOOL nativeFullscreen=fullscreenOnly||CBOnscreenSafariFullscreen();
     NSString *ordinaryCandidate=nil;
     if(!expectedDocument&&!fullscreenOnly){
         NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||(document.hidden===true||document.visibilityState!=='visible')||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil,NO)];
@@ -153,13 +160,13 @@ NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,N
         if(error&&NSProcessInfo.processInfo.systemUptime-started>=1.5){if(failed)*failed=YES;return nil;}
         if(!routeDocument.length&&!error){
             double now=NSProcessInfo.processInfo.systemUptime;
-            if(now-cbLastEmptyDiscovery<.8){if(failed)*failed=NO;return nativeFullscreen?@"":(ordinaryCandidate?:@"");}
+            if(now-cbLastEmptyDiscovery<tb_fullscreen_scan_interval(NO,nativeFullscreen,transitioning)){if(failed)*failed=NO;return nativeFullscreen?@"":(ordinaryCandidate?:@"");}
             cbLastEmptyDiscovery=now;
         }
     }
     if(fullscreenOnly&&!expectedDocument&&!routeDocument.length){
         double now=NSProcessInfo.processInfo.systemUptime;
-        if(now-cbLastEmptyDiscovery<.20){if(failed)*failed=NO;return @"";}
+        if(now-cbLastEmptyDiscovery<tb_fullscreen_scan_interval(YES,nativeFullscreen,transitioning)){if(failed)*failed=NO;return @"";}
         cbLastEmptyDiscovery=now;
     }
     NSString *probe=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||!%@||(document.hidden===true||document.visibilityState!=='visible'))return 'other';return document.hasFocus()?'focused':(%@?'visible':'other');})()",fullscreenPredicate,nativeFullscreen?@"true":@"false"];

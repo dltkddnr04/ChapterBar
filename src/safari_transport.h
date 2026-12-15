@@ -8,4 +8,7 @@ extern NSString *const cbRouteMiss;
 // Calls must be serialized on the Safari queue.
 typedef NSString * (^CBBootstrap)(void);
 NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS);
+// Safari queue only. Reset timestamps, never skip target validation.
+void CBResetSafariDiscoveryThrottle(void);
+NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS,BOOL transitioning);
 #endif

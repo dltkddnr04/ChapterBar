@@ -42,6 +42,9 @@
 @property int instanceFD;
 @property BOOL emptyEscapeConfigured;
 @property double reopenNotBefore, bridgeRetryAt;
+@property double transitionStartedAt,transitionUntil;
+@property NSUInteger transitionSequence;
+@property BOOL discoveryResetPending;
 @property unsigned int bridgeFailures;
 @property(copy) dispatch_block_t pendingCommand;
 @property double pendingCommandDeadline;
@@ -67,6 +70,7 @@
 
 @interface Delegate (Session)
 - (void)invalidatePresentation;
+- (void)beginPresentationTransition:(NSString *)reason settle:(double)settle;
 - (void)activeSpaceChanged:(NSNotification *)note;
 - (void)acceptSafariState:(NSDictionary *)obj;
 - (void)frontApplicationChanged:(NSNotification *)note;

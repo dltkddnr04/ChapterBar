@@ -162,7 +162,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.playButton.accessibilityLabel=@"Play";
     PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
     panel.widthBudget=600;
-    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){d.presentationRetries=0;}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopTimeFadeTimer];}}};
+    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){d.presentationRetries=0;if(d.transitionStartedAt>0&&d.lastShowAt>=d.transitionStartedAt&&d.timeline.state){NSLog(@"transition %lu panel attached: request-to-attach=%.1fms total=%.1fms",(unsigned long)d.transitionSequence,(CACurrentMediaTime()-d.lastShowAt)*1000,(CACurrentMediaTime()-d.transitionStartedAt)*1000);d.transitionStartedAt=0;d.transitionUntil=0;}}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopTimeFadeTimer];}}};
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.
@@ -260,6 +260,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         if(self.presentationRetries<TB_PRESENTATION_RETRY_LIMIT)self.presentationRetries++;NSLog(@"Touch Bar presentation retry %u (panel unattached)",self.presentationRetries);[self dismissModal];self.reopenNotBefore=now+CB_PRESENTATION_REOPEN_SECONDS;return;
     }
     if(self.presented)return;self.lastShowAt=now;
+    if(self.transitionStartedAt>0)NSLog(@"transition %lu display request: %.1fms",(unsigned long)self.transitionSequence,(now-self.transitionStartedAt)*1000);
     NSArray *args=NSProcessInfo.processInfo.arguments;
     BOOL legacy=(![args containsObject:@"--experimental-placement"]&&!self.emptyEscapeConfigured)||[args containsObject:@"--legacy-modal"],showClose=!self.emptyEscapeConfigured||[args containsObject:@"--show-close-box"];
     if(!legacy&&!showClose){
@@ -300,6 +301,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         else NSLog(@"manual reopen: Safari is not running");
     }
     // Always validate a fresh sample before reopening; the active tab may have changed.
+    [self beginPresentationTransition:@"manual reopen" settle:0];
     dispatch_async(dispatch_get_main_queue(),^{[self tick:nil];});
 }
 - (void)quit:(id)sender {[NSApp terminate:nil];}
