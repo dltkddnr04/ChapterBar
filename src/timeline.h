@@ -4,6 +4,7 @@
 #import "adaptive_touch.h"
 #import "request_state.h"
 #import "display_modes.h"
+FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font);
 @interface Timeline : NSView
 @property(nonatomic) CBDisplayMode displayMode;
 @property(nonatomic) CBDisplayMode renderedMode;

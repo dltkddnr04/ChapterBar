@@ -351,7 +351,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         if(seg.width<=0)continue;
         double filled=tb_segment_fill(seg,playhead);
         if(filled>0)[fill appendBezierPathWithRoundedRect:CBModeRect(seg.left,y,filled,5) xRadius:2 yRadius:2];
-        if(seg.width>8){
+        {
             double alpha=i==active?self.wideFraction:1;
             NSSize widths=NSZeroSize;
             if(moving){

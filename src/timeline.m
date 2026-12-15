@@ -21,10 +21,9 @@ static NSString *fmt(uint64_t seconds,uint64_t total){
 }
 // Literal periods keep the dots on the same baseline in Latin and CJK text.
 static NSString *const CBTouchDots=@"...";
-static NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font){
+NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font){
     if([title sizeWithAttributes:font].width<=width)return title;
-    CGFloat available=width-[CBTouchDots sizeWithAttributes:font].width;
-    if(available<0)return @"";
+    if(!title.length||width<=0)return @"";
     NSUInteger lo=0,hi=title.length;
     while(lo<hi){
         NSUInteger mid=lo+(hi-lo)/2;
@@ -32,6 +31,10 @@ static NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font){
         NSString *prefix=[title substringToIndex:NSMaxRange(cluster)];
         if([[prefix stringByAppendingString:CBTouchDots] sizeWithAttributes:font].width<=width)lo=NSMaxRange(cluster);
         else hi=cluster.location;
+    }
+    if(!lo){
+        NSString *first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
+        return [first sizeWithAttributes:font].width<=width?first:@"";
     }
     return [[title substringToIndex:lo] stringByAppendingString:CBTouchDots];
 }
@@ -360,7 +363,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     return tb_clamp(external?externalTime:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
 }
 - (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths {
-    if(!title.length||alpha<=0||NSWidth(rect)<=8)return;
+    if(!title.length||alpha<=0||NSWidth(rect)<=0)return;
     static NSDictionary *attr;
     static CGFloat dotsWidth;
     static CGGradientRef edge;
@@ -380,7 +383,14 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         width=@([title sizeWithAttributes:attr].width);
         [self.bottomWidths setObject:width forKey:title];
     }
-    if(!moving){
+    CGFloat firstWidth=0,withDots=0,maskAlpha=0;
+    if(moving&&width.doubleValue>NSWidth(rect)){
+        NSString *first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
+        firstWidth=[first sizeWithAttributes:attr].width;
+        if(firstWidth>NSWidth(rect))return;
+        withDots=fmax(firstWidth+dotsWidth,[[first stringByAppendingString:CBTouchDots] sizeWithAttributes:attr].width);
+    }
+    if(!moving||NSWidth(rect)<withDots){
         // Draw one complete string at rest. Only chapter visibility affects opacity.
         NSString *label=title;
         if(width.doubleValue>NSWidth(rect)){
@@ -401,21 +411,33 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     CBBottomLabel l=cb_bottom_label(NSWidth(rect),width.doubleValue,dotsWidth);
     l.dotsAlpha=cb_dots_alpha(NSWidth(rect),width.doubleValue,widths.width,widths.height);
-    CGFloat x=NSMinX(rect),y=NSMinY(rect),opacity=alpha*l.opacity;
+    maskAlpha=l.dotsAlpha;
+    // Protect the first complete character from both the mask and the dots.
+    if(withDots>0){
+        double room=fmin(4,fmax(0,fmax(widths.width,widths.height)-withDots));
+        if(room>0)l.dotsAlpha*=cb_label_ease((NSWidth(rect)-withDots)/room);
+        l.fadeStart=fmax(l.fadeStart,firstWidth);
+    }
+    CGFloat x=NSMinX(rect),y=NSMinY(rect),opacity=alpha;
     CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
     [NSGraphicsContext saveGraphicsState];NSRectClip(rect);
     CGContextSetAlpha(ctx,opacity);
-    if(l.dotsAlpha>0&&edge&&l.dotsX>l.fadeStart){
+    if(maskAlpha>0&&edge&&l.dotsX>l.fadeStart){
         // Isolate the eraser so it cannot affect the heatmap or adjacent titles.
         CGContextBeginTransparencyLayer(ctx,NULL);
         [title drawAtPoint:NSMakePoint(x,y) withAttributes:attr];
         CGContextSaveGState(ctx);
         CGContextSetBlendMode(ctx,kCGBlendModeDestinationOut);
-        CGContextSetAlpha(ctx,l.dotsAlpha);
+        CGContextSetAlpha(ctx,maskAlpha);
         CGContextDrawLinearGradient(ctx,edge,CGPointMake(x+l.fadeStart,y),
                                     CGPointMake(x+l.dotsX,y),kCGGradientDrawsAfterEndLocation);
         CGContextRestoreGState(ctx);
         CGContextEndTransparencyLayer(ctx);
+        CGContextSetAlpha(ctx,opacity*l.dotsAlpha);
+        [CBTouchDots drawAtPoint:NSMakePoint(x+l.dotsX,y) withAttributes:attr];
+    }else if(withDots>0&&l.dotsX<=l.fadeStart){
+        NSString *first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
+        [first drawAtPoint:NSMakePoint(x,y) withAttributes:attr];
         CGContextSetAlpha(ctx,opacity*l.dotsAlpha);
         [CBTouchDots drawAtPoint:NSMakePoint(x+l.dotsX,y) withAttributes:attr];
     }else{
@@ -481,7 +503,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         TBSegment seg=cachedSegments[i];
         CGFloat left=seg.left,width=seg.width;
         double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
-        if(width<=8||alpha<=0)continue;
+        if(width<=0||alpha<=0)continue;
         NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";
         if(_chapterFade.phase!=TB_CHAPTER_STABLE&&(long)i==_chapterFade.other.index)title=self.otherChapterTitle?:@"";
         [self drawBottomLabel:title inRect:NSMakeRect(left,0,width,10) alpha:alpha moving:NO widths:NSZeroSize];

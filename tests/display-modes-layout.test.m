@@ -43,6 +43,16 @@ static void test_carousel_pan(void){
     assert(cb_pan_value(&edge,view,length,2)==0&&!edge.running);
 }
 int main(void){@autoreleasepool{
+    NSDictionary *labelFont=@{NSFontAttributeName:[NSFont systemFontOfSize:8]};
+    for(NSString *first in @[@"대",@"W",@"e\u0301",@"👩‍💻"]){
+        NSString *title=[first stringByAppendingString:@"한민국 긴 제목"];
+        CGFloat one=[first sizeWithAttributes:labelFont].width;
+        NSString *dotted=[first stringByAppendingString:@"..."];
+        assert([CBFitTitle(title,one,labelFont) isEqualToString:first]);
+        assert(CBFitTitle(title,one-.01,labelFont).length==0);
+        assert([CBFitTitle(title,[dotted sizeWithAttributes:labelFont].width,labelFont) isEqualToString:dotted]);
+        assert([CBFitTitle(title,[title sizeWithAttributes:labelFont].width,labelFont) isEqualToString:title]);
+    }
     test_carousel_pan();
     for(int i=0;i<=100;i++){
         double w=49.9+i*.002;
