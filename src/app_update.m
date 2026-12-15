@@ -46,7 +46,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
 }
 - (void)setUpdateBusy:(BOOL)busy title:(NSString *)title {
     self.updating=busy;
-    self.updateMenuItem.title=title?:(self.autoUpdateStage?@"준비된 업데이트 설치…":@"업데이트 확인…");
+    self.updateMenuItem.title=title?:@"업데이트 확인…";
     self.updateMenuItem.action=busy?NULL:@selector(checkUpdate:);
     self.updateMenuItem.enabled=!busy;
 }
@@ -174,32 +174,43 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     if(!script.length||!CBValidVersion(current)){[self updateFailed:@"업데이트 확인 실패" detail:@"설치 파일을 다시 확인해 주세요." automatic:automatic];return;}
     [self setUpdateBusy:YES title:@"업데이트 확인 중…"];
     self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_CHECK_SECONDS;
-    runUpdateTask(script,@[@"check"],^(int status,NSString *output){
-        if(status!=0||!CBValidVersion(output)){[self updateFailed:@"업데이트 확인 실패" detail:output automatic:automatic];return;}
-        if([output compare:current options:NSNumericSearch]!=NSOrderedDescending){
-            [self setUpdateBusy:NO title:nil];if(!automatic)[self updateNotice:@"현재 최신 버전입니다" detail:[self versionLabel]];return;
+    runUpdateTask(script,@[@"check",current],^(int status,NSString *output){
+        if(status!=0||!CBValidVersion(output)){
+            // A previously downloaded update is not proof of current release
+            // metadata. Do not install it after a failed fresh lookup.
+            [self clearPreparedUpdate];[self updateFailed:@"업데이트 확인 실패" detail:output automatic:automatic];return;
         }
+        NSComparisonResult comparison=[output compare:current options:NSNumericSearch];
+        if(comparison==NSOrderedAscending){
+            [self clearPreparedUpdate];[self updateFailed:@"최신 버전 확인 실패" detail:[NSString stringWithFormat:@"설치: v%@ / 서버: v%@. 서버 응답이 이전 버전입니다.",current,output] automatic:automatic];return;
+        }
+        if(comparison==NSOrderedSame){
+            [self clearPreparedUpdate];[self setUpdateBusy:NO title:nil];
+            if(!automatic)[self updateNotice:@"현재 최신 버전입니다" detail:[NSString stringWithFormat:@"설치: v%@\nGitHub 릴리스: v%@",current,output]];
+            return;
+        }
+        if(self.autoUpdateStage&&(![self.autoUpdateTarget isEqualToString:output]||
+            !cb_auto_update_stage_fresh(self.autoUpdatePreparedAt,CACurrentMediaTime())))[self clearPreparedUpdate];
         if(automatic){
             NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
             BOOL same=[[defaults stringForKey:CBAutoTarget] isEqualToString:output];
             if(!self.autoUpdateEnabled||!cb_auto_update_retry_allowed(same,[defaults doubleForKey:CBAutoRetry],NSDate.date.timeIntervalSince1970)){
-                [self setUpdateBusy:NO title:nil];return;
+                [self clearPreparedUpdate];[self setUpdateBusy:NO title:nil];return;
             }
-        }else if(![self confirmUpdate:output current:current]){[self setUpdateBusy:NO title:nil];return;}
+            if(self.autoUpdateStage){[self setUpdateBusy:NO title:nil];return;}
+        }else {
+            if(![self confirmUpdate:output current:current]){[self setUpdateBusy:NO title:nil];return;}
+            if(self.autoUpdateStage&&[self.autoUpdateTarget isEqualToString:output]){
+                NSString *stage=self.autoUpdateStage;self.autoUpdateStage=nil;self.autoUpdateTarget=nil;
+                [self applyPreparedStage:stage target:output automatic:NO];return;
+            }
+        }
         [self prepareUpdate:output current:current automatic:automatic];
     });
 }
 - (void)checkUpdate:(id)sender {
     if(self.updating)return;
-    if(self.autoUpdateStage&&!cb_auto_update_stage_fresh(self.autoUpdatePreparedAt,CACurrentMediaTime()))[self clearPreparedUpdate];
-    if(self.autoUpdateStage){
-        [self setUpdateBusy:YES title:@"업데이트 확인 중…"];
-        NSString *stage=self.autoUpdateStage,*target=self.autoUpdateTarget;
-        if(![self confirmUpdate:target current:CBUpdateVersion()]){[self setUpdateBusy:NO title:nil];return;}
-        if(![stage isEqualToString:self.autoUpdateStage]){[self setUpdateBusy:NO title:nil];return;}
-        self.autoUpdateStage=nil;self.autoUpdateTarget=nil;
-        [self applyPreparedStage:stage target:target automatic:NO];return;
-    }
+    // Manual check always asks GitHub even if an earlier version is staged.
     [self performUpdateCheck:NO];
 }
 - (void)autoUpdateTick:(id)sender {
@@ -207,6 +218,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     double now=CACurrentMediaTime();
     if(self.autoUpdateStage){
         if(!cb_auto_update_stage_fresh(self.autoUpdatePreparedAt,now)){[self clearPreparedUpdate];self.autoUpdateNextCheck=now;return;}
+        // Continue checking while waiting for a safe restart so the staged
+        // version cannot indefinitely hide a newer release.
+        if(now>=self.autoUpdateNextCheck){[self performUpdateCheck:YES];return;}
         double since=self.autoUpdateIdleSince;BOOL ready=cb_auto_update_idle(&since,now,[self automaticUpdateSafe]);self.autoUpdateIdleSince=since;
         if(ready){
             NSString *stage=self.autoUpdateStage,*target=self.autoUpdateTarget;

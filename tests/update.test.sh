@@ -67,3 +67,13 @@ approval_matches "$stage" "$$" 0.3.26
 rm "$stage/apply-go"; ln -s "$stage/prepared-owner" "$stage/apply-go"
 ! approval_matches "$stage" "$$" 0.3.26
 echo 'PASS: explicit update handoff approval'
+
+latest_release_version(){ echo 0.3.26; }
+[[ "$(check_latest 0.3.26)" == 0.3.26 ]]
+# die exits the updater subprocess, so exercise failures in a subshell.
+if (check_latest 0.3.27); then echo 'Incorrectly accepted stale server result' >&2; exit 1; fi
+latest_release_version(){ echo 0.3.28; }
+[[ "$(check_latest 0.3.27)" == 0.3.28 ]]
+latest_release_version(){ return 1; }
+if (check_latest 0.3.27); then echo 'Incorrectly accepted failed lookup' >&2; exit 1; fi
+echo 'PASS: older or unavailable server metadata cannot report up-to-date'

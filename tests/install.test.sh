@@ -21,3 +21,27 @@ cat "$tmp/SHA256SUMS.txt" >>"$tmp/duplicate"
 printf 'changed archive\n' >>"$tmp/$asset"
 ! verify_archive "$tmp/$asset" "$tmp/SHA256SUMS.txt"
 printf 'PASS: installer release URL and checksum validation\n'
+
+# Test API pagination, stale metadata, and partial publication without network.
+release_page_fetch(){ printf '%s' "$1" > "$2"; }
+release_page_parse(){
+    case "$(cat "$1")" in
+        1) echo '100 0.3.26 ready' ;;
+        2) echo '3 0.3.27 ready' ;;
+        *) return 1 ;;
+    esac
+}
+[[ "$(latest_release_version)" == 0.3.27 ]]
+release_page_parse(){ echo '1 0.3.28 pending'; }
+! latest_release_version
+release_page_parse(){ echo '0 none none'; }
+! latest_release_version
+release_page_fetch(){ return 22; }
+! latest_release_version
+echo 'PASS: metadata pagination and fail-closed API results'
+# On macOS exercise the exact JXA parser used in production as well.
+if [[ $(uname -s) == Darwin ]]; then
+    printf '%s' '[{"tag_name":"v0.3.27","draft":false,"prerelease":false,"published_at":"2026-12-15T00:00:00Z","assets":[{"name":"ChapterBar-macOS-universal.zip","state":"uploaded","size":100},{"name":"SHA256SUMS.txt","state":"uploaded","size":97}]}]' > "$tmp/api.json"
+    # The earlier shell mock shadows this function; invoke the real command.
+    [[ "$(/usr/bin/osascript -l JavaScript -e "$(release_selector_source)" "$tmp/api.json")" == '1 0.3.27 ready' ]]
+fi

@@ -47,12 +47,15 @@ download(){
     curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --connect-timeout 15 --max-time 180 "$@"
 }
 check_latest(){
-    local url tag
-    url=$(download -o /dev/null -w '%{url_effective}' "$repo/releases/latest")
-    tag=$(release_tag "$url") || die "Unexpected release URL"
-    local v
-    v=$(printf '%s' "$tag" | cut -c2-)
+    local current="${1:-}" v
+    v=$(latest_release_version) || die "Could not establish the latest complete release."
     valid_version "$v" || die "Invalid release version"
+    if [[ -n "$current" ]]; then
+        valid_version "$current" || die "Invalid installed version"
+        if newer "$current" "$v"; then
+            die "Server returned older v$v than installed v$current; latest version not established."
+        fi
+    fi
     printf '%s\n' "$v"
 }
 prepare(){
@@ -209,7 +212,7 @@ run_updater(){
     [[ "$(uname -s)" == Darwin && "$(id -u)" != 0 ]] || die "Normal macOS user required."
     case "$1" in
         recover) [[ "$#" == 4 ]] || die "Invalid arguments"; recover_on_launch "$2" "$3" "$4" ;;
-        check) [[ "$#" == 1 ]] || die "Invalid arguments"; check_latest ;;
+        check) [[ "$#" == 1 || "$#" == 2 ]] || die "Invalid arguments"; check_latest "${2:-}" ;;
         prepare) [[ "$#" == 4 || "$#" == 5 ]] || die "Invalid arguments"; prepare "$2" "$3" "$4" "${5:-}" ;;
         discard) [[ "$#" == 4 ]] || die "Invalid arguments"; discard_prepared "$2" "$3" "$4" ;;
         apply) [[ "$#" == 5 || "$#" == 6 ]] || die "Invalid arguments"; apply_update "$2" "$3" "$4" "$5" "${6:-legacy}" ;;
