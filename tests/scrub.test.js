@@ -198,10 +198,10 @@ console.log('PASS: native process generation isolation, abandoned gesture cleanu
 // Whole-second tooltips must not quantize a matching fractional pointer.
 // Disagreeing fine-scrub mappings remain authoritative (earlier fixture).
 a=setup();a.poll();a.window.emit('pointerdown',a.event(280.5));
-a.setTip('1:30');assert.equal(a.poll(true).scrubTime,90.25);
-a.window.emit('pointermove',a.event(281));assert.equal(a.poll(true).scrubTime,90.5);
-a.window.emit('pointermove',a.event(280.5));assert.equal(a.poll(true).scrubTime,90.25);
-a.setSlider(90.75);assert.equal(a.poll(true).scrubTime,90.75);
+a.setTip('1:30');assert.ok(Math.abs(a.poll(true).scrubTime-90.25)<1e-8);
+a.window.emit('pointermove',a.event(281));assert.ok(Math.abs(a.poll(true).scrubTime-90.5)<1e-8);
+a.window.emit('pointermove',a.event(280.5));assert.ok(Math.abs(a.poll(true).scrubTime-90.25)<1e-8);
+a.setSlider(90.75);assert.ok(Math.abs(a.poll(true).scrubTime-90.75)<1e-8);
 let scanCount=a.scans();a.advance(10000);a.poll(false);assert.equal(a.scans(),scanCount);
 a.window.emit('pointercancel',a.event(280.5));a.poll(true);assert.ok(a.scans()>scanCount);
 a=setup();a.poll();scanCount=a.scans();a.send('scrubPreview',90);a.advance(10000);

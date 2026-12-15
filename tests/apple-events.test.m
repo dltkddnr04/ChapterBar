@@ -9,7 +9,7 @@ int main(void){@autoreleasepool{
     for(int i=1;i<=10;i++){
         NSAppleEventDescriptor *event=CBScriptHandlerEvent(@"cbtest",@[[NSAppleEventDescriptor descriptorWithString:@"test"],[NSAppleEventDescriptor descriptorWithInt32:i]]);
         NSAppleEventDescriptor *reply=[script executeAppleEvent:event error:&error];
-        assert([reply.stringValue isEqualToString:[NSString stringWithFormat:@"test%d",i]]);
+        assert(([reply.stringValue isEqualToString:[NSString stringWithFormat:@"test%d",i]]));
     }
     NSAppleEventDescriptor *window=CBSpecifier('cwin','ID  ',[NSAppleEventDescriptor descriptorWithInt32:42],[NSAppleEventDescriptor nullDescriptor]);
     assert(window&&window.descriptorType=='obj ');
