@@ -35,13 +35,14 @@
     self.command(@"scrubPreview",self.dragTime,self.scrubGesture);
 }
 - (void)beginX:(CGFloat)x {
-    if(self.modeTransitionTimer)return;
+    if(self.modeTransitionTimer||self.titleScroll.tracking)return;
     if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input began mode=%ld x=%.1f width=%.1f browser=%d settling=%d",(long)self.displayMode,x,self.bounds.size.width,[self.state[@"scrubbing"] boolValue],[self.state[@"scrubSettling"] boolValue]);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
     if(self.displayMode==CB_MODE_CAROUSEL){[self beginCarouselAt:x];return;}
     if(self.displayMode==CB_MODE_WIDE){
         double now=CACurrentMediaTime();
         if(NSIsEmptyRect(self.modeTrackRect))[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
+        if([self beginTitleAt:x])return;
         NSRect r=self.modeTrackRect;if(r.size.width<8||x<NSMinX(r)||x>NSMaxX(r))return;
         self.modeInputRect=r;
         CBModeMotion motion=self.wideMotion;cb_motion_target(&motion,self.wideRenderedLayout.titleWidth,now,0,true);self.wideMotion=motion;
@@ -51,6 +52,7 @@
     self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();TBTouchModel model=self.touchModel;self.inputThreshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
 }
 - (void)endX:(CGFloat)x at:(double)timestamp {
+    if(self.titleScroll.tracking){[self moveTitleTo:x release:YES];return;}
     if(self.displayMode==CB_MODE_CAROUSEL){[self endCarouselAt:x];return;}
     if(!self.dragging)return;
     if(!isfinite(x)||self.bounds.size.width<8){[self cancelInput];return;}
@@ -70,6 +72,7 @@
 }
 - (void)cancelInput {
     if(self.dragging||self.carouselTracking)NSLog(@"input cancelled: mode=%ld drag=%d carousel=%d",(long)self.displayMode,self.dragging,self.carouselTracking);
+    self.titleScroll=(CBTitleScroll){0};
     [self cancelCarouselInput];
     NSString *gesture=self.scrubGesture;self.scrubGesture=nil;
     self.dragging=NO;self.touchIdentity=nil;self.dragVideoID=nil;self.needsDisplay=YES;
@@ -83,7 +86,7 @@
     }
 }
 - (void)touchesMovedWithEvent:(NSEvent *)event {
-    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&(self.dragging||self.carouselTracking)){CGFloat x=[t locationInView:self].x;if(self.carouselTracking)[self moveCarouselTo:x];else {[self updateDragX:x];[self sendScrubPreview];}}
+    for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])if([t.identity isEqual:self.touchIdentity]&&(self.dragging||self.carouselTracking||self.titleScroll.tracking)){CGFloat x=[t locationInView:self].x;if(self.titleScroll.tracking)[self moveTitleTo:x release:NO];else if(self.carouselTracking)[self moveCarouselTo:x];else {[self updateDragX:x];[self sendScrubPreview];}}
 }
 - (void)touchesEndedWithEvent:(NSEvent *)event {
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
@@ -95,7 +98,7 @@
     }
 }
 - (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
-- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&(self.dragging||self.carouselTracking)){CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;if(self.carouselTracking)[self moveCarouselTo:x];else {[self updateDragX:x];[self sendScrubPreview];}}}
+- (void)mouseDragged:(NSEvent *)e {if(!self.touchIdentity&&(self.dragging||self.carouselTracking||self.titleScroll.tracking)){CGFloat x=[self convertPoint:e.locationInWindow fromView:nil].x;if(self.titleScroll.tracking)[self moveTitleTo:x release:NO];else if(self.carouselTracking)[self moveCarouselTo:x];else {[self updateDragX:x];[self sendScrubPreview];}}}
 - (void)scrollWheel:(NSEvent *)event {
     if(self.modeTransitionTimer)return;
     if(self.displayMode!=CB_MODE_CAROUSEL){[super scrollWheel:event];return;}

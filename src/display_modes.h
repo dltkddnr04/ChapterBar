@@ -200,6 +200,59 @@ static inline double cb_marquee_step(CBMarquee *m,double natural,double width,do
     }
     return m->offset;
 }
+// x is the signed origin of the text, the inverse of the marquee offset.
+typedef struct {
+    CBCarouselPan pan;
+    CBMarquee saved;
+    double anchor,pausedAt;
+    double x,origin,finger,view,length,returnAt;
+    bool manual,tracking,reduced;
+} CBTitleScroll;
+static inline bool cb_title_begin(CBTitleScroll *s,double view,double length,double finger,double now,bool reduced){
+    if(s->tracking||view<=0||length<=view+.5||finger<0||finger>=view||!isfinite(finger))return false;
+    double x=s->x;
+    double anchor=cb_carousel_offset(view,length,x);
+    CBMarquee saved=s->saved;
+    if(s->manual||!saved.valid){
+        saved=(CBMarquee){.valid=true,.offset=-anchor,.last=now,.holdUntil=now};
+    }
+    *s=(CBTitleScroll){.anchor=anchor,.saved=saved,.pausedAt=now,.x=x,.origin=x,.finger=finger,.view=view,.length=length,
+        .manual=true,.tracking=true,.reduced=reduced,.pan={.sampleTime=now,.sampleX=x}};
+    return true;
+}
+static inline void cb_title_move(CBTitleScroll *s,double finger,double now){
+    if(!s->tracking||!isfinite(finger))return;
+    double dx=finger-s->finger;
+    s->x=s->reduced?cb_carousel_offset(s->view,s->length,s->origin+dx):
+        cb_pan_drag(s->view,s->length,s->origin,dx);
+    cb_pan_sample(&s->pan,s->x,now);
+}
+static inline void cb_title_end(CBTitleScroll *s,double now){
+    if(!s->tracking)return;
+    s->tracking=false;
+    if(!s->reduced)cb_pan_release(&s->pan,s->view,s->length,s->x,now);
+    if(!s->pan.running){s->origin=s->x;s->returnAt=now+CB_CAROUSEL_BROWSE_SECONDS;}
+}
+static inline void cb_title_step(CBTitleScroll *s,double now){
+    if(!s->manual||s->tracking)return;
+    if(s->pan.running){
+        s->x=cb_pan_value(&s->pan,s->view,s->length,now);
+        if(s->pan.running)return;
+        s->origin=s->x;s->returnAt=now+CB_CAROUSEL_BROWSE_SECONDS;
+    }
+    if(now<s->returnAt)return;
+    s->anchor=cb_carousel_offset(s->view,s->length,s->anchor);
+    CBModeMotion home={s->origin,s->anchor,s->returnAt,CB_CAROUSEL_SLIDE_SECONDS,true};
+    if(s->reduced||!cb_motion_active(home,now)){
+        CBMarquee resume=s->saved;
+        resume.offset=-s->anchor;
+        resume.last=now;
+        resume.holdUntil=now+fmax(0,resume.holdUntil-s->pausedAt);
+        *s=(CBTitleScroll){.x=s->anchor,.saved=resume};
+        return;
+    }
+    s->x=cb_motion_value(home,now);
+}
 // Wide has a single title snapshot, unlike the timeline's paired labels.
 // Return true only when the caller should replace the snapshot.
 typedef enum {CB_WIDE_STABLE=0,CB_WIDE_OUT,CB_WIDE_IN} CBWideFadePhase;

@@ -73,6 +73,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselEdgeState=(CBCarouselEdgeState){0};self.carouselEdges=(CBCarouselEdges){0};
     self.modeTrackRect=NSZeroRect;self.modeInputRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     self.wideRenderedLayout=(CBWideLayout){0};
+    self.titleScroll=(CBTitleScroll){0};
     self.wideTitleFade=(CBWideFade){0};self.wideShownTitleKey=nil;
     self.wideGeometryChapters=nil;self.wideGeometrySegments=nil;self.wideGeometryMask=nil;self.wideGeometryBars=nil;
     self.carouselChapters=nil;self.carouselGeometry=nil;self.carouselLength=0;self.carouselCachedWidth=0;
@@ -124,6 +125,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         NSArray *requested=@[@(CBActive(CBModeChapters(self.state),time)),[self wideTitleAt:time]?:@""];
         CBWideFade fade=self.wideTitleFade;
         if(cb_wide_fade_step(&fade,[self.wideShownTitleKey isEqualToArray:requested],now)){
+            self.titleScroll=(CBTitleScroll){0};
             self.wideShownTitleKey=requested;
             [self.modeMarquees removeAllObjects];
         }
@@ -308,11 +310,56 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;self.carouselBrowseUntil=0;
     self.carouselScrubbing=NO;self.carouselPressedIndex=-1;self.carouselExpandedIndex=-1;self.carouselExpandMotion=(CBModeMotion){0};
 }
+- (BOOL)beginTitleAt:(CGFloat)x {
+    CBWideLayout l=self.wideRenderedLayout;
+    CBTitleScroll s=self.titleScroll;
+    double length=[self modeTitleWidth:self.wideShownTitleKey.lastObject];
+    if(!cb_title_begin(&s,l.titleWidth,length,x-l.titleX,CACurrentMediaTime(),
+                       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion))return NO;
+    self.titleScroll=s;
+    self.needsDisplay=YES;
+    return YES;
+}
+- (void)moveTitleTo:(CGFloat)x release:(BOOL)release {
+    CBTitleScroll s=self.titleScroll;
+    double now=CACurrentMediaTime();
+    cb_title_move(&s,x-self.wideRenderedLayout.titleX,now);
+    if(release)cb_title_end(&s,now);
+    self.titleScroll=s;
+    self.needsDisplay=YES;
+}
+- (double)wideOffsetForWidth:(double)width natural:(double)natural now:(double)now {
+    CBTitleScroll s=self.titleScroll;
+    if(s.manual&&fabs(width-s.view)>.001){
+        // Keep the visible text position if the title column is still resizing.
+        if(natural<=width+.5||width<=0)s=(CBTitleScroll){0};
+        else{
+            s.view=width;
+            if(!s.tracking&&!s.pan.running){
+                s.origin=cb_carousel_offset(width,natural,s.origin);
+                s.x=cb_carousel_offset(width,natural,s.x);
+            }
+        }
+    }
+    cb_title_step(&s,now);
+    if(!s.manual){
+        s.x=-cb_marquee_step(&s.saved,natural,width,now);
+        if(s.saved.valid){
+            if(s.saved.holdUntil>now)self.modeWakeAt=s.saved.holdUntil;
+            else self.modeMarqueeAnimating=YES;
+        }
+    }else if(!s.tracking){
+        if(s.pan.running||now>=s.returnAt)self.modeMarqueeAnimating=YES;
+        else self.modeWakeAt=s.returnAt;
+    }
+    self.titleScroll=s;
+    return -s.x;
+}
 - (void)drawWideAt:(double)time duration:(double)d now:(double)now {
     CBWideLayout l=self.wideRenderedLayout;
     NSString *title=self.wideShownTitleKey.lastObject;
     double natural=[self modeTitleWidth:title];
-    double offset=[self marqueeOffsetFor:self.wideShownTitleKey natural:natural width:l.titleWidth now:now];
+    double offset=[self wideOffsetForWidth:l.titleWidth natural:natural now:now];
     double labelAlpha=self.modeLabelAlpha;
     if(self.wideTitleFade.alpha>0&&labelAlpha>0){
         NSColor *color=[NSColor.whiteColor colorWithAlphaComponent:self.wideTitleFade.alpha*labelAlpha];

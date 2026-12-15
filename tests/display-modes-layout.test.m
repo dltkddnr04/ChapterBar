@@ -42,7 +42,44 @@ static void test_carousel_pan(void){
     assert(cb_pan_value(&edge,view,length,.05)>0);
     assert(cb_pan_value(&edge,view,length,2)==0&&!edge.running);
 }
+static void test_wide_title_scroll(void){
+    CBTitleScroll s={.x=-65,.saved={.offset=65,.last=1,.valid=true}};
+    assert(!cb_title_begin(&s,100,99,50,1,false));
+    assert(!cb_title_begin(&s,100,400,110,1,false));
+    assert(cb_title_begin(&s,100,400,50,1,false));
+    cb_title_move(&s,10,1.04);
+    assert(s.x==-105);
+    cb_title_end(&s,1.04);
+    assert(s.pan.running);
+    cb_title_step(&s,1.09);assert(s.x < -105);
+    cb_title_step(&s,4);
+    assert(!s.pan.running&&s.returnAt==4+CB_CAROUSEL_BROWSE_SECONDS);
+    double parked=s.x,back=s.returnAt;
+    cb_title_step(&s,back-.01);assert(s.x==parked);
+    cb_title_step(&s,back+CB_CAROUSEL_SLIDE_SECONDS*.5);
+    assert(fabs(s.x-(parked-65)*.5)<1e-6);
+    double done=back+CB_CAROUSEL_SLIDE_SECONDS;
+    cb_title_step(&s,done);assert(!s.manual&&s.x==-65);
+    assert(fabs(cb_marquee_step(&s.saved,400,100,done+.1)-65-.1*CB_MARQUEE_SPEED)<1e-6);
+    s=(CBTitleScroll){.x=-300,.saved={.offset=300,.atEnd=true,.valid=true,.last=9,.holdUntil=12}};
+    assert(cb_title_begin(&s,100,400,50,10,false));
+    cb_title_move(&s,0,10.03);assert(s.x < -300&&s.x > -350);
+    cb_title_end(&s,10.03);cb_title_step(&s,11);
+    assert(s.x==-300&&!s.pan.running);
+    cb_title_step(&s,14);assert(!s.manual&&s.saved.holdUntil==16);
+    assert(cb_marquee_step(&s.saved,400,100,15.99)==300);
+    assert(cb_marquee_step(&s.saved,400,100,16)==0);
+    s=(CBTitleScroll){.x=-50};
+    assert(cb_title_begin(&s,100,400,50,20,false));
+    cb_title_move(&s,20,20.04);cb_title_end(&s,20.04);cb_title_step(&s,20.08);
+    double caught=s.x;
+    assert(cb_title_begin(&s,100,400,60,20.08,false));
+    assert(!s.pan.running&&s.x==caught);
+    cb_title_move(&s,80,20.1);cb_title_end(&s,20.3);cb_title_step(&s,24);
+    assert(s.x==caught);
+}
 int main(void){@autoreleasepool{
+    test_wide_title_scroll();
     NSDictionary *labelFont=@{NSFontAttributeName:[NSFont systemFontOfSize:8]};
     for(NSString *first in @[@"대",@"W",@"e\u0301",@"👩‍💻"]){
         NSString *title=[first stringByAppendingString:@"한민국 긴 제목"];
@@ -105,7 +142,16 @@ int main(void){@autoreleasepool{
     // Restore the long-title geometry before the existing input checks.
     [v resetModeLayout];[v updateAlternateLayoutAt:3.5 time:11];
     __block int seeks=0;__block double target=-1;v.command=^(NSString *op,double t,NSString *g){(void)g;if([op isEqual:@"seek"]){seeks++;target=t;}};
-    [v beginX:0];assert(!v.dragging);
+    [v beginX:0];assert(!v.dragging);[v endX:0 at:4];
+    Timeline *reader=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,360,30)];
+    [reader acceptState:state(chapters,11)];reader.displayMode=CB_MODE_WIDE;
+    [reader updateAlternateLayoutAt:1 time:11];reader.command=v.command;
+    [reader beginX:40];assert(reader.titleScroll.tracking&&!reader.dragging);
+    [reader moveTitleTo:10 release:NO];assert(reader.titleScroll.x==-30);
+    [reader endX:10 at:2];assert(!reader.titleScroll.tracking&&reader.titleScroll.manual&&seeks==0);
+    [reader updateAlternateLayoutAt:2 time:101];
+    [reader updateAlternateLayoutAt:2+CB_FADE_OUT_SECONDS time:101];
+    assert(!reader.titleScroll.manual);
     double mid=NSMidX(v.modeTrackRect);[v beginX:mid];assert(v.dragging);
     NSRect captured=v.modeInputRect;
     [v updateAlternateLayoutAt:4 time:101];assert(NSEqualRects(captured,v.modeTrackRect));

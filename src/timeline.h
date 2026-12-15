@@ -14,6 +14,7 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(nonatomic,strong) NSTimer *modeTransitionTimer;
 @property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
 @property CBCarouselPan carouselPan;
+@property CBTitleScroll titleScroll;
 @property CBCarouselFill carouselFill;
 @property CBCarouselEdgeState carouselEdgeState;
 @property CBCarouselEdges carouselEdges;
@@ -90,6 +91,8 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 - (void)resetModeLayout;
 - (void)drawAlternateMode;
 - (void)updateAlternateLayoutAt:(double)now time:(double)time;
+- (BOOL)beginTitleAt:(CGFloat)x;
+- (void)moveTitleTo:(CGFloat)x release:(BOOL)release;
 - (BOOL)beginCarouselAt:(CGFloat)x;
 - (void)moveCarouselTo:(CGFloat)x;
 - (void)activateCarouselHoldAt:(double)now;

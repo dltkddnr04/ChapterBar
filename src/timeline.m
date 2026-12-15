@@ -78,7 +78,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
 - (void)setFrameSize:(NSSize)size{
     if(!NSEqualSizes(size,self.frame.size)&&self.renderedMode!=CB_MODE_TIMELINE){
-        if(self.dragging||self.carouselTracking)[self cancelInput];
+        if(self.dragging||self.carouselTracking||self.titleScroll.manual)[self cancelInput];
         self.modeTrackRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     }
     [super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
