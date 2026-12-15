@@ -19,6 +19,22 @@ static NSString *fmt(uint64_t seconds,uint64_t total){
     char buffer[CB_CLOCK_BUFFER];cb_clock_format(buffer,sizeof(buffer),seconds,total);
     return [NSString stringWithUTF8String:buffer];
 }
+// Literal periods keep the dots on the same baseline in Latin and CJK text.
+static NSString *const CBTouchDots=@"...";
+static NSString *CBFitUpperTitle(NSString *title,CGFloat width,NSDictionary *font){
+    if([title sizeWithAttributes:font].width<=width)return title;
+    CGFloat available=width-[CBTouchDots sizeWithAttributes:font].width;
+    if(available<0)return @"";
+    NSUInteger lo=0,hi=title.length;
+    while(lo<hi){
+        NSUInteger mid=lo+(hi-lo)/2;
+        NSRange cluster=[title rangeOfComposedCharacterSequenceAtIndex:mid];
+        NSString *prefix=[title substringToIndex:NSMaxRange(cluster)];
+        if([prefix sizeWithAttributes:font].width<=available)lo=NSMaxRange(cluster);
+        else hi=cluster.location;
+    }
+    return [[title substringToIndex:lo] stringByAppendingString:CBTouchDots];
+}
 // Shared upper-row text treatment. Fade the text and its shadow together.
 static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,CGFloat alpha){
     if(alpha<=0||NSWidth(rect)<=0)return;
@@ -48,7 +64,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property uint64_t clockTotalSeconds;
 @property(copy) NSString *clockTotalLabel;
 @property CGFloat clockReservedWidth;
-@property(strong) NSCache<NSString *,NSNumber *> *titleWidths;
+@property(strong) NSCache<NSString *,NSNumber *> *titleWidths,*bottomWidths;
 @property(strong) NSOperationQueue *heatDecodeQueue;
 @property(copy) NSString *heatDecodeToken;
 @property NSUInteger heatDecodeGeneration;
@@ -192,7 +208,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
-    self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];
+    self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];[self.bottomWidths removeAllObjects];
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
@@ -342,12 +358,56 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     double externalTime=[self.state[@"scrubbing"] boolValue]&&blend.valid?tb_scrub_blend_value(blend,now):[self.state[@"scrubTime"] isKindOfClass:NSNumber.class]?[self.state[@"scrubTime"] doubleValue]:0;
     return tb_clamp(external?externalTime:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
 }
+- (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha {
+    if(!title.length||alpha<=0||NSWidth(rect)<=8)return;
+    static NSDictionary *attr;
+    static CGFloat dotsWidth;
+    static CGGradientRef edge;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        attr=@{NSFontAttributeName:[NSFont systemFontOfSize:8],
+               NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
+        dotsWidth=[CBTouchDots sizeWithAttributes:attr].width;
+        CGFloat colors[]={0,0,0,0,0,0,0,1};
+        CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
+        edge=CGGradientCreateWithColorComponents(rgb,colors,NULL,2);
+        CGColorSpaceRelease(rgb);
+    });
+    if(!self.bottomWidths){self.bottomWidths=[NSCache new];self.bottomWidths.countLimit=512;}
+    NSNumber *width=[self.bottomWidths objectForKey:title];
+    if(!width){
+        width=@([title sizeWithAttributes:attr].width);
+        [self.bottomWidths setObject:width forKey:title];
+    }
+    CBBottomLabel l=cb_bottom_label(NSWidth(rect),width.doubleValue,dotsWidth);
+    CGFloat x=NSMinX(rect),y=NSMinY(rect),opacity=alpha*l.opacity;
+    CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
+    [NSGraphicsContext saveGraphicsState];NSRectClip(rect);
+    CGContextSetAlpha(ctx,opacity);
+    if(l.dotsAlpha>0&&edge&&l.dotsX>l.fadeStart){
+        // Isolate the eraser so it cannot affect the heatmap or adjacent titles.
+        CGContextBeginTransparencyLayer(ctx,NULL);
+        [title drawAtPoint:NSMakePoint(x,y) withAttributes:attr];
+        CGContextSaveGState(ctx);
+        CGContextSetBlendMode(ctx,kCGBlendModeDestinationOut);
+        CGContextSetAlpha(ctx,l.dotsAlpha);
+        CGContextDrawLinearGradient(ctx,edge,CGPointMake(x+l.fadeStart,y),
+                                    CGPointMake(x+l.dotsX,y),kCGGradientDrawsAfterEndLocation);
+        CGContextRestoreGState(ctx);
+        CGContextEndTransparencyLayer(ctx);
+        CGContextSetAlpha(ctx,opacity*l.dotsAlpha);
+        [CBTouchDots drawAtPoint:NSMakePoint(x+l.dotsX,y) withAttributes:attr];
+    }else{
+        [title drawAtPoint:NSMakePoint(x+l.left,y) withAttributes:attr];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+}
 - (void)drawDynamic {
     if(self.renderedMode!=CB_MODE_TIMELINE){[self drawAlternateMode];return;}
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
     [[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
-    static NSDictionary *white,*dim,*clock;static NSParagraphStyle *bottomStyle;static dispatch_once_t once;
-    dispatch_once(&once,^{white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};dim=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;bottomStyle=[style copy];});
+    static NSDictionary *white,*clock;static dispatch_once_t once;
+    dispatch_once(&once,^{white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};});
     if(w<8){[self stopTimeFadeTimer];return;}
     if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
     BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
@@ -403,8 +463,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         if(width<=8||alpha<=0)continue;
         NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";
         if(_chapterFade.phase!=TB_CHAPTER_STABLE&&(long)i==_chapterFade.other.index)title=self.otherChapterTitle?:@"";
-        NSMutableDictionary *attr=[dim mutableCopy];attr[NSParagraphStyleAttributeName]=bottomStyle;attr[NSForegroundColorAttributeName]=[NSColor colorWithWhite:.72 alpha:alpha];
-        [title drawInRect:NSMakeRect(left,0,width,10) withAttributes:attr];
+        [self drawBottomLabel:title inRect:NSMakeRect(left,0,width,10) alpha:alpha];
     }
     NSString *visibleTitle=self.shownChapterTitle?:@"";
     CGFloat titleWidth=[self cachedTitleWidth:visibleTitle attributes:white];
@@ -445,7 +504,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     // Draw that side until the fade state reaches zero, then change sides.
     if(tb_time_should_draw(_timeFade)){
         BOOL right=_timeFade.side==TB_TIME_RIGHT;
-        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByTruncatingTail;
+        NSMutableParagraphStyle *timeStyle=[NSMutableParagraphStyle new];timeStyle.alignment=right?NSTextAlignmentRight:NSTextAlignmentLeft;timeStyle.lineBreakMode=NSLineBreakByClipping;
         NSMutableDictionary *timeAttr=[clock mutableCopy];timeAttr[NSParagraphStyleAttributeName]=timeStyle;timeAttr[NSForegroundColorAttributeName]=NSColor.whiteColor;
         drawUpperLabel(timeLabel,NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12),timeAttr,_timeFade.alpha*self.modeLabelAlpha);
     }
@@ -454,8 +513,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     overlay=tb_overlay_during_fade(overlay,_timeFade,x,span,timeWidth,6);
     if(visibleTitle.length&&_chapterFade.alpha>0){
         // The active label has priority over the time label.
-        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingTail;style.alignment=NSTextAlignmentCenter;
+        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByClipping;style.alignment=NSTextAlignmentCenter;
         NSMutableDictionary *attr=[white mutableCopy];attr[NSParagraphStyleAttributeName]=style;
+        if(titleWidth>overlay.titleWidth)
+            visibleTitle=CBFitUpperTitle(visibleTitle,overlay.titleWidth,white);
         drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),attr,_chapterFade.alpha*self.modeLabelAlpha);
     }
 }

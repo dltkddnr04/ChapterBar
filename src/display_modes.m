@@ -316,14 +316,16 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     }
     const TBSegment *segments=self.wideGeometrySegments.bytes;
     NSBezierPath *heatMask=self.wideGeometryMask,*bars=self.wideGeometryBars,*fill=[NSBezierPath bezierPath];
-    NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.alignment=NSTextAlignmentCenter;style.lineBreakMode=NSLineBreakByTruncatingTail;
-    NSDictionary *small=@{NSFontAttributeName:[NSFont systemFontOfSize:8],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1],NSParagraphStyleAttributeName:style};
+    NSUInteger active=self.resizingTrack?CBActive(cs,time):NSNotFound;
     for(NSUInteger i=0;i<cs.count;i++){
         TBSegment seg=segments[i];
         if(seg.width<=0)continue;
         double filled=tb_segment_fill(seg,playhead);
         if(filled>0)[fill appendBezierPathWithRoundedRect:CBModeRect(seg.left,y,filled,5) xRadius:2 yRadius:2];
-        if(seg.width>8){NSString *label=CBCardTitle(cs,i,NO);[label drawInRect:CBModeRect(seg.left,0,seg.width,10) withAttributes:small];}
+        if(seg.width>8){
+            double alpha=i==active?self.wideFraction:1;
+            [self drawBottomLabel:CBCardTitle(cs,i,NO) inRect:CBModeRect(seg.left,0,seg.width,10) alpha:alpha];
+        }
     }
     if(self.heatImage){
         [NSGraphicsContext saveGraphicsState];[heatMask addClip];

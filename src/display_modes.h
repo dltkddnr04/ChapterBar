@@ -7,6 +7,17 @@
 typedef enum { CB_MODE_TIMELINE=0, CB_MODE_WIDE=1, CB_MODE_CAROUSEL=2 } CBDisplayMode;
 static inline CBDisplayMode cb_display_mode(long value){return value>=0&&value<=2?(CBDisplayMode)value:CB_MODE_TIMELINE;}
 static inline double cb_mode_clamp(double v,double lo,double hi){return fmax(lo,fmin(hi,v));}
+typedef struct { double left, opacity, dotsX, dotsAlpha, fadeStart; } CBBottomLabel;
+static inline double cb_label_ease(double x){
+    x=cb_mode_clamp(x,0,1);
+    return x*x*(3-2*x);
+}
+// Derive the mask from the current segment, so reversing a resize needs no timer.
+static inline CBBottomLabel cb_bottom_label(double width,double natural,double dots){
+    double end=fmax(0,width-dots);
+    return (CBBottomLabel){fmax(0,(width-natural)*.5),cb_label_ease((width-8)/6),
+        end,cb_label_ease((natural-width)/6),fmax(0,end-6)};
+}
 typedef struct { double titleX,titleWidth,trackX,trackWidth,clockX,clockWidth; } CBWideLayout;
 static inline double cb_wide_available(double width,double clockWidth){
     return fmax(0,width-fmin(width,fmax(0,clockWidth))-6);

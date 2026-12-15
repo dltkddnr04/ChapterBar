@@ -78,6 +78,7 @@
 - (void)stopTimeFadeTimer;
 - (void)drawStatic;
 - (void)drawDynamic;
+- (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha;
 - (void)updateTimeFadeTimer:(BOOL)needed;
 - (double)displayTimeAt:(double)now;
 - (void)setDisplayMode:(CBDisplayMode)displayMode;

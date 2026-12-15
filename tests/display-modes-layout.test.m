@@ -8,6 +8,22 @@ static NSDictionary *state(NSArray *chapters,double t){
 }
 static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title":title};}
 int main(void){@autoreleasepool{
+    for(int n=1;n<=300;n++){
+        CBBottomLabel prev=cb_bottom_label(0,n,8);
+        for(int i=1;i<=5200;i++){
+            double w=i/16.0;
+            CBBottomLabel cur=cb_bottom_label(w,n,8);
+            assert(cur.opacity>=prev.opacity&&cur.opacity<=1);
+            assert(cur.dotsAlpha<=prev.dotsAlpha&&cur.dotsAlpha>=0);
+            assert(prev.dotsAlpha-cur.dotsAlpha<=.016);
+            assert(cur.fadeStart>=0&&cur.fadeStart<=cur.dotsX);
+            assert(cur.dotsX>=prev.dotsX&&cur.dotsX-prev.dotsX<=.0625);
+            if(w>=n)assert(cur.dotsAlpha==0&&cur.left==(w-n)*.5);
+            if(w<=8)assert(cur.opacity==0);
+            if(w>=14&&w<=n-6)assert(cur.dotsAlpha==1&&cur.dotsX+8==w);
+            prev=cur;
+        }
+    }
     Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     assert(v.displayMode==CB_MODE_TIMELINE);
     NSArray *chapters=@[ch(0,@"Intro"),ch(10,@"A much longer chapter title that must fade at the right edge"),ch(100,@"End")];
