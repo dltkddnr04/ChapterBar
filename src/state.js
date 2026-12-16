@@ -29,14 +29,17 @@
   }
   // A previous video's cached paths/titles must not survive a confirmed SPA switch.
   const session=window.__touchBarVideoSession;
-  if(!session||session.id!==id||session.duration!==v.duration){
+  const sameDuration=d=>Number.isFinite(d)&&Math.abs(d-v.duration)<=.01;
+  if(!session||session.id!==id||!sameDuration(session.duration)){
     delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__chapterBarStateSnapshot;delete window.__chapterBarHeatCheckedAt;
     // A raster is immutable data, not a live bridge closure. On reconnect,
     // retain it only if its recorded video ID and duration still match.
     const cached=window.__touchBarHeatCache;
     let identity=null;try{identity=JSON.parse(cached?.identity||'null');}catch{}
-    if(!Array.isArray(identity)||identity[0]!==id||identity[1]!==v.duration)delete window.__touchBarHeatCache;
-    window.__touchBarVideoSession={id,duration:v.duration};
+    if(!Array.isArray(identity)||identity[0]!==id||!sameDuration(identity[1]))delete window.__touchBarHeatCache;
+    // During in-page navigation the player may still contain the last video's paths.
+    window.__touchBarVideoSession={id,duration:v.duration,
+      stalePaths:identity?.[0]!==id?cached?.paths:null, misses:0};
   }
   // A document-scoped tracker survives fullscreen player/bar replacement.
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
@@ -227,6 +230,7 @@
   // Even if native polling stays on the fast path, revisit the actual SVG
   // at least every two seconds of active polling. A missing graph must not
   // become a permanent negative cache. Do not run synthetic hover events.
+  const heatSession=window.__touchBarVideoSession;
   const heatNow=Date.now(),heatAge=heatNow-(window.__chapterBarHeatCheckedAt??-Infinity);
   // An ongoing gesture must not trigger SVG rasterization or chapter scans.
   // A missing/mismatched snapshot still requires the verified full path.
@@ -235,7 +239,7 @@
   const deferMetadata=position.scrubbing||position.scrubSettling||
     (nativeGesture?.id===id&&nativeGesture.video===v&&nativeGesture.player===p);
   if(snapshot?.id===id&&snapshot.duration===v.duration&&
-      (deferMetadata||(fast&&heatAge>=0&&heatAge<2000))){
+      (deferMetadata||(fast&&heatAge>=0&&heatAge<(heatSession.retryMs??2000)))){
     const diagnostic=snapshot.diagnostics||{};
     const chapters=snapshot.chapters||[];let index=chapters.length?0:null;
     if(index!==null){
@@ -244,7 +248,7 @@
       index=lo;
     }
     const title=index===null?null:chapters[index].title||null;
-    const result={...snapshot,...live,diagnostics:{activeIndex:index,activeTitle:title,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration}};
+    const result={...snapshot,...live,diagnostics:{activeIndex:index,activeTitle:title,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration,heatReason:diagnostic.heatReason}};
     if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;
     if(result.metadataToken&&result.metadataToken===knownMetadataToken)delete result.chapters;
     return JSON.stringify(result);
@@ -277,7 +281,7 @@
   }catch(e){diag.geometryError=String(e);}
   diag.dom=dom?{count:dom.fractions.length,starts:dom.fractions.map(f=>Math.round(f*v.duration*100)/100)}:null;
   const indexAt=(arr,t)=>{let i=0;while(i+1<arr.length&&arr[i+1].start<=t)i++;return i;};
-  const candidates=[], heatCandidates=[];
+  const candidates=[], heatCandidates=[], boundarySets=[];
   const parseTime=s=>{const t=clean(s);if(!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(t))return NaN;const parts=t.split(':').map(Number);if(parts.slice(1).some(n=>n>=60))return NaN;return parts.reduce((a,b)=>a*60+b,0);};
   const valid=arr=>Array.isArray(arr)&&arr.length>=2&&arr.every((x,i)=>Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&x.title&&(i===0?x.start===0:x.start>arr[i-1].start));
   function add(arr,source,key){if(valid(arr))candidates.push({chapters:arr,source,key});}
@@ -294,8 +298,14 @@
     if(dom&&activeTitle)add(arr,source,'DESCRIPTION_CHAPTERS');
   }
   function collectHeat(markers,source){
+    if(markers.length>1000||markers.some(x=>{
+      const h=x?.heatMarkerRenderer||x;
+      return [h?.timeRangeStartMillis,h?.markerDurationMillis,h?.heatMarkerIntensityScoreNormalized].some(n=>
+        typeof n!=='number'&&(typeof n!=='string'||!n.trim()));
+    }))return;
     const arr=(markers||[]).map(x=>{const h=x?.heatMarkerRenderer||x;return {start:Number(h?.timeRangeStartMillis)/1000,end:(Number(h?.timeRangeStartMillis)+Number(h?.markerDurationMillis))/1000,value:Number(h?.heatMarkerIntensityScoreNormalized)};});
     if(arr.length<2||arr.length>1000||!arr.every((h,i)=>Number.isFinite(h.start)&&Number.isFinite(h.end)&&Number.isFinite(h.value)&&h.start>=0&&h.start<h.end&&h.value>=0&&h.value<=1&&(!i||h.start>=arr[i-1].start)))return;
+    if(!arr.some(h=>h.value>0)||arr.some((h,i)=>i&&Math.abs(h.start-arr[i-1].end)>.1))return;
     if(arr[0].start>v.duration*.03||Math.abs(arr.at(-1).end-v.duration)>v.duration*.04)return;
     heatCandidates.push({source,points:arr.map(h=>({x:Math.min(1,(h.start+h.end)/2/v.duration),y:h.value}))});
   }
@@ -303,7 +313,7 @@
     for(const entry of root?.engagementPanels||[]){const panel=entry?.engagementPanelSectionListRenderer;const key=panel?.panelIdentifier==='engagement-panel-macro-markers-description-chapters'?'DESCRIPTION_CHAPTERS':panel?.panelIdentifier==='engagement-panel-macro-markers-auto-chapters'?'AUTO_CHAPTERS':null;if(!key)continue;const items=panel.content?.macroMarkersListRenderer?.contents;panelItems(items,`${name}:panel:${key}`,key);}
   }
 
-  function collect(root,name){
+  function collect(root,name,verified=true){
     if(!root||typeof root!=='object')return;
     collectPanel(root,name);
     const overlay=root.playerOverlays?.playerOverlayRenderer;
@@ -312,9 +322,15 @@
     const direct=norm(bar?.chapteredPlayerBarRenderer?.chapters);if(direct.length)candidates.push({chapters:direct,source:`${name}:chapteredPlayerBarRenderer`,key:'DESCRIPTION_CHAPTERS'});
     for(const renderer of [bar?.multiMarkersPlayerBarRenderer,bar?.chapterMarkersRenderer,bar?.chapteredPlayerBarRenderer]){
       for(const marker of Array.isArray(renderer?.markersMap)?renderer.markersMap:[]){
-        if(['HEATSEEKER','HEATMAP'].includes(marker?.key)&&Array.isArray(marker?.value?.heatmap?.heatmapRenderer?.heatMarkers))collectHeat(marker.value.heatmap.heatmapRenderer.heatMarkers,`${name}:heatmap`);
+        if(verified&&['HEATSEEKER','HEATMAP'].includes(marker?.key)&&Array.isArray(marker?.value?.heatmap?.heatmapRenderer?.heatMarkers))collectHeat(marker.value.heatmap.heatmapRenderer.heatMarkers,`${name}:heatmap`);
         if(!['DESCRIPTION_CHAPTERS','AUTO_CHAPTERS'].includes(marker?.key))continue;
-        const chapters=norm(marker.value?.chapters);if(chapters.length)candidates.push({chapters,source:`${name}:${marker.key}`,key:marker.key});
+        const entries=marker.value?.chapters;
+        if(verified&&Array.isArray(entries)&&entries.length>=2&&entries.length<=1000){
+          const starts=entries.map(e=>Number(e?.chapterRenderer?.timeRangeStartMillis??NaN)/1000);
+          if(starts.every((t,i)=>Number.isFinite(t)&&t<v.duration&&(i?t>starts[i-1]:t===0)))
+            boundarySets.push(starts);
+        }
+        const chapters=norm(entries);if(chapters.length)candidates.push({chapters,source:`${name}:${marker.key}`,key:marker.key});
       }
     }
   }
@@ -323,12 +339,14 @@
     for(const response of [wd?.response,wd?.watchNextResponse]){
       const rid=response?.currentVideoEndpoint?.watchEndpoint?.videoId;
       const wid=wd?.playerResponse?.videoDetails?.videoId;
-      if((rid||wid||flexID)===id&&(!rid||rid===id)&&(!wid||wid===id))collect(response,'watch-data');
+      if((rid||wid||flexID)===id&&(!rid||rid===id)&&(!wid||wid===id))collect(response,'watch-data',!!(rid||wid));
     }
     // Current watch flexy Polymer data may live on the element itself or in __data.
     for(const [r,name] of [[flexy?.response,'watch-element'],[flexy?.__data?.response,'watch-polymer'],[wd?.response?.response,'watch-nested'],[flexy?.__data?.data?.response,'watch-polymer-data']]){
-      const rid=r?.currentVideoEndpoint?.watchEndpoint?.videoId;if(r&&flexID===id&&(!rid||rid===id))collect(r,name);
+      const rid=r?.currentVideoEndpoint?.watchEndpoint?.videoId;if(r&&flexID===id&&(!rid||rid===id))collect(r,name,rid===id);
     }
+    let next;try{next=p.getWatchNextResponse?.();}catch(e){diag.nextError=String(e);}
+    if(next?.currentVideoEndpoint?.watchEndpoint?.videoId===id)collect(next,'player-next');
     const pr=p.getPlayerResponse?.();
     if(pr?.videoDetails?.videoId===id){collect(pr,'player-response');collectDescription(pr.videoDetails.shortDescription,'player-description');}
     if(wd?.playerResponse?.videoDetails?.videoId===id)collectDescription(wd.playerResponse.videoDetails.shortDescription,'watch-description');
@@ -369,7 +387,7 @@
   // verified set. Preserve it briefly only when current geometry agrees or
   // there is no geometry and the current label does not contradict it.
   const previousAge=Date.now()-(previous?.verifiedAt??-Infinity);
-  if(!chosen&&previous?.id===id&&previous.duration===v.duration&&valid(previous.chapters)&&geometryMatches(previous.chapters)&&(!candidates.length||(previousAge>=0&&previousAge<15000&&(dom||titleMatches(previous.chapters))))){
+  if(!chosen&&previous?.id===id&&sameDuration(previous.duration)&&valid(previous.chapters)&&geometryMatches(previous.chapters)&&(!candidates.length||(previousAge>=0&&previousAge<15000&&(dom||titleMatches(previous.chapters))))){
     chosen={chapters:previous.chapters,source:previous.source,key:previous.key,retained:true};
   }
   if(chosen&&!chosen.retained)window.__touchBarVerifiedChapters={id,duration:v.duration,signature:signature(chosen.chapters),chapters:chosen.chapters,source:chosen.source,key:chosen.key,verifiedAt:Date.now()};
@@ -394,18 +412,61 @@
       chapters=chapters.map((c,j)=>({...c,title:cache.titles[j]||''}));
     }else chapters.forEach((c,j)=>{cache.titles[j]=c.title;});
   }
-  // Render the actual SVG path(s) using the browser's own Path2D engine.
-  // Do not estimate the outline with bins, normalize intensities or substitute
-  // server heat markers: these can differ from the displayed Bézier curve.
-  const HEAT_CACHE_MAX_AGE=5*60*1000;
-  const heatCacheFresh=entry=>!!entry&&Number.isFinite(entry.verifiedAt)&&heatNow>=entry.verifiedAt&&heatNow-entry.verifiedAt<=HEAT_CACHE_MAX_AGE;
+  // Heat boundaries do not require labels. Never guess equal widths for missing nodes.
+  const duration=heatSession.duration;
+  const boundaries=chapters.map(c=>c.start);
+  if(!boundaries.length&&!dom&&boundarySets.length&&boundarySets.every(a=>JSON.stringify(a)===JSON.stringify(boundarySets[0])))
+    boundaries.push(...boundarySets[0]);
+  // A watch-page transition may publish the chart before chapter labels or
+  // metadata. Accept ordered, non-overlapping rectangles spanning the player.
+  const chapterNodes=[...(p.querySelectorAll?.('.ytp-heat-map-chapter')||[])];
+  if(!boundaries.length&&!dom&&!boundarySets.length&&chapterNodes.length>1){
+    const axis=p.querySelector?.('.ytp-progress-bar')?.getBoundingClientRect?.();
+    const boxes=chapterNodes.map(n=>n.getBoundingClientRect?.());
+    if(axis?.width>=100&&boxes.every((r,i)=>r&&Number.isFinite(r.left)&&Number.isFinite(r.right)&&
+       r.right>r.left&&(i?r.left>=boxes[i-1].right-1&&r.left-boxes[i-1].right<=12:Math.abs(r.left-axis.left)<=2))&&
+       Math.abs(boxes.at(-1).right-axis.left-axis.width)<=2){
+      const total=boxes.reduce((sum,r)=>sum+r.right-r.left,0);
+      let offset=0;
+      for(const r of boxes){boundaries.push(duration*offset/total);offset+=r.right-r.left;}
+      diag.heatBoundarySource='heat-rects';
+    }
+  }
+  const starts=boundaries.map(t=>t/duration).concat(1);
+  const cache=window.__touchBarHeatCache;
+  const compatible=entry=>{
+    if(!entry?.heat?.image)return false;
+    let identity;
+    try{identity=JSON.parse(entry.identity);}catch{return false;}
+    if(identity?.[0]!==id||!sameDuration(identity[1]))return false;
+    const g=entry.heat.geometry;
+    if(g.mode!=='chapter-local')return true;
+    if(!boundaries.length&&!dom&&!boundarySets.length&&!candidates.length)return true;
+    return g.starts.length===starts.length&&starts.every((t,i)=>Math.abs(t-g.starts[i])*duration<=.02);
+  };
+  function reject(reason){diag.heatReason=reason;return null;}
+  function stale(paths){
+    if(heatSession.stalePaths===paths)return true;
+    // Keep the guard until a complete replacement is accepted.
+    return false;
+  }
+  // Reject empty placeholders and tiny artifacts, not real sparse peaks.
+  function hasInk(ctx,canvas){
+    const {width,height}=canvas;
+    const pixels=ctx.getImageData(0,0,width,height).data;
+    let columns=0;
+    for(let x=0;x<width;x++)for(let y=0;y<height;y++){
+      if(pixels[(y*width+x)*4+3]>0){columns++;break;}
+    }
+    diag.heatColumns=columns;
+    return columns>=Math.max(4,width*.01);
+  }
   function svgHeat(){
     const paths=[...(p.querySelectorAll?.('svg.ytp-heat-map-svg path.ytp-modern-heat-map, svg.ytp-heat-map-svg path.ytp-heat-map-path')||[])];
     const groups=new Map();
     for(const path of paths){const d=path.getAttribute('d')?.trim(),svg=path.ownerSVGElement;if(!d||!svg)continue;if(!groups.has(svg))groups.set(svg,[]);groups.get(svg).push({path,d});}
     // Modern YouTube: each chapter has its OWN 0..1000 SVG, including a populated
     // modern path and an empty legacy path. Compose every chapter in timeline order.
-    const chapterNodes=[...(p.querySelectorAll?.('.ytp-heat-map-chapter')||[])];
     if(chapterNodes.length>1){
       try{
         const segments=chapterNodes.map(node=>{
@@ -417,18 +478,24 @@
           if(path.getAttribute('transform')||path.parentElement!==svg&&path.parentElement?.closest?.('[transform]'))return null;
           return {d,box:[vb.x,vb.y,vb.width,vb.height]};
         });
-        const identity=JSON.stringify([id,v.duration,segments]);
+        const pathsKey=JSON.stringify(segments);
+        if(stale(pathsKey))return reject('previous-video-paths');
+        const identity=JSON.stringify([id,duration,segments]);
         const cached=window.__touchBarHeatCache;
         // Bind each independent path to the same chapter boundaries as the native timeline.
         // Exact time metadata is preferred; gap-corrected DOM is an approximate fallback.
-        if(segments.every(Boolean)&&chapters.length===segments.length){
-          const starts=chapters.map(c=>c.start/v.duration).concat(1);
+        const validCount=segments.filter(Boolean).length;
+        const partial=validCount<segments.length;
+        if(partial)diag.heatReason='incomplete-segments';
+        if(validCount&&boundaries.length===segments.length){
+          if(partial&&compatible(cache)&&cache.heat.source==='player-svg-raster')return null;
           const key=JSON.stringify([identity,starts]);
           if(cached?.key===key){cached.verifiedAt=heatNow;return cached.heat;}
           const canvas=document.createElement('canvas');canvas.width=2400;canvas.height=100;
           const ctx=canvas.getContext('2d');if(!ctx)return null;
           ctx.fillStyle='#858585';
           for(let i=0;i<segments.length;i++){
+            if(!segments[i])continue;
             const {d,box:[bx,by,bw,bh]}=segments[i];
             const left=starts[i]*canvas.width,width=(starts[i+1]-starts[i])*canvas.width;
             if(!(width>0))return null;
@@ -437,18 +504,19 @@
             ctx.fill(new Path2D(d),'nonzero');ctx.restore();
           }
           // Validate aggregate alpha coverage just as for the full-video SVG.
-          const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
-          let columns=0;for(let x=0;x<canvas.width;x++){for(let y=0;y<canvas.height;y++){if(pixels[(y*canvas.width+x)*4+3]>0){columns++;break;}}}
-          if(columns<canvas.width*.5)return null;
-          const png=canvas.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))return null;
-          const heat={source:'player-svg-raster',image:png.slice(22),count:segments.length,geometry:{mode:'chapter-local',count:segments.length,starts,approximate}};
-          window.__touchBarHeatCache={key,identity,heat,verifiedAt:heatNow};return heat;
+          if(!hasInk(ctx,canvas))return reject('empty-raster');
+          const png=canvas.toDataURL('image/png');if(png.length<=22||!png.startsWith('data:image/png;base64,'))return null;
+          const heat={source:partial?'player-svg-partial':'player-svg-raster',image:png.slice(22),count:validCount,geometry:{mode:'chapter-local',count:segments.length,starts,approximate}};
+          if(heat.source==='player-svg-raster')heatSession.stalePaths=null;
+          window.__touchBarHeatCache={key,identity,heat,paths:pathsKey,verifiedAt:heatNow};return heat;
         }
         diag.heatCalibration={mode:'chapter-local',segments:segments.length,valid:segments.filter(Boolean).length,chapters:chapters.length};
-        return null; // Never stretch one chapter across the whole video.
+        return reject(validCount?'boundary-count':'empty-segments');
       }catch(e){diag.heatError=String(e);return null;}
     }
-    if(groups.size>1)return null;
+    if(groups.size>1)return reject('multiple-graphs');
+    if(!groups.size)return reject('missing-path');
+    if(chapterNodes.length===1&&boundaries.length>1)return reject('incomplete-chapter-list');
     for(const [svg,all] of groups){
       try{
         const vb=svg.viewBox?.baseVal;if(!vb||vb.width<=0||vb.height<=0)continue;
@@ -461,11 +529,13 @@
         const validRect=r=>r&&[r.left,r.top,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0;
         const axis=validRect(progress)?{left:progress.left,width:progress.width}:dom?{left:dom.left,width:dom.span}:null;
         const screen=validRect(rect)&&axis&&selected.every(o=>{const m=o.path.getScreenCTM?.();return m&&[m.a,m.b,m.c,m.d,m.e,m.f].every(Number.isFinite)&&Math.abs(m.a*m.d-m.b*m.c)>1e-12;});
-        const identity=JSON.stringify([id,v.duration,selected.map(o=>o.d)]);
+        const pathsKey=JSON.stringify(selected.map(o=>o.d));
+        if(stale(pathsKey))return reject('previous-video-paths');
+        const identity=JSON.stringify([id,duration,selected.map(o=>o.d)]);
         const cached=window.__touchBarHeatCache;
         if(!screen){
           diag.heatCalibration={svgRect:!!validRect(rect),axis:!!axis,ctm:!!selected.every(o=>o.path.getScreenCTM?.())};
-          if(heatCacheFresh(cached)&&cached.identity===identity&&cached.heat.geometry.mode==='screen-ctm')return cached.heat;
+          diag.heatReason='hidden-or-unscaled';
           continue;
         }
         const root=svg.getCTM?.();
@@ -491,33 +561,48 @@
         if(screen){ctx.beginPath();ctx.rect(rect.left,rect.top,rect.width,rect.height);ctx.clip();}
         ctx.fillStyle='#858585';
         for(const shape of shapes){ctx.save();ctx.transform(...shape.m);ctx.fill(new Path2D(shape.d),shape.rule);ctx.restore();}
-        const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
-        // Reject empty SVG placeholders; verify the original graph covers most of the time axis.
-        let columns=0;for(let x=0;x<canvas.width;x++){for(let y=0;y<canvas.height;y++){if(pixels[(y*canvas.width+x)*4+3]>0){columns++;break;}}}
-        if(columns<canvas.width*.50)continue;
-        const png=canvas.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))continue;
+        if(!hasInk(ctx,canvas))return reject('empty-raster');
+        const png=canvas.toDataURL('image/png');if(png.length<=22||!png.startsWith('data:image/png;base64,'))continue;
         const heat={source:'player-svg-raster',image:png.slice(22),count:shapes.length,geometry};
-        window.__touchBarHeatCache={key,identity,heat,verifiedAt:heatNow};return heat;
+        heatSession.stalePaths=null;
+        window.__touchBarHeatCache={key,identity,heat,paths:pathsKey,verifiedAt:heatNow};return heat;
       }catch(e){diag.heatError=String(e);}
     }
     return null;
   }
+  // Use only verified, contiguous server samples. Replace the estimate as soon
+  // as the player exposes its calibrated curve. Cache the image, not a canvas.
+  function markerHeat(){
+    const points=heatCandidates[0]?.points;
+    if(!points)return null;
+    const key=JSON.stringify([id,duration,points]);
+    if(cache?.key===key)return cache.heat;
+    try{
+      const canvas=document.createElement('canvas');
+      canvas.width=1200;canvas.height=100;
+      const ctx=canvas.getContext('2d');
+      if(!ctx)return null;
+      ctx.fillStyle='#858585';ctx.beginPath();ctx.moveTo(0,100);
+      ctx.lineTo(0,100*(1-points[0].y));
+      for(const point of points)ctx.lineTo(1200*point.x,100*(1-point.y));
+      ctx.lineTo(1200,100*(1-points.at(-1).y));ctx.lineTo(1200,100);ctx.closePath();ctx.fill();
+      const png=canvas.toDataURL('image/png');
+      if(!png.startsWith('data:image/png;base64,')||png.length<=22)return null;
+      const heat={source:'server-markers',image:png.slice(22),count:points.length,geometry:{mode:'time'}};
+      window.__touchBarHeatCache={key,identity:JSON.stringify([id,duration]),heat};
+      return heat;
+    }catch(e){diag.markerError=String(e);return null;}
+  }
   let heat=svgHeat();
   window.__chapterBarHeatCheckedAt=heatNow;
-  // Hidden controls, partially rebuilt SVGs and invalid transforms are
-  // transient read failures, not evidence that a verified graph vanished.
-  // Keep the last calibrated raster until a new complete graph replaces it.
-  // Never reuse a chapter-local graph against different chapter boundaries.
   if(!heat){
-    const entry=window.__touchBarHeatCache,cached=entry?.heat;
-    const starts=chapters.map(c=>c.start/v.duration).concat(1);
-    let identity=null;try{identity=JSON.parse(entry?.identity||'null');}catch{}
-    const sameVideo=Array.isArray(identity)&&identity[0]===id&&identity[1]===v.duration;
-    const geometry=cached?.geometry;
-    if(sameVideo&&heatCacheFresh(entry)&&cached.image&&(geometry?.mode==='screen-ctm'||(geometry?.mode==='chapter-local'&&JSON.stringify(geometry.starts)===JSON.stringify(starts)&&geometry.approximate===approximate))){
-      heat=cached;diag.heatRetained=true;
-    }
+    diag.heatReason??=diag.heatError?'render-error':'unusable-geometry';
+    if(compatible(cache)&&cache.heat.source!=='server-markers'){
+      heat=cache.heat;diag.heatRetained=true;
+    }else heat=markerHeat()||(compatible(cache)?cache.heat:null);
   }
+  heatSession.misses=heat?.source==='player-svg-raster'?0:Math.min(4,(heatSession.misses||0)+1);
+  heatSession.retryMs=[2000,250,500,1000,2000][heatSession.misses];
   heat=heat||{source:'none',image:'',count:0};
   diag.heatGeometry=heat.geometry||null;diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
   // A token identifies one cached raster, not just a video or its geometry.
@@ -534,3 +619,4 @@
   if(heatToken&&knownHeatToken===heatToken){const copy={...result};delete copy.heatImage;return JSON.stringify(copy);}
   return JSON.stringify(result);
 })(/*CHAPTERBAR_HEAT_TOKEN*/ "", /*CHAPTERBAR_FAST*/ false, /*CHAPTERBAR_METADATA_TOKEN*/ "")
+

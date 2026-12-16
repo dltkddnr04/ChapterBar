@@ -298,12 +298,30 @@ int main(void){@autoreleasepool{
     NSMutableDictionary *old=[state(chapters,1) mutableCopy];old[@"heatToken"]=@"old";old[@"heatImage"]=encoded;
     [rasterView acceptState:old];
     assert(rasterView.heatImage==nil);
-    NSMutableDictionary *fresh=[state(chapters,2) mutableCopy];fresh[@"documentToken"]=@"new-doc";fresh[@"heatToken"]=@"new";fresh[@"heatImage"]=encoded;
+    NSMutableDictionary *fresh=[state(chapters,2) mutableCopy];fresh[@"documentToken"]=@"new-doc";fresh[@"heatSource"]=@"server-markers";fresh[@"heatToken"]=@"new";fresh[@"heatImage"]=encoded;
     [rasterView acceptState:fresh];
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
     while(!rasterView.heatImage&&deadline.timeIntervalSinceNow>0)
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
     assert(rasterView.heatImage&&[rasterView.heatImageKey isEqual:@"new"]);
+    // A malformed replacement must not blank the fallback. Retry the same
+    // token after the decode backoff, then drop it on a real video switch.
+    NSMutableDictionary *upgrade=[fresh mutableCopy];
+    upgrade[@"heatToken"]=@"curve";upgrade[@"heatSource"]=@"player-svg-raster";
+    upgrade[@"heatImage"]=@"broken";
+    [rasterView acceptState:upgrade];
+    assert([rasterView.heatImageKey isEqual:@"new"]);
+    NSMutableDictionary *retry=[upgrade mutableCopy];retry[@"heatImage"]=encoded;
+    deadline=[NSDate dateWithTimeIntervalSinceNow:6];
+    while(![rasterView.heatImageKey isEqual:@"curve"]&&deadline.timeIntervalSinceNow>0){
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+        [rasterView acceptState:retry];
+        assert(rasterView.heatImage);
+    }
+    assert([rasterView.heatImageKey isEqual:@"curve"]);
+    NSMutableDictionary *otherVideo=[fresh mutableCopy];otherVideo[@"id"]=@"next";
+    [otherVideo removeObjectForKey:@"heatToken"];[otherVideo removeObjectForKey:@"heatImage"];
+    [rasterView acceptState:otherVideo];assert(!rasterView.heatImage);
     [rasterView clearState];assert(!rasterView.heatImage&&!rasterView.state);
     puts("PASS: asynchronous heat raster is fenced by document and token");
     puts("PASS: native mode transitions, wide stable seek coordinates, carousel fit and edge bounds, tap versus scroll");

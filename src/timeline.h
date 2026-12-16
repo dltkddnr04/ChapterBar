@@ -85,6 +85,7 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 - (void)clearState;
 - (void)acceptState:(NSDictionary *)obj;
 - (void)stopTimeFadeTimer;
+- (void)drawHeatInRect:(NSRect)rect;
 - (void)drawStatic;
 - (void)drawDynamic;
 - (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths;

@@ -74,6 +74,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @property(copy) NSString *heatDecodeToken;
 @property NSUInteger heatDecodeGeneration;
 @property double heatDecodeRetryAt;
+@property(strong) NSImage *heatPrevious;
+@property(strong) NSTimer *heatFadeTimer;
+@property double heatFadeStart;
 @end
 @implementation Timeline
 - (void)selectRemainingTime:(BOOL)remaining {
@@ -258,6 +261,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     self.browserScrubBlend=(TBScrubBlend){0};
     self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
     self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
+    [self stopHeatFade];
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
     self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];[self.bottomWidths removeAllObjects];[self.bottomFits removeAllObjects];
@@ -320,7 +324,13 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     // Decode off the presentation critical path. Only a matching document,
     // video and raster token may commit its result.
     if(!token.length||![token isEqualToString:self.heatImageKey]||!self.heatImage){
-        self.heatImage=nil;self.heatImageKey=nil;
+        // Keep the verified fallback visible while its replacement decodes.
+        BOOL upgrade=same&&fabs([oldState[@"duration"] doubleValue]-[obj[@"duration"] doubleValue])<=.01&&
+            token.length&&[obj[@"heatSource"] isEqual:@"player-svg-raster"]&&
+            ([oldState[@"heatSource"] isEqual:@"server-markers"]||
+             ([oldState[@"heatSource"] isEqual:@"player-svg-partial"]&&[oldState[@"chapters"] isEqual:obj[@"chapters"]])||
+             ([self.heatDecodeToken isEqual:token]&&self.heatImage));
+        if(!upgrade){[self stopHeatFade];self.heatImage=nil;self.heatImageKey=nil;}
         if((self.heatDecodeToken||token.length)&&![token isEqualToString:self.heatDecodeToken]){
             self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
             self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
@@ -345,8 +355,10 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
                         [view.state[@"documentToken"] isEqual:document]&&[view.state[@"id"] isEqual:video]&&
                         [view.state[@"heatToken"] isEqual:token]){
                         if(raster){
+                            NSImage *prior=view.heatImage;
                             view.heatImage=[[NSImage alloc] initWithCGImage:raster size:NSMakeSize(CGImageGetWidth(raster),CGImageGetHeight(raster))];
                             view.heatImageKey=token;
+                            if(prior)[view startHeatFade:prior];
                             view.staticView.needsDisplay=YES;view.needsDisplay=YES;
                         }else view.heatDecodeRetryAt=CACurrentMediaTime()+2;
                     }
@@ -380,6 +392,27 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     return cs;
 }
+- (void)stopHeatFade {
+    [self.heatFadeTimer invalidate];self.heatFadeTimer=nil;self.heatPrevious=nil;
+}
+- (void)startHeatFade:(NSImage *)prior {
+    [self stopHeatFade];
+    if(!self.window)return;
+    self.heatPrevious=prior;self.heatFadeStart=CACurrentMediaTime();
+    __weak Timeline *weakSelf=self;
+    self.heatFadeTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
+        Timeline *view=weakSelf;
+        if(!view||view.heatFadeTimer!=timer){[timer invalidate];return;}
+        if(!view.window||CACurrentMediaTime()-view.heatFadeStart>=CB_FADE_IN_SECONDS)[view stopHeatFade];
+        view.staticView.needsDisplay=YES;view.needsDisplay=YES;
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.heatFadeTimer forMode:NSRunLoopCommonModes];
+}
+- (void)drawHeatInRect:(NSRect)rect {
+    CGFloat t=self.heatPrevious?MIN(1,MAX(0,(CACurrentMediaTime()-self.heatFadeStart)/CB_FADE_IN_SECONDS)):1;
+    if(self.heatPrevious)[self.heatPrevious drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1-t respectFlipped:YES hints:nil];
+    [self.heatImage drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:t respectFlipped:YES hints:nil];
+}
 - (void)drawStatic {
     [[NSColor blackColor] setFill];NSRectFill(self.bounds);
     if(self.renderedMode!=CB_MODE_TIMELINE)return;
@@ -389,7 +422,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     if(self.heatImage){
         [NSGraphicsContext saveGraphicsState];
         [self.geometryMask addClip];
-        [self.heatImage drawInRect:NSMakeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        [self drawHeatInRect:NSMakeRect(x,y+7,span,11)];
         [NSGraphicsContext restoreGraphicsState];
     }
     [[NSColor colorWithWhite:.28 alpha:1] setFill];[self.geometryTrack fill];

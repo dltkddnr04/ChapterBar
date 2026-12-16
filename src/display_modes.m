@@ -412,7 +412,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     }
     if(self.heatImage){
         [NSGraphicsContext saveGraphicsState];[heatMask addClip];
-        [self.heatImage drawInRect:CBModeRect(x,y+7,span,11) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        [self drawHeatInRect:CBModeRect(x,y+7,span,11)];
         [NSGraphicsContext restoreGraphicsState];
     }
     [[NSColor colorWithWhite:.28 alpha:1] setFill];[bars fill];

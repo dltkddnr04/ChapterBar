@@ -5,10 +5,10 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null,fast=false,knownMetadataToken="",now=Date.now()}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,nextResponse=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null,fast=false,knownMetadataToken="",now=Date.now()}={}){
  const span=1000;
  const container=rawRects?{getBoundingClientRect:()=>({width:972}),querySelectorAll:()=>rawRects.map(r=>({getBoundingClientRect:()=>r}))}:fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
- const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
+ const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,getWatchNextResponse:()=>nextResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
  return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)).replace("/*CHAPTERBAR_FAST*/ false",JSON.stringify(fast)).replace('/*CHAPTERBAR_METADATA_TOKEN*/ ""',JSON.stringify(knownMetadataToken)),{URL,Date:{now:()=>now},location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
@@ -180,7 +180,7 @@ console.log('PASS: acknowledged metadata delta and full recovery');
   const args={windowState:w,canvas,Path2DImpl:PathMock,progressRect:{left:100,top:90,width:1000,height:5}};
   const missing=run({...args,now:10000});
   assert.equal(missing.heatSource,'none');
-  assert.equal(run({...args,fast:true,svgPath:screenPath,now:11000}).heatSource,'none');
+  assert.equal(run({...args,fast:true,svgPath:screenPath,now:10100}).heatSource,'none');
   const recovered=run({...args,fast:true,svgPath:screenPath,now:12000});
   assert.equal(recovered.heatSource,'player-svg-raster');
   assert.ok(recovered.heatToken);
@@ -208,11 +208,11 @@ console.log('PASS: acknowledged metadata delta and full recovery');
 }
 console.log('PASS: periodic heat retry, retained calibrated graph, resend, restart and new-video isolation');
 
-// Regression: stale raster expires instead of surviving a missing graph forever.
+// Regression: verified raster survives hidden controls on the same video.
 {
   const w={};const args={windowState:w,canvas,Path2DImpl:PathMock,progressRect:{left:100,top:90,width:1000,height:5}};
   assert.ok(run({...args,svgPath:screenPath,now:10000}).heatToken);
-  assert.equal(run({...args,now:311000}).heatSource,'none');
+  assert.equal(run({...args,now:311000}).heatSource,'player-svg-raster');
 }
 // Fast reader must follow chapter transitions without waiting for a full scan.
 {
@@ -220,3 +220,79 @@ console.log('PASS: periodic heat retry, retained calibrated graph, resend, resta
  const fast=run({windowState:w,v:{...video,currentTime:150},fast:true,now:10100});
  assert.equal(fast.diagnostics.activeIndex,1);assert.equal(fast.diagnostics.activeTitle,'2부');
 }
+
+
+// Controlled clocks, player geometry and canvas output. No synthetic hover.
+{
+  const w={},args={...deltaArgs,windowState:w,now:1000};
+  const first=run(args);
+  for(const elapsed of [300001,1800000,7200000]){
+    for(const drift of [-.001,.001]){
+      const state=run({windowState:w,v:{...actualVideo,duration:actualVideo.duration+drift},now:1000+elapsed});
+      assert.equal(state.heatToken,first.heatToken);
+      assert.ok(state.diagnostics.heatRetained);
+    }
+  }
+  assert.equal(run({...args,chapterNodes:[],v:{...actualVideo,duration:actualVideo.duration+1}}).heatToken,'');
+}
+{
+  const args={...deltaArgs,windowState:{},now:1000};
+  const partial=nodes.map((node,i)=>i===5?{querySelector:()=>null}:node);
+  const part=run({...args,chapterNodes:partial});
+  assert.equal(part.heatSource,'player-svg-partial');
+  assert.equal(part.diagnostics.heatCount,13);
+  const complete=run({...args,fast:true,now:1300});
+  assert.equal(complete.heatSource,'player-svg-raster');
+  assert.notEqual(complete.heatToken,part.heatToken);
+  assert.equal(run({...args,chapterNodes:partial,now:2300}).heatToken,complete.heatToken);
+  assert.equal(run({...args,chapterNodes:[...nodes,nodes[0]],windowState:{}}).heatToken,'');
+  const next={...args,initialID:'abc',videoID:'xyz',playerID:'xyz'};
+  assert.equal(run(next).diagnostics.heatReason,'previous-video-paths');
+  assert.equal(run({...next,ad:true}).active,false);
+  assert.equal(run({...next,playerID:'abc'}).active,false);
+}
+{
+  const bare=mark('DESCRIPTION_CHAPTERS',fixture.starts.map(t=>[t,'']));
+  const args={...deltaArgs,rawRects:null,activeTitle:'',data:overlay([bare]),windowState:{}};
+  const state=run(args);
+  assert.equal(state.chapters.length,0);
+  assert.equal(state.heatSource,'player-svg-raster');
+  const changed=mark('DESCRIPTION_CHAPTERS',fixture.starts.map((t,i)=>[i===1?t+1:t,'']));
+  assert.equal(run({...args,data:overlay([changed]),chapterNodes:[]}).heatToken,'');
+  const watch={...args,initialID:'old',windowState:{},nextResponse:overlay([bare],{currentVideoEndpoint:{watchEndpoint:{videoId:'abc'}}})};
+  assert.equal(run(watch).heatSource,'player-svg-raster');
+  const boxes=nodes.map((n,i)=>({...n,getBoundingClientRect:()=>({left:i*10,right:i*10+10})}));
+  const rects={...args,initialID:'old',windowState:{},chapterNodes:boxes,progressRect:{left:0,width:boxes.length*10}};
+  assert.equal(run(rects).diagnostics.heatBoundarySource,'heat-rects');
+  assert.equal(run({...rects,windowState:{},chapterNodes:[...boxes].reverse()}).heatSource,'none');
+}
+{
+  const ctx={...canvas.getContext(),moveTo(){},lineTo(){},closePath(){},fill(){}};
+  const args={data:overlay([marker]),windowState:{},canvas:{...canvas,getContext:()=>ctx},Path2DImpl:PathMock,now:0};
+  const estimate=run(args);
+  assert.equal(estimate.heatSource,'server-markers');
+  assert.equal(run({...args,knownHeatToken:estimate.heatToken}).heatImage,undefined);
+  const full=run({...args,svgPath:screenPath,progressRect:{left:100,top:90,width:1000,height:5},now:3000});
+  assert.equal(full.heatSource,'player-svg-raster');
+  assert.notEqual(full.heatToken,estimate.heatToken);
+  assert.equal(run({...args,now:4000}).heatToken,full.heatToken);
+  assert.equal(run({...args,initialID:'other',windowState:{}}).heatSource,'none');
+  for(const value of [null,NaN,-.1,2,'']){
+    const broken=structuredClone(marker);
+    broken.value.heatmap.heatmapRenderer.heatMarkers[0].heatMarkerRenderer.heatMarkerIntensityScoreNormalized=value;
+    assert.equal(run({...args,data:overlay([broken]),windowState:{}}).heatSource,'none');
+  }
+}
+for(const delay of [1000,5000,30000]){
+  const w={};let recovered=false;
+  for(let now=0;now<delay+3000;now+=250){
+    const state=run({...deltaArgs,windowState:w,now,fast:true,chapterNodes:now>=delay?nodes:[]});
+    if(state.heatToken){assert.ok(now>=delay);recovered=true;break;}
+  }
+  assert.ok(recovered);
+}
+for(const fraction of [0,.49]){
+  const c={...canvas,getContext:()=>({...canvas.getContext(),getImageData:(_x,_y,w,h)=>({data:new Uint8Array(w*h*4).fill(255,0,Math.floor(w*fraction)*4)})})};
+  assert.equal(run({...deltaArgs,windowState:{},canvas:c}).heatSource,fraction?'player-svg-raster':'none');
+}
+console.log('PASS: heat recovery, SPA isolation, partial curves, verified markers, sparse coverage and two-hour retention');
