@@ -500,7 +500,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     static NSDictionary *white,*clock;static dispatch_once_t once;
     dispatch_once(&once,^{white=@{NSFontAttributeName:[NSFont systemFontOfSize:9 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.whiteColor};clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};});
     if(w<8){[self stopTimeFadeTimer];return;}
-    if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
+    if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[NSLocalizedString(@"YouTube · waiting", nil) drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
     BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
     BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
     double time=[self displayTimeAt:CACurrentMediaTime()];

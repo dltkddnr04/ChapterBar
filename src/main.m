@@ -82,7 +82,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (void)updateStatusMenu {
     // enabled is the user's auto-display preference, not the unreliable cached
     // private modal visibility. Keep explicit recovery available while enabled.
-    self.modeMenuItem.title=self.enabled?@"순정 Touch Bar로 돌아가기":@"ChapterBar 활성화";
+    self.modeMenuItem.title=self.enabled?NSLocalizedString(@"Restore Default Touch Bar", nil):NSLocalizedString(@"Enable ChapterBar", nil);
     self.modeMenuItem.action=self.enabled?@selector(returnToSystem:):@selector(toggle:);
     self.reopenMenuItem.hidden=!self.enabled;
     self.autoUpdateMenuItem.state=self.autoUpdateEnabled?NSControlStateValueOn:NSControlStateValueOff;
@@ -114,7 +114,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 - (void)updateStatusIcon {
     NSStatusBarButton *button=self.status.button;
-    NSString *label=[NSString stringWithFormat:@"%@ — %@",[self versionLabel],self.enabled?@"On":@"Off"];
+    NSString *label=[NSString stringWithFormat:@"%@ — %@",[self versionLabel],self.enabled?NSLocalizedString(@"On", nil):NSLocalizedString(@"Off", nil)];
     button.title=@"";button.imagePosition=NSImageOnly;
     button.image=chapterBarStatusImage(self.enabled);
     button.toolTip=nil;button.accessibilityLabel=label;
@@ -170,8 +170,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.playIcon=[NSImage imageNamed:NSImageNameTouchBarPlayTemplate];
     self.pauseIcon=[NSImage imageNamed:NSImageNameTouchBarPauseTemplate];
     if(@available(macOS 11.0,*)){
-        if(!self.playIcon)self.playIcon=[NSImage imageWithSystemSymbolName:@"play.fill" accessibilityDescription:@"Play"];
-        if(!self.pauseIcon)self.pauseIcon=[NSImage imageWithSystemSymbolName:@"pause.fill" accessibilityDescription:@"Pause"];
+        if(!self.playIcon)self.playIcon=[NSImage imageWithSystemSymbolName:@"play.fill" accessibilityDescription:NSLocalizedString(@"Play", nil)];
+        if(!self.pauseIcon)self.pauseIcon=[NSImage imageWithSystemSymbolName:@"pause.fill" accessibilityDescription:NSLocalizedString(@"Pause", nil)];
     }
     [self.playButton setButtonType:NSButtonTypeMomentaryPushIn];
     self.playButton.imagePosition=NSImageOnly;
@@ -179,7 +179,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.lastPlaybackIcon=-1;
     NSLog(@"play icon assets: play=%@ pause=%@",self.playIcon?@"available":@"missing",self.pauseIcon?@"available":@"missing");
     self.playButton.enabled=NO;
-    self.playButton.accessibilityLabel=@"Play";
+    self.playButton.accessibilityLabel=NSLocalizedString(@"Play", nil);
     PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
     panel.widthBudget=600;
     panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){d.presentationRetries=0;if(d.transitionStartedAt>0&&d.lastShowAt>=d.transitionStartedAt&&d.timeline.state){NSLog(@"transition %lu panel attached: request-to-attach=%.1fms total=%.1fms",(unsigned long)d.transitionSequence,(CACurrentMediaTime()-d.lastShowAt)*1000,(CACurrentMediaTime()-d.transitionStartedAt)*1000);d.transitionStartedAt=0;d.transitionUntil=0;}}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopTimeFadeTimer];}}};
@@ -209,46 +209,46 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
     versionItem.enabled=NO;[menu addItem:versionItem];
     [menu addItem:NSMenuItem.separatorItem];
-    NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:@"표시 모드" action:NULL keyEquivalent:@""];
-    self.displayModeMenu=[[NSMenu alloc] initWithTitle:@"표시 모드"];
-    NSArray *modeNames=@[@"타임라인",@"와이드",@"챕터 캐러셀"];
+    NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Display Mode", nil) action:NULL keyEquivalent:@""];
+    self.displayModeMenu=[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Display Mode", nil)];
+    NSArray *modeNames=@[NSLocalizedString(@"Timeline", nil),NSLocalizedString(@"Wide", nil),NSLocalizedString(@"Chapter Carousel", nil)];
     for(NSInteger i=0;i<(NSInteger)modeNames.count;i++){
         NSMenuItem *choice=[[NSMenuItem alloc] initWithTitle:modeNames[i] action:@selector(chooseDisplayMode:) keyEquivalent:@""];
         choice.target=self;choice.tag=i;[self.displayModeMenu addItem:choice];
     }
     display.submenu=self.displayModeMenu;[menu addItem:display];
-    NSMenuItem *clockItem=[[NSMenuItem alloc] initWithTitle:@"시간 표시" action:NULL keyEquivalent:@""];
-    self.clockMenu=[[NSMenu alloc] initWithTitle:@"시간 표시"];
-    NSArray *clockNames=@[@"현재 재생 시간",@"남은 시간"];
+    NSMenuItem *clockItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Time Display", nil) action:NULL keyEquivalent:@""];
+    self.clockMenu=[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Time Display", nil)];
+    NSArray *clockNames=@[NSLocalizedString(@"Elapsed Time", nil),NSLocalizedString(@"Remaining Time", nil)];
     for(NSInteger i=0;i<2;i++){
         NSMenuItem *choice=[[NSMenuItem alloc] initWithTitle:clockNames[i] action:@selector(chooseClock:) keyEquivalent:@""];
         choice.target=self;choice.tag=i;[self.clockMenu addItem:choice];
     }
     clockItem.submenu=self.clockMenu;[menu addItem:clockItem];
     [self.clockMenu addItem:NSMenuItem.separatorItem];
-    self.clockLockItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar에서 변경 잠금" action:@selector(toggleClockLock:) keyEquivalent:@""];
+    self.clockLockItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Lock Time Display on Touch Bar", nil) action:@selector(toggleClockLock:) keyEquivalent:@""];
     self.clockLockItem.target=self;[self.clockMenu addItem:self.clockLockItem];
     [menu addItem:NSMenuItem.separatorItem];
 
-    NSMenuItem *settingsItem=[[NSMenuItem alloc] initWithTitle:@"설정" action:NULL keyEquivalent:@""];
+    NSMenuItem *settingsItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Settings", nil) action:NULL keyEquivalent:@""];
     NSMenu *settings=[[NSMenu alloc] initWithTitle:settingsItem.title];
-    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:@"Safari 연결 설정…" action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[settings addItem:setupItem];
-    NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:@"터치 학습 초기화" action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[settings addItem:resetTouch];
+    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Set Up Safari…", nil) action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[settings addItem:setupItem];
+    NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Reset Touch Learning", nil) action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[settings addItem:resetTouch];
     settingsItem.submenu=settings;[menu addItem:settingsItem];
 
-    NSMenuItem *updatesItem=[[NSMenuItem alloc] initWithTitle:@"업데이트" action:NULL keyEquivalent:@""];
+    NSMenuItem *updatesItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Updates", nil) action:NULL keyEquivalent:@""];
     NSMenu *updates=[[NSMenu alloc] initWithTitle:updatesItem.title];
-    self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:@"업데이트 확인…" action:@selector(checkUpdate:) keyEquivalent:@""];
+    self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Check for Updates…", nil) action:@selector(checkUpdate:) keyEquivalent:@""];
     self.updateMenuItem.target=self;[updates addItem:self.updateMenuItem];
-    self.autoUpdateMenuItem=[[NSMenuItem alloc] initWithTitle:@"자동 업데이트" action:@selector(toggleAutoUpdate:) keyEquivalent:@""];
+    self.autoUpdateMenuItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Automatic Updates", nil) action:@selector(toggleAutoUpdate:) keyEquivalent:@""];
     self.autoUpdateMenuItem.target=self;[updates addItem:self.autoUpdateMenuItem];
     updatesItem.submenu=updates;[menu addItem:updatesItem];
     [menu addItem:NSMenuItem.separatorItem];
     self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
     self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
-    self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:@"Touch Bar 다시 열기" action:@selector(manual:) keyEquivalent:@""];
+    self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Reopen Touch Bar", nil) action:@selector(manual:) keyEquivalent:@""];
     self.reopenMenuItem.target=self;[menu addItem:self.reopenMenuItem];
-    NSMenuItem *quitItem=[[NSMenuItem alloc] initWithTitle:@"ChapterBar 종료" action:@selector(quit:) keyEquivalent:@""];
+    NSMenuItem *quitItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Quit ChapterBar", nil) action:@selector(quit:) keyEquivalent:@""];
     quitItem.target=self;[menu addItem:quitItem];
     self.status.menu=menu;[self updateStatusMenu];[self startAutoUpdater];
     CBCloseBox(!self.emptyEscapeConfigured||[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"]);

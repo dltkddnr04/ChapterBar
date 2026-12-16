@@ -6,20 +6,27 @@ app="$PWD/build/ChapterBar.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp src/session.js src/state.js src/scrub.js src/combined.js src/update.sh install.sh "$app/Contents/Resources/"
+for locale in Resources/*.lproj; do
+  for table in Localizable InfoPlist; do
+    plutil -lint "$locale/$table.strings" >/dev/null
+  done
+  cp -R "$locale" "$app/Contents/Resources/"
+done
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleIdentifier</key><string>local.touchbarchapters.app</string>
 <key>CFBundleName</key><string>ChapterBar</string>
 <key>CFBundleDisplayName</key><string>ChapterBar</string>
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>104</string>
-<key>CFBundleShortVersionString</key><string>0.3.45</string>
+<key>CFBundleVersion</key><string>105</string>
+<key>CFBundleShortVersionString</key><string>0.3.46</string>
 <key>LSUIElement</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>Read and control the active YouTube video in Safari.</string>
+<key>NSAppleEventsUsageDescription</key><string>ChapterBar needs to control Safari to display and control YouTube playback on the Touch Bar.</string>
 </dict></plist>
 PLIST
 tmp=$(mktemp -d)

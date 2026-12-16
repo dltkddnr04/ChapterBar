@@ -75,15 +75,15 @@ static CBProbe probeSafari(void){
     return self;
 }
 - (void)buildPanel {
-    self.panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,450,350) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-    self.panel.title=@"ChapterBar 초기 설정";self.panel.releasedWhenClosed=NO;
+    self.panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,490,370) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    self.panel.title=NSLocalizedString(@"Set Up ChapterBar", nil);self.panel.releasedWhenClosed=NO;
     self.panel.delegate=self;self.panel.floatingPanel=YES;self.panel.hidesOnDeactivate=NO;
     NSView *content=self.panel.contentView;
     NSStackView *stack=[NSStackView new];stack.orientation=NSUserInterfaceLayoutOrientationVertical;
     stack.alignment=NSLayoutAttributeLeading;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [content addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:22],[stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-22],[stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:20]]];
-    NSTextField *title=[NSTextField labelWithString:@"Safari 연결 설정"];
+    NSTextField *title=[NSTextField labelWithString:NSLocalizedString(@"Connect to Safari", nil)];
     title.font=[NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
     NSImageView *brand=[[NSImageView alloc] initWithFrame:NSZeroRect];
     brand.image=NSApp.applicationIconImage;brand.imageScaling=NSImageScaleProportionallyUpOrDown;
@@ -93,25 +93,25 @@ static CBProbe probeSafari(void){
     header.orientation=NSUserInterfaceLayoutOrientationHorizontal;header.alignment=NSLayoutAttributeCenterY;header.spacing=10;
     [stack addArrangedSubview:header];
     NSMutableArray *checks=[NSMutableArray array],*details=[NSMutableArray array],*rows=[NSMutableArray array];
-    for(NSString *name in @[@"웹 개발자용 기능 활성화",@"Apple Events의 JavaScript 허용",@"Safari 제어 권한 및 연결 확인"]){
+    for(NSString *name in @[NSLocalizedString(@"Enable web developer features", nil),NSLocalizedString(@"Allow JavaScript from Apple Events", nil),NSLocalizedString(@"Allow Safari control and verify the connection", nil)]){
         NSButton *check=[NSButton checkboxWithTitle:name target:nil action:NULL];
         check.enabled=NO;check.state=NSControlStateValueOff;
         [stack addArrangedSubview:check];[checks addObject:check];
         NSTextField *detail=[NSTextField wrappingLabelWithString:@""];
         detail.font=[NSFont systemFontOfSize:12];detail.textColor=NSColor.secondaryLabelColor;
-        detail.preferredMaxLayoutWidth=376;detail.translatesAutoresizingMaskIntoConstraints=NO;
+        detail.preferredMaxLayoutWidth=416;detail.translatesAutoresizingMaskIntoConstraints=NO;
         NSStackView *indent=[NSStackView stackViewWithViews:@[detail]];indent.orientation=NSUserInterfaceLayoutOrientationVertical;indent.alignment=NSLayoutAttributeLeading;
         indent.edgeInsets=NSEdgeInsetsMake(0,22,0,0);
         [stack addArrangedSubview:indent];
-        [detail.widthAnchor constraintLessThanOrEqualToConstant:376].active=YES;
+        [detail.widthAnchor constraintLessThanOrEqualToConstant:416].active=YES;
         [details addObject:detail];[rows addObject:indent];
     }
     self.checks=checks;self.details=details;self.detailRows=rows;
-    self.status=[NSTextField wrappingLabelWithString:@"설정 상태 확인 중…"];self.status.font=[NSFont systemFontOfSize:11];self.status.textColor=NSColor.secondaryLabelColor;self.status.preferredMaxLayoutWidth=406;
+    self.status=[NSTextField wrappingLabelWithString:NSLocalizedString(@"Checking settings…", nil)];self.status.font=[NSFont systemFontOfSize:11];self.status.textColor=NSColor.secondaryLabelColor;self.status.preferredMaxLayoutWidth=446;
     [stack addArrangedSubview:self.status];
-    self.openSafariButton=[NSButton buttonWithTitle:@"Safari 열기" target:self action:@selector(openSafari:)];
-    self.advance=[NSButton buttonWithTitle:@"켰어요" target:self action:@selector(advance:)];
-    NSButton *close=[NSButton buttonWithTitle:@"나중에" target:self action:@selector(closeWizard:)];
+    self.openSafariButton=[NSButton buttonWithTitle:NSLocalizedString(@"Open Safari", nil) target:self action:@selector(openSafari:)];
+    self.advance=[NSButton buttonWithTitle:NSLocalizedString(@"I’ve Enabled It", nil) target:self action:@selector(advance:)];
+    NSButton *close=[NSButton buttonWithTitle:NSLocalizedString(@"Later", nil) target:self action:@selector(closeWizard:)];
     NSStackView *buttons=[NSStackView stackViewWithViews:@[self.openSafariButton,self.advance,close]];
     buttons.orientation=NSUserInterfaceLayoutOrientationHorizontal;buttons.spacing=8;[stack addArrangedSubview:buttons];
 }
@@ -124,14 +124,14 @@ static CBProbe probeSafari(void){
         self.checks[i].state=(done||i<(NSUInteger)stage)?NSControlStateValueOn:NSControlStateValueOff;
         self.detailRows[i].hidden=done||i!=(NSUInteger)stage;
     }
-    self.details[0].stringValue=@"Safari에서 ⌘ + , → 고급 → 웹 개발자용 기능 보기를 켜세요.";
-    self.details[1].stringValue=@"Safari 설정 → 개발자 → 자동화 → Apple Events의 JavaScript 허용을 켜세요. 구버전은 개발자용 메뉴에 있습니다.";
-    self.details[2].stringValue=self.lastProbe==CBProbeNoTab?@"Safari에서 일반 웹페이지를 열어 연결을 확인하세요.":self.lastProbe==CBProbeNeedsAutomation?@"연결 확인을 누르고 Safari 제어 요청을 허용하세요. 거부했다면 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 ChapterBar를 허용하세요.":@"Safari와의 실제 JavaScript 연결을 확인합니다.";
-    self.advance.title=stage==CBSetupConnect?@"연결 확인":@"켰어요";
+    self.details[0].stringValue=NSLocalizedString(@"In Safari, press ⌘, and open Advanced. Select “Show features for web developers.”", nil);
+    self.details[1].stringValue=NSLocalizedString(@"In Safari Settings, open Developer → Automation and select “Allow JavaScript from Apple Events.” In older versions, use the Develop menu.", nil);
+    self.details[2].stringValue=self.lastProbe==CBProbeNoTab?NSLocalizedString(@"Open a webpage in Safari to check the connection.", nil):self.lastProbe==CBProbeNeedsAutomation?NSLocalizedString(@"Click Check Connection and allow ChapterBar to control Safari. If you denied access, enable it in System Settings → Privacy & Security → Automation.", nil):NSLocalizedString(@"Check that ChapterBar can run JavaScript in Safari.", nil);
+    self.advance.title=stage==CBSetupConnect?NSLocalizedString(@"Check Connection", nil):NSLocalizedString(@"I’ve Enabled It", nil);
     self.advance.hidden=done;self.advance.enabled=!self.probing;
     self.openSafariButton.hidden=done;
-    self.openSafariButton.title=self.lastProbe==CBProbeNoTab?@"YouTube 열기":@"Safari 열기";
-    self.status.stringValue=done?@"연결 완료":stage<CBSetupConnect?@"자동 확인 중 · 감지되지 않으면 켰어요를 누르세요.":@"연결 확인 중…";
+    self.openSafariButton.title=self.lastProbe==CBProbeNoTab?NSLocalizedString(@"Open YouTube", nil):NSLocalizedString(@"Open Safari", nil);
+    self.status.stringValue=done?NSLocalizedString(@"Connected", nil):stage<CBSetupConnect?NSLocalizedString(@"Checking automatically. If nothing changes, click I’ve Enabled It.", nil):NSLocalizedString(@"Checking connection…", nil);
     if(done){
         [self.timer invalidate];self.timer=nil;
         NSUInteger generation=self.generation;

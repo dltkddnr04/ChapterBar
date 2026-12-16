@@ -36,7 +36,7 @@ static NSArray *CBModeChapters(NSDictionary *state){
 }
 static NSString *CBCardTitle(NSArray *chapters,NSUInteger i,BOOL fallback){
     NSString *t=chapters[i][@"title"];if(t.length)return t;
-    return fallback?(chapters.count==1?@"동영상":[NSString stringWithFormat:@"챕터 %lu",(unsigned long)i+1]):@"";
+    return fallback?(chapters.count==1?NSLocalizedString(@"Video", nil):[NSString stringWithFormat:NSLocalizedString(@"Chapter %lu", nil),(unsigned long)i+1]):@"";
 }
 static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL center,BOOL fade,CGFloat natural,double offset){
     if(!title.length||NSWidth(r)<=0||NSHeight(r)<=0)return;
@@ -493,7 +493,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
 - (void)drawAlternateMode {
     [[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
     double d=[self.state[@"duration"] doubleValue],w=NSWidth(self.bounds),h=NSHeight(self.bounds);
-    if(w<8||h<=0||d<=0){[self stopTimeFadeTimer];if(w>=8)[@"YouTube · waiting" drawAtPoint:NSMakePoint(8,8) withAttributes:CBModeText(NSColor.whiteColor)];return;}
+    if(w<8||h<=0||d<=0){[self stopTimeFadeTimer];if(w>=8)[NSLocalizedString(@"YouTube · waiting", nil) drawAtPoint:NSMakePoint(8,8) withAttributes:CBModeText(NSColor.whiteColor)];return;}
     double now=CACurrentMediaTime(),t=[self displayTimeAt:now];
     [self updateAlternateLayoutAt:now time:t];
     if(!self.modeMarquees)self.modeMarquees=[NSMutableDictionary dictionary];

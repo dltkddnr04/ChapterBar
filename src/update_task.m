@@ -7,7 +7,7 @@ void runUpdateTask(NSString *script,NSArray<NSString *> *arguments,UpdateResult 
             NSPipe *pipe=[NSPipe pipe];task.standardOutput=pipe;task.standardError=pipe;
             NSError *error=nil;
             if(![task launchAndReturnError:&error]){
-                dispatch_async(dispatch_get_main_queue(),^{completion(-1,error.localizedDescription?:@"실행 실패");});return;
+                dispatch_async(dispatch_get_main_queue(),^{completion(-1,error.localizedDescription?:NSLocalizedString(@"Couldn’t start the task.", nil));});return;
             }
             [pipe.fileHandleForWriting closeFile];
             NSData *data=[pipe.fileHandleForReading readDataToEndOfFile];

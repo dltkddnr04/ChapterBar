@@ -265,7 +265,7 @@ static id CBDecodeReply(NSString *text){
         if(self.playButton.alternateImage!=image)self.playButton.alternateImage=image;
         if(self.playButton.state!=NSControlStateValueOff)self.playButton.state=NSControlStateValueOff;
     }
-    self.playButton.accessibilityLabel=paused?@"Play":@"Pause";
+    self.playButton.accessibilityLabel=paused?NSLocalizedString(@"Play", nil):NSLocalizedString(@"Pause", nil);
     if(self.lastPlaybackIcon!=(NSInteger)paused){
         self.lastPlaybackIcon=(NSInteger)paused;self.playButton.needsDisplay=YES;
         if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"playback icon: %@ (Safari paused=%d, asset=%@)",paused?@"play":@"pause",paused,image?@"available":@"missing");

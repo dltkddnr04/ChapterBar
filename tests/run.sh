@@ -23,6 +23,14 @@ for f in tests/*.test.c; do
   "$tmp/test"
 done
 if [[ $(uname -s) == Darwin ]]; then
+  probe="$tmp/ChapterBar.app/Contents"
+  mkdir -p "$probe/MacOS" "$probe/Resources"
+  sed -n '/^<?xml/,/^<\/dict><\/plist>/p' build.sh > "$probe/Info.plist"
+  cp -R Resources/*.lproj "$probe/Resources/"
+  xcrun clang -fobjc-arc -framework Foundation tests/localization.test.m -o "$probe/MacOS/ChapterBar"
+  CB_TEST_LANGUAGE=ko "$probe/MacOS/ChapterBar" -AppleLanguages '(ko-KR,en-US)'
+  CB_TEST_LANGUAGE=en "$probe/MacOS/ChapterBar" -AppleLanguages '(en-US,ko-KR)'
+  CB_TEST_LANGUAGE=en "$probe/MacOS/ChapterBar" -AppleLanguages '(fr-FR)'
   xcrun clang -fobjc-arc -framework Foundation -framework ApplicationServices tests/apple-events.test.m -o "$tmp/apple-events"
   "$tmp/apple-events"
   xcrun clang -fobjc-arc -framework Foundation tests/payload.test.m -o "$tmp/payload"

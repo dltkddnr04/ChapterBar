@@ -42,11 +42,11 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
 - (void)updateNotice:(NSString *)title detail:(NSString *)detail {
     [NSApp activateIgnoringOtherApps:YES];
     NSAlert *alert=[NSAlert new];alert.messageText=title;alert.informativeText=detail?:@"";
-    [alert addButtonWithTitle:@"확인"];[alert runModal];
+    [alert addButtonWithTitle:NSLocalizedString(@"OK", nil)];[alert runModal];
 }
 - (void)setUpdateBusy:(BOOL)busy title:(NSString *)title {
     self.updating=busy;
-    self.updateMenuItem.title=title?:@"업데이트 확인…";
+    self.updateMenuItem.title=title?:NSLocalizedString(@"Check for Updates…", nil);
     self.updateMenuItem.action=busy?NULL:@selector(checkUpdate:);
     self.updateMenuItem.enabled=!busy;
 }
@@ -90,9 +90,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
 }
 - (void)toggleAutoUpdate:(id)sender {
     if(!self.autoUpdateEnabled){
-        NSAlert *alert=[NSAlert new];alert.messageText=@"자동 업데이트 활성화";
-        alert.informativeText=@"공식 GitHub 릴리스를 자동 다운로드하고 ChapterBar가 Touch Bar를 사용하지 않을 때 설치합니다. 현재 ad-hoc 배포는 독립적인 개발자 신원 인증을 제공하지 않습니다.";
-        [alert addButtonWithTitle:@"활성화"];[alert addButtonWithTitle:@"취소"];
+        NSAlert *alert=[NSAlert new];alert.messageText=NSLocalizedString(@"Enable Automatic Updates?", nil);
+        alert.informativeText=NSLocalizedString(@"ChapterBar will download official releases from GitHub and install them when ChapterBar is not using the Touch Bar. The app uses an ad hoc signature, which does not independently verify the developer’s identity.", nil);
+        [alert addButtonWithTitle:NSLocalizedString(@"Enable", nil)];[alert addButtonWithTitle:NSLocalizedString(@"Cancel", nil)];
         if([alert runModal]!=NSAlertFirstButtonReturn)return;
     }
     self.autoUpdateEnabled=!self.autoUpdateEnabled;
@@ -103,15 +103,15 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
 }
 - (BOOL)confirmUpdate:(NSString *)target current:(NSString *)current {
     [NSApp activateIgnoringOtherApps:YES];
-    NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"ChapterBar v%@ 업데이트",target];
-    alert.informativeText=[NSString stringWithFormat:@"v%@ → v%@\n앱을 자동으로 재시작합니다.",current,target];
-    [alert addButtonWithTitle:@"업데이트"];[alert addButtonWithTitle:@"취소"];
+    NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:NSLocalizedString(@"Update to ChapterBar v%@?", nil),target];
+    alert.informativeText=[NSString stringWithFormat:NSLocalizedString(@"v%@ → v%@\nChapterBar will restart automatically.", nil),current,target];
+    [alert addButtonWithTitle:NSLocalizedString(@"Update", nil)];[alert addButtonWithTitle:NSLocalizedString(@"Cancel", nil)];
     return [alert runModal]==NSAlertFirstButtonReturn;
 }
 - (void)applyPreparedStage:(NSString *)stage target:(NSString *)target automatic:(BOOL)automatic {
     NSString *current=CBUpdateVersion(),*app=NSBundle.mainBundle.bundlePath;
     if(!CBValidStage(stage,app)||!CBValidVersion(target)||[target compare:current options:NSNumericSearch]!=NSOrderedDescending){
-        [self discardUpdateStage:stage];[self updateFailed:@"업데이트 준비 실패" detail:@"유효하지 않은 설치 준비 상태" automatic:automatic];return;
+        [self discardUpdateStage:stage];[self updateFailed:NSLocalizedString(@"Couldn’t Prepare Update", nil) detail:NSLocalizedString(@"The staged update is invalid.", nil) automatic:automatic];return;
     }
     if(automatic){
         NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
@@ -129,9 +129,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     NSError *error=nil;
     if(![task launchAndReturnError:&error]){
         [handle closeFile];[self discardUpdateStage:stage];
-        [self updateFailed:@"업데이트 시작 실패" detail:error.localizedDescription automatic:automatic];return;
+        [self updateFailed:NSLocalizedString(@"Couldn’t Start Update", nil) detail:error.localizedDescription automatic:automatic];return;
     }
-    [handle closeFile];[self setUpdateBusy:YES title:@"업데이트 적용 준비 중…"];
+    [handle closeFile];[self setUpdateBusy:YES title:NSLocalizedString(@"Preparing to Install…", nil)];
     NSString *receipt=[stage stringByAppendingPathComponent:@"apply-ready"];
     NSString *expected=[NSString stringWithFormat:@"%d\n%@\n",getpid(),target];
     double deadline=CACurrentMediaTime()+15;
@@ -162,7 +162,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
                     if(!timely||!CBApproveUpdate(stage,expected)){
                         finished=YES;self.autoUpdateDrainingPoll=NO;
                         [timer invalidate];if(task.running)[task terminate];
-                        [self updateFailed:@"업데이트 인계 실패" detail:@"교체 승인 기록을 생성하지 못했습니다." automatic:automatic];return;
+                        [self updateFailed:NSLocalizedString(@"Couldn’t Hand Off Update", nil) detail:NSLocalizedString(@"ChapterBar couldn’t save the authorization to replace the app.", nil) automatic:automatic];return;
                     }
                     finished=YES;self.autoUpdateDrainingPoll=NO;
                     [timer invalidate];[NSApp terminate:nil];
@@ -196,7 +196,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
                 [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;
             }else{
                 if(stopped)[self discardUpdateStage:stage];
-                [self updateFailed:@"업데이트 적용 준비 실패" detail:log automatic:automatic];
+                [self updateFailed:NSLocalizedString(@"Couldn’t Prepare Installation", nil) detail:log automatic:automatic];
             }
         }
     }];
@@ -204,9 +204,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
 }
 - (void)prepareUpdate:(NSString *)target current:(NSString *)current automatic:(BOOL)automatic {
     NSString *script=CBUpdateScript(),*app=NSBundle.mainBundle.bundlePath;
-    [self setUpdateBusy:YES title:@"다운로드 및 검증 중…"];
+    [self setUpdateBusy:YES title:NSLocalizedString(@"Downloading and Verifying…", nil)];
     runUpdateTask(script,@[@"prepare",app,current,target,CBUpdatePID()],^(int result,NSString *stage){
-        if(result!=0||!CBValidStage(stage,app)){[self updateFailed:@"업데이트 준비 실패" detail:stage automatic:automatic];return;}
+        if(result!=0||!CBValidStage(stage,app)){[self updateFailed:NSLocalizedString(@"Couldn’t Prepare Update", nil) detail:stage automatic:automatic];return;}
         if(automatic){
             if(!self.autoUpdateEnabled){[self discardUpdateStage:stage];[self setUpdateBusy:NO title:nil];return;}
             self.autoUpdateStage=stage;self.autoUpdateTarget=target;self.autoUpdatePreparedAt=CACurrentMediaTime();self.autoUpdateIdleSince=-1;
@@ -217,26 +217,26 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
 - (void)performUpdateCheck:(BOOL)automatic {
     if(self.updating)return;
     NSString *script=CBUpdateScript(),*current=CBUpdateVersion();
-    if(!script.length||!CBValidVersion(current)){[self updateFailed:@"업데이트 확인 실패" detail:@"설치 파일을 다시 확인해 주세요." automatic:automatic];return;}
-    [self setUpdateBusy:YES title:@"업데이트 확인 중…"];
+    if(!script.length||!CBValidVersion(current)){[self updateFailed:NSLocalizedString(@"Couldn’t Check for Updates", nil) detail:NSLocalizedString(@"Please check your ChapterBar installation.", nil) automatic:automatic];return;}
+    [self setUpdateBusy:YES title:NSLocalizedString(@"Checking for Updates…", nil)];
     self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_CHECK_SECONDS;
     runUpdateTask(script,@[@"check",current],^(int status,NSString *output){
         if(status!=0||!CBValidVersion(output)){
             // Retain the verified download, but never approve it while
             // release metadata is unconfirmed. Retry independently of dwell.
             self.autoUpdateMetadataUnconfirmed=YES;
-            [self updateFailed:@"업데이트 확인 실패" detail:output automatic:automatic];
+            [self updateFailed:NSLocalizedString(@"Couldn’t Check for Updates", nil) detail:output automatic:automatic];
             self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_METADATA_RETRY_SECONDS;
             return;
         }
         self.autoUpdateMetadataUnconfirmed=NO;
         NSComparisonResult comparison=[output compare:current options:NSNumericSearch];
         if(comparison==NSOrderedAscending){
-            [self clearPreparedUpdate];[self updateFailed:@"최신 버전 확인 실패" detail:[NSString stringWithFormat:@"설치: v%@ / 서버: v%@. 서버 응답이 이전 버전입니다.",current,output] automatic:automatic];return;
+            [self clearPreparedUpdate];[self updateFailed:NSLocalizedString(@"Couldn’t Verify Latest Version", nil) detail:[NSString stringWithFormat:NSLocalizedString(@"Installed: v%@. Server: v%@. The server returned an older version.", nil),current,output] automatic:automatic];return;
         }
         if(comparison==NSOrderedSame){
             [self clearPreparedUpdate];[self setUpdateBusy:NO title:nil];
-            if(!automatic)[self updateNotice:@"현재 최신 버전입니다" detail:[NSString stringWithFormat:@"설치: v%@\nGitHub 릴리스: v%@",current,output]];
+            if(!automatic)[self updateNotice:NSLocalizedString(@"ChapterBar Is Up to Date", nil) detail:[NSString stringWithFormat:NSLocalizedString(@"Installed: v%@\nGitHub release: v%@", nil),current,output]];
             return;
         }
         if(self.autoUpdateStage&&(![self.autoUpdateTarget isEqualToString:output]||

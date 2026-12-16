@@ -6,6 +6,8 @@
 
 A native macOS Touch Bar utility for YouTube in Safari, with chapter navigation, replay heatmaps, and playback controls.
 
+ChapterBar follows your macOS language preferences and supports English and Korean. If neither is preferred, it uses English. To change only ChapterBar, go to System Settings → General → Language & Region → Applications, add ChapterBar, select a language, and reopen the app.
+
 **Timeline**
 
 ![Timeline](assets/timeline.png)
