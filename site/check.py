@@ -10,30 +10,60 @@ test = """
 function check(condition, name) { if (!condition) throw Error(name); }
 try {
   check(innerWidth === WIDTH, 'viewport width');
+  let ms=performance.now();
+  Object.defineProperty(performance,'now',{value:()=>ms});
+  function step(seconds){ms+=seconds*1000;paint()}
+  function settle(){for(let i=0;i<70;i++)step(.016)}
+  // Synthetic pointers have no OS capture, but follow the same event handlers.
+  $bar.setPointerCapture=()=>{};
+  function touch(type,x){
+    const rect=$bar.getBoundingClientRect();
+    $bar.dispatchEvent(new PointerEvent('pointer'+type,{isPrimary:true,pointerId:7,
+      button:0,clientX:rect.left+(left+x)*rect.width/width}));
+  }
+  function tap(x,s=.05){touch('down',x);step(s);touch('up',x)}
+  function change(i){
+    modes[i].click();settle();
+    check(modes[i].getAttribute('aria-pressed')==='true','mode '+i);
+    check(document.documentElement.scrollWidth<=innerWidth,'page overflow');
+    check($('.strip').scrollWidth<=$('.strip').clientWidth+1,'strip overflow');
+    check(viewport>80&&$bar.height>=58,'track width and density');
+  }
+  check(time===1163&&active()===8,'sample');
   for(const lang of ['ko','en']){
-    ko=lang==='ko';
-    language();
+    ko=lang==='ko';language();
     check(document.documentElement.lang===lang,'locale');
-    for (const i of [1,2,0]) {
-      modes[i].click();
-      check(modes[i].getAttribute('aria-pressed')==='true','switch mode');
-      check(document.documentElement.scrollWidth<=innerWidth,'page overflow');
-      check($('.strip').scrollWidth<=$('.strip').clientWidth+1,'strip overflow');
-      check($('#slider').clientWidth>70,'track width');
-      if(i===0){
-        const bar=$('#bar').getBoundingClientRect();
-        for(const label of [$('#clock'),$('#now')]){
-          const r=label.getBoundingClientRect();
-          check(r.top>=bar.top-1 && r.right<=bar.right+1 && r.left>=bar.left-1,'label placement');
-        }
-      }
-      $(i===2?'#cards button:nth-child(4)':'#segments button:nth-child(4)').click();
-      check(time===360,'seek');
-    }
+    change(0);
+    check(track.x===3&&track.span===area-3,'timeline layout');
+    tap(track.x+track.span*.25);check(time===269,'chapter snap');
+    tap(track.x+track.span*.25,.22);check(Math.abs(time-duration*.25)<.1,'hold');
+    touch('down',track.x+track.span*.6);touch('move',track.x+track.span*.4);
+    touch('up',track.x+track.span*.4);check(Math.abs(time-duration*.4)<.1,'scrub');
+    tap(playW/2-left);check(playing,'play');step(.3);tap(playW/2-left);check(!playing,'pause');
+    seek(1163);settle();change(1);
+    check(track.x>3&&track.span<area-3,'wide layout');
+    tap(area-20);step(.25);check(clockText()==='−06:46','remaining');
+    $('#long').checked=true;$('#long').onchange({target:$('#long')});settle();step(3.5);
+    const anchor=titlePan.x;
+    check(anchor<0,'marquee');
+    touch('down',10);step(.025);touch('move',-24);touch('up',-24);
+    check(titlePan.x<anchor,'title drag');
+    step(2);step(1.62);step(.45);check(Math.abs(titlePan.x-anchor)<.1,'title restore');
+    seek(1163);settle();change(2);
+    check(remaining,'shared time');tap(area-20);step(.25);check(clockText()==='19:23','elapsed');
+    let mid=pan.x+cards[8].x+cards[8].w/2;
+    tap(mid);check(time===1159,'carousel tap');settle();
+    touch('down',mid);step(.2);touch('move',viewport*.75);step(.25);
+    check(expanded?.i===8&&Math.abs(time-1291.75)<.1,'expanded seek');
+    touch('up',viewport*.75);settle();check(!expanded,'collapse');
+    const home=pan.x;
+    touch('down',mid);step(.04);touch('move',mid-40);touch('up',mid-40);
+    check(Math.abs(time-1291.75)<.1,'swipe must not seek');
+    step(.05);check(pan.x<home-40,'inertia');
+    step(2);step(1.65);step(.5);check(Math.abs(pan.x-home)<.1,'recenter');
+    change(0);seek(1163);
     graph.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
-    check(time===365,'keyboard');
-    play.click();check(playing,'play');play.click();check(!playing,'pause');
-    clock.click();check(clock.textContent.includes('3:55'),'remaining');clock.click();
+    check(time===1168,'keyboard');
     check($('#command').textContent.includes('https://dltkddnr04.github.io/ChapterBar/i'),'installer');
     check($('.primary').hash==='#install' && $('#install'),'install link');
   }
