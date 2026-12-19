@@ -571,7 +571,7 @@ function closeVideo(failed=false){
  session=null;playing=false;offline=failed;
  clearTimeout(s?.timeout);clearInterval(s?.poll);
  s?.player?.destroy?.();slot.replaceChildren();
- stage.classList.remove('live');
+ stage.classList.remove('live');ytPath();
  notice.textContent=failed?tr('YouTube unavailable · Preview mode','YouTube에 연결할 수 없어 미리보기로 전환했습니다'):'';
  $('#retry').hidden=!failed;
  paint();
@@ -597,27 +597,31 @@ function openVideo(){
  function mount(){
   if(session!==s||s.player)return;
   try{
+   const start=Math.floor(time);
    s.player=new YT.Player('embed',{
     videoId:'eMlx5fFNoYc',width:'100%',height:'100%',
-    playerVars:{origin:location.origin,playsinline:1,start:Math.floor(time),controls:1},
+    playerVars:{origin:location.origin,playsinline:1,start,controls:1},
     events:{
      onReady:()=>{
       if(session!==s)return;
       clearTimeout(s.timeout);s.ready=true;
       notice.textContent='';
-      s.player.loadVideoById({videoId:'eMlx5fFNoYc',startSeconds:time});
+      s.timeout=setTimeout(fail,18000);
+      if(time!==start)commitSeek();
+      s.player.playVideo();
       s.until=now()+2;
       s.poll=setInterval(sync,100);
      },
      onStateChange:({data})=>{
       if(session!==s)return;
+      if(data===1||data===2||data===0)clearTimeout(s.timeout);
       playing=data===1;
       if(playing)notice.textContent='';
       if(data===0&&!contact?.seek)time=duration;
       else sync();
       paint();
      },
-     onAutoplayBlocked:()=>{if(session===s)notice.textContent=tr('Press play inside YouTube','영상 안의 재생 버튼을 눌러주세요')},
+     onAutoplayBlocked:()=>{if(session!==s)return;clearTimeout(s.timeout);notice.textContent=tr('Press play inside YouTube','영상 안의 재생 버튼을 눌러주세요')},
      onError:fail
     }
    });

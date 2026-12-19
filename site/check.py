@@ -30,8 +30,7 @@ try {
   }
   let cursor,config;
   window.YT={Player:class {
-    constructor(id,c){config=c}
-    loadVideoById(v){cursor=v.startSeconds;this.playVideo()}
+    constructor(id,c){config=c;cursor=c.playerVars.start}
     playVideo(){config.events.onStateChange({data:1})}
     pauseVideo(){config.events.onStateChange({data:2})}
     seekTo(t){cursor=t}
