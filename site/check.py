@@ -74,6 +74,22 @@ try {
     change(0);seek(1163);
     graph.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
     check(time===1168,'keyboard');
+    const space=(el,opts={})=>!el.dispatchEvent(new KeyboardEvent('keydown',
+      {key:' ',code:'Space',cancelable:true,bubbles:true,...opts}));
+    check(space(document.body)&&playing,'global play');
+    check(space(document.body,{repeat:true})&&playing,'held space');
+    check(space($bar)&&!playing,'bar pause');
+    check(space(graph)&&playing,'timeline play');
+    check(space(ytPlay)&&!playing,'player pause');
+    check(space(modes[0])&&playing,'mode click then space');
+    check(space(document.body)&&!playing,'global pause');
+    for(const el of [$('#long'),$('#locale'),$('#copy'),$('summary')])
+      check(!space(el)&&!playing,'native controls');
+    check(!space(document.body,{metaKey:true})&&!playing,'modified space');
+    document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));
+    check(focusMode.contains('tabFocus')&&!space(modes[1]),'tab navigation');
+    document.dispatchEvent(new PointerEvent('pointerdown'));
+    check(!focusMode.contains('tabFocus'),'pointer focus');
     check($('#command').textContent.includes('https://dltkddnr04.github.io/ChapterBar/i'),'installer');
     check($('.primary').hash==='#install' && $('#install'),'install link');
   }

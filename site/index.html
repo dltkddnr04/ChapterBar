@@ -15,7 +15,10 @@ main{overflow:hidden}
 a,button{color:inherit;text-decoration:none;cursor:pointer}
 button{font:inherit;background:none;border:0;padding:0}
 a:hover,button:hover{color:white}
-:focus-visible{outline:3px solid #8dcaff;outline-offset:4px}
+@media not (forced-colors:active){
+ :focus-visible{outline:none}
+ html.tabFocus :focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+}
 .wrap{width:min(1120px,90%);margin:auto}
 header,footer,nav,.brand,.actions,.modes,.copy,.manual{display:flex;align-items:center}
 header,footer{justify-content:space-between}
@@ -41,7 +44,7 @@ h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spa
 .graph svg{position:absolute;bottom:14px;left:0;width:100%;height:calc(100% - 18px);opacity:.64}
 #pin{position:absolute;bottom:4px;height:14px;width:14px;background:#f03;border-radius:50%;transform:translateX(-50%);pointer-events:none}
 #pin b{position:absolute;bottom:calc(100% + 42px);left:50%;transform:translateX(-50%);background:#151515ed;color:white;font:600 13px/26px system-ui;padding:0 10px;border-radius:8px;opacity:0}
-.graph:hover #pin b,.graph:focus-visible #pin b,.graph:active #pin b{opacity:1}
+.graph:hover #pin b,html.tabFocus .graph:focus-visible #pin b,.graph:active #pin b{opacity:1}
 #ytTrack{position:absolute;inset:auto 0 9px;height:5px;display:flex;transition:height .12s}
 .graph:is(:hover,:active) #ytTrack{height:7px;bottom:8px}
 #ytTrack i{flex:none;background:#ffffff30;border-radius:1px;position:relative;overflow:hidden;margin:0 2px}
@@ -70,7 +73,7 @@ h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spa
 .sensor{background:linear-gradient(140deg,#17171a,#09090b);box-shadow:inset 0 0 0 1px #222,0 0 0 1.5px #050505}
 .strip{flex:1;min-width:0;background:#000;border-radius:.55cqw;padding:.27cqw .38cqw;box-shadow:0 1px 1px #fff5,0 0 0 2px #101010;position:relative}
 canvas{display:block;width:100%;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-radius:8px}
-#demo:focus-visible{outline-offset:2px}
+html.tabFocus #demo:focus-visible{outline-offset:2px}
 .demoOptions{position:relative;margin-top:-10.7cqw;min-height:10.7cqw;font-size:13px;padding-top:1.25cqw;display:flex;align-items:center;flex-direction:column;text-shadow:0 1px 3px #000,0 2px 6px #000,0 2px 14px #000}
 .demoOptions .modes{margin:0 auto 10px;box-shadow:0 3px 9px #000,0 6px 25px 6px #000d;border-color:#ffffff30}
 .demoOptions #hint{color:#fff;line-height:1.45;margin:0;position:relative;isolation:isolate}
@@ -659,6 +662,23 @@ function cancel(){
  if(c.seek)time=c.original;
  expanded=null;resetPan();last=now();paint();
 }
+// Keep a visible focus cue for Tab navigation without showing it after a pointer click.
+const focusMode=document.documentElement.classList;
+document.addEventListener('pointerdown',()=>focusMode.remove('tabFocus'),true);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Tab')focusMode.add('tabFocus');
+ if(e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||
+    (e.key!==' '&&e.code!=='Space'))return;
+ const target=e.target;
+ if(target instanceof Element){
+  if(target.isContentEditable||target.closest('input,textarea,select,summary,[role="textbox"]'))return;
+  // Tab-focused mode buttons retain their native Space activation.
+  if(target.closest('button,[role="button"]')&&!target.closest('#ytPlay')&&
+     (!target.closest('.modes')||focusMode.contains('tabFocus')))return;
+ }
+ e.preventDefault();
+ if(!e.repeat&&!contact)toggle();
+});
 for(const el of [graph,$bar]){
  el.onpointerdown=e=>begin(el,e);
  el.onpointermove=e=>{if(contact?.id===e.pointerId&&contact.el===el)move(contact,xAt(el,e))};
@@ -669,7 +689,6 @@ for(const el of [graph,$bar]){
   if(contact)return;
   const keys={ArrowLeft:time-5,ArrowRight:time+5,ArrowDown:time-5,ArrowUp:time+5,Home:0,End:duration};
   if(Object.hasOwn(keys,e.key))seek(keys[e.key]);
-  else if(e.key===' ')toggle();
   else if(e.key.toLowerCase()==='t'&&mode){remaining=!remaining;paint()}
   else return;
   e.preventDefault();
