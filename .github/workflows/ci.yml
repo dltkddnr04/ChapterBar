@@ -136,6 +136,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # A Pages-only push has no app version to publish. Keep native
+          # validation and the immutable release checks for all app changes.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            before=$(jq -r '.before' "$GITHUB_EVENT_PATH")
+            if git diff --quiet "$before" "$GITHUB_SHA" -- . ':(exclude)site/**' ':(exclude).github/workflows/pages.yml' ':(exclude).github/workflows/ci.yml' &&
+               ! git diff --quiet "$before" "$GITHUB_SHA" -- site/; then
+              echo "Website only; no application release."
+              exit 0
+            fi
+          fi
           VERSION=$(python3 tools/release_candidate.py verify-current dist "$ORIGIN_COMMIT" "$ORIGIN_RUN" "$ORIGIN_ATTEMPT")
           tag="v$VERSION"
           if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then

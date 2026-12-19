@@ -1,18 +1,251 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ChapterBar — Install</title>
-<link rel="icon" type="image/svg+xml" href="chapterbar-heatmap.svg">
+<meta name="theme-color" content="#09090d">
+<title>ChapterBar — YouTube on your Touch Bar</title>
+<meta name="description" content="Explore YouTube chapters, replay heatmaps and playback controls on your MacBook Touch Bar in Safari.">
+<link rel="icon" href="chapterbar-heatmap.svg">
 <style>
-:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;max-width:700px;margin:12vh auto;padding:0 24px}h1{font-size:2.2rem;letter-spacing:-.04em;margin:0}.brand{display:flex;align-items:center;gap:12px}.brand img{width:72px;height:72px;flex:none}pre{padding:16px;overflow:auto;border:1px solid #8886;border-radius:10px;font-size:13px}button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;cursor:pointer}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f7f6ff;--muted:#adacbb;--accent:#c6b4ff;--rule:#ffffff1c}
+body{margin:0;background:#09090d;color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;word-break:keep-all}
+main{overflow:hidden}
+a,button{color:inherit;text-decoration:none;cursor:pointer}
+button{font:inherit;background:none;border:0;padding:0}
+a:hover,button:hover{color:white}
+:focus-visible{outline:3px solid #8dcaff;outline-offset:4px}
+.wrap{width:min(1120px,90%);margin:auto}
+header,footer,nav,.brand,.actions,.modes,.copy,.manual{display:flex;align-items:center}
+header,footer{justify-content:space-between}
+header{height:80px;border-bottom:1px solid var(--rule)}
+.brand{gap:9px;font-weight:650;letter-spacing:-.6px;font-size:20px}
+.brand img{width:38px;border:1px solid #ffffff21;border-radius:10px;background:#161616}
+nav,footer{font-size:14px;color:var(--muted);gap:26px}
+#locale{border-left:1px solid #ffffff30;padding-left:22px}
+.hero{text-align:center;position:relative;padding:clamp(55px,8vh,96px) 0 0;background:radial-gradient(ellipse 54% 47% at 50% 40%,#211c38a6,transparent)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spacing:-.077em;padding-right:.06em;background:linear-gradient(169deg,#fff 38%,#ccc2ef 78%);background-clip:text;-webkit-background-clip:text;color:transparent}
+.lede{font-size:clamp(17px,1.65vw,23px);line-height:1.45;letter-spacing:-.032em;color:#c4c2d1;max-width:620px;margin:18px auto 27px;padding:0 16px;text-wrap:balance}
+.actions{gap:24px;justify-content:center;font-size:15px;font-weight:550}
+.primary,.copy{display:inline-flex;align-items:center;gap:10px;border-radius:99px;background:var(--accent);color:#171029;padding:12px 22px;transition:background .18s}
+.primary:hover,.copy:hover{background:#e0d6ff;color:#171029}
+.secondary{color:#cfccdc}
+.stage{width:min(1280px,96%);margin:8px auto 0;position:relative}
+.graph{height:clamp(152px,15vw,222px);position:relative;cursor:ew-resize;touch-action:pan-y;user-select:none}
+.graph svg{position:absolute;bottom:0;left:0;width:100%;height:85%;overflow:visible}
+#trace{filter:drop-shadow(0 -3px 9px #9c70ff99)}
+#pin{position:absolute;bottom:0;height:85%;width:1px;background:#f7f4ff;box-shadow:0 0 10px #e5d5ff}
+#pin b{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);background:#eee8ff;color:#1b1532;font:600 12px/24px ui-monospace,monospace;padding:0 9px;border-radius:7px}
+#pin i{position:absolute;left:-5px;background:white;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 5px #c2a6ff50,0 0 16px #eee}
+.laptop{position:relative;padding:16px 2.2% 0;border:1px solid #777782;border-bottom:0;border-radius:23px 23px 0 0;background:linear-gradient(105deg,#45454f,#73737e 42%,#45454e 82%,#303037);box-shadow:inset 0 2px 3px #ffffff45,0 -9px 50px #9776ff14;mask-image:linear-gradient(black 54%,transparent 100%);-webkit-mask-image:linear-gradient(black 54%,transparent 100%)}
+.strip{height:58px;display:flex;align-items:center;background:#030304;border-radius:10px;box-shadow:0 1px 1px #fff5,0 -2px 3px #0009;gap:12px;padding:7px;font-size:14px}
+#play,.system span{background:#303033;border-radius:6px;display:grid;place-items:center;height:100%;width:6%;font-size:19px}
+#play svg{width:20px;fill:white}
+#bar{flex:1;min-width:0;display:flex;align-items:center;gap:14px}
+#slider{flex:1;position:relative;touch-action:pan-y;cursor:pointer;min-width:0;height:44px}
+#mini{position:absolute;top:0;left:0;width:100%;height:27px}
+#segments,#cards{display:flex;gap:4px;position:absolute;inset:0;align-items:end}
+#segments button,#cards button{position:relative;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#bbb;padding-top:11px;min-width:0;line-height:16px;flex:1}
+#segments button:before{content:"";position:absolute;top:2px;left:0;width:100%;height:6px;background:linear-gradient(to right,#eee var(--pct),#444 var(--pct));border-radius:8px}
+#now,#clock{position:absolute;top:0;line-height:15px;font-size:13px;z-index:1}
+#now{left:50%;transform:translateX(-50%);white-space:nowrap;text-shadow:0 1px 3px black}
+#clock{right:0;font-variant-numeric:tabular-nums}
+#head{position:absolute;top:16px;transform:translateX(-50%);background:white;border:2px solid black;width:14px;height:14px;border-radius:50%;pointer-events:none}
+.system{display:flex;gap:3px;height:100%;width:21%}
+.system span{flex:1}
+.system span:first-child{flex:.42}
+.system svg{width:21px;fill:white}
+.keys{display:flex;gap:1%;margin-top:12px;height:clamp(55px,6vw,82px)}
+.keys span{min-width:0;flex:1;padding:8px;background:linear-gradient(#17171b,#060609);border-radius:8px;box-shadow:0 0 0 2px #000,inset 0 1px 2px #fff3;font-size:16px;color:#ddd}
+.keys span:last-child{flex:1.5}
+.modes{width:fit-content;max-width:96%;margin:6px auto 14px;padding:4px;background:#19191f;border:1px solid var(--rule);border-radius:30px}
+.modes button{padding:8px 20px;font-size:14px;color:#b3b2c0;border-radius:30px}
+.modes button[aria-pressed=true]{background:#393843;color:white;box-shadow:0 1px 5px #0005}
+#hint{font-size:15px;color:var(--muted);padding:0 15px;text-wrap:balance}
+#cards{display:none}
+.strip:not(.timeline) #clock,.wide #now{position:static;transform:none;font-size:16px}
+.wide #now{max-width:26%;overflow:hidden;text-overflow:ellipsis}
+.carousel #now,.carousel #slider> :not(#cards){display:none}
+.carousel #cards{display:flex;align-items:stretch;gap:7px}
+#cards button{font-size:14px;padding:0 4px;border-radius:6px;color:white;background:linear-gradient(to right,#f6f6f6 var(--pct),#343438 var(--pct))}
+#cards span{mix-blend-mode:difference}
+.wide #mini{top:3px}
+.wide #segments{bottom:0}
+.wide #segments button{font-size:0;line-height:15px}
+.wide #head{top:17px}
+#install{width:min(880px,89%);margin:96px auto 86px;border-top:1px solid var(--rule);padding-top:60px}
+h2{font-size:clamp(32px,4vw,48px);letter-spacing:-.055em;line-height:1.2;margin-bottom:16px}
+#install p,details{color:var(--muted)}
+.terminal{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px;border-radius:15px;background:#16161d;border:1px solid #383744;margin:24px 0 14px}
+code{font:14px/1.7 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+.copy{flex:none;font-size:14px;padding:9px 16px}
+#install .note{font-size:14px;margin-bottom:24px}
+#install a,footer a:hover{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+details{padding:18px 0;border-top:1px solid var(--rule)}
+summary{cursor:pointer;color:white;font-weight:550}
+details p{margin-top:12px}
+footer{border-top:1px solid var(--rule);padding:26px 0;flex-wrap:wrap}
+@media(max-width:760px){
+header{height:66px}.brand{font-size:17px}.brand img{width:31px}nav{gap:15px;font-size:13px}#locale{padding-left:13px}
+nav a:first-child,.system,.keys span:nth-child(n+9){display:none}
+.graph{height:142px}.stage{margin-top:26px}.laptop{padding:10px 2% 0;border-radius:14px 14px 0 0}
+.strip{gap:6px;padding:5px;height:53px}#bar{gap:6px}#play{width:35px}
+#clock,#now{font-size:11px}#now{left:0;transform:none}#segments button{font-size:9px}
+.strip:not(.timeline) #clock,.wide #now,#cards button{font-size:11px}
+.modes button{font-size:13px;padding:7px 10px}.actions{font-size:14px;gap:16px}.primary{padding:11px 16px}
+.terminal{flex-direction:column;align-items:start}.copy{align-self:end}#install{margin:66px auto;padding-top:40px}
+footer{gap:12px;font-size:13px}.lede{max-width:440px}
+}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
 </style>
-<header class="brand"><img src="chapterbar-heatmap.svg" width="72" height="72" alt=""><h1>ChapterBar</h1></header>
-<p>YouTube chapters and replay heatmaps on your MacBook Touch Bar.</p>
-<h2>Install</h2>
-<pre><code id="command">s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) &amp;&amp; bash -c "$s" -- --trust-release</code></pre>
-<button id="copy">Copy command</button>
-<p>The command downloads the official installer in full before executing it. Run only if you trust the release. The trust flag removes quarantine only from the verified, non-notarized ChapterBar app. Safari setup is handled in the app.</p>
-<p><a href="https://github.com/dltkddnr04/ChapterBar">GitHub</a> · <a href="https://github.com/dltkddnr04/ChapterBar/releases/latest">Latest release</a> · <a href="install.sh">Installer source</a></p>
-<script>document.getElementById('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('command').textContent);document.getElementById('copy').textContent='Copied';}catch(e){document.getElementById('copy').textContent='Select and copy the command';}});</script>
+</head>
+<body>
+<header class="wrap">
+<a class="brand" href="./"><img src="chapterbar-heatmap.svg" alt="">ChapterBar</a>
+<nav><a href="#install" data-ko="설치 안내">Installation</a><a href="https://github.com/dltkddnr04/ChapterBar">GitHub ↗</a><button id="locale">한국어</button></nav>
+</header>
+<main>
+<section class="hero">
+<h1>ChapterBar</h1>
+<p class="lede" data-ko="Safari에서 보는 YouTube 챕터와 다시보기 히트맵을 MacBook의 Touch Bar에서 바로 탐색하세요.">Explore YouTube chapters and replay heatmaps right on your MacBook Touch Bar in Safari.</p>
+<div class="actions"><a class="primary" href="#install"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span data-ko="설치하기">Install ChapterBar</span></a><a class="secondary" href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="최신 릴리스 ↗">Latest release ↗</a></div>
+<div class="stage">
+<div class="graph" tabindex="0" role="slider" aria-label="Demo timeline" aria-valuemin="0" aria-valuemax="600">
+<svg viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="wave"><stop stop-color="#738cff"/><stop offset=".46" stop-color="#c9a8ff"/><stop offset="1" stop-color="#feaecc"/></linearGradient>
+<linearGradient id="fade" x2="0" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity=".07"/></linearGradient>
+<mask id="soft"><rect width="1200" height="180" fill="url(#fade)"/></mask>
+<pattern id="grid" width="20" height="180" patternUnits="userSpaceOnUse"><path d="M0 0V180" stroke="white" stroke-opacity=".14"/><path d="M0 171V180" stroke="#ddd"/></pattern>
+</defs>
+<path id="fill" fill="url(#wave)" mask="url(#soft)"/><rect width="1200" height="180" fill="url(#grid)" opacity=".46"/>
+<path id="trace" stroke="url(#wave)" stroke-width="2" vector-effect="non-scaling-stroke" fill="none"/>
+</svg><div id="pin"><b></b><i></i></div></div>
+<div class="laptop">
+<div class="strip timeline">
+<button id="play"><svg viewBox="0 0 20 20"><path d="M4 2L18 10 4 18Z"/></svg></button>
+<div id="bar"><span id="now"></span><div id="slider">
+<svg id="mini" viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true"><path fill="#777"/></svg>
+<div id="segments"></div><i id="head"></i><div id="cards"></div></div>
+<button id="clock"></button></div>
+<div class="system" aria-hidden="true"><span>❮</span><span>☀</span><span><svg viewBox="0 0 24 24"><path d="M2 9h5l6-5v16l-6-5H2Z"/><path d="M17 8q4 4 0 8m3-11q7 7 0 14" stroke="white" stroke-width="2" fill="none"/></svg></span><span><svg viewBox="0 0 24 24"><path d="M2 9h5l6-5v16l-6-5H2Z"/><path d="m16 9 6 6m0-6-6 6" stroke="white" stroke-width="2"/></svg></span></div>
+</div>
+<div class="keys" aria-hidden="true"></div>
+</div></div>
+<div class="modes"><button data-ko="타임라인">Timeline</button><button data-ko="와이드">Wide</button><button data-ko="챕터 캐러셀">Chapter carousel</button></div>
+<p id="hint" aria-live="polite"></p>
+</section>
+<section id="install">
+<h2 data-ko="ChapterBar 설치">Install ChapterBar</h2>
+<p data-ko="Touch Bar가 있는 MacBook Pro와 Safari가 필요합니다. 터미널에 아래 명령을 붙여넣고 실행한 다음, 앱에서 Safari 연결 설정을 마치세요.">Requires a MacBook Pro with Touch Bar and Safari. Run this command in Terminal, then follow the Safari setup assistant in the app.</p>
+<div class="terminal"><code id="command">s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) &amp;&amp; bash -c "$s" -- --trust-release</code><button class="copy" id="copy" aria-live="polite" data-ko="명령 복사">Copy command</button></div>
+<p class="note"><span data-ko="공식 배포본을 신뢰할 때만 실행하세요. 설치 스크립트를 모두 내려받은 뒤 실행하며, --trust-release는 검증된 미공증 ChapterBar 앱에 한해 격리 속성을 제거합니다.">Run only if you trust the release. The script downloads in full before running. --trust-release removes quarantine only from the verified, non-notarized ChapterBar app.</span> <a href="install.sh" data-ko="스크립트 확인 ↗">Inspect installer ↗</a></p>
+<details><summary data-ko="직접 설치하기">Manual installation</summary><p><a href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="최신 릴리스">Download the latest release</a><span data-ko="에서 ZIP 파일을 받아 압축을 풀고 ChapterBar를 응용 프로그램 폴더로 옮기세요. 앱을 열고 메뉴 막대에서 ‘Safari 연결 설정’을 선택하세요.">, unzip it and move ChapterBar to Applications. Open the app and choose Safari setup from its menu bar icon.</span></p></details>
+<details><summary data-ko="Safari 연결과 권한">Safari connection and permissions</summary><p data-ko="Safari 개발자 메뉴에서 Apple 이벤트의 JavaScript 허용을 켜고 macOS 자동화 권한을 승인하세요. 브라우저 확장 프로그램은 필요하지 않습니다.">Enable Allow JavaScript from Apple Events in Safari’s Develop menu and approve the macOS Automation request. No browser extension is required.</p></details>
+</section>
+</main>
+<footer class="wrap"><span>ChapterBar</span><a id="guide" href="https://github.com/dltkddnr04/ChapterBar/blob/main/README.en.md" data-ko="사용 설명서 ↗">User guide ↗</a><a href="https://github.com/dltkddnr04/ChapterBar/issues" data-ko="문제 신고 ↗">Report an issue ↗</a></footer>
+<script>
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
+let ko=(navigator.languages||[navigator.language]).find(l=>/^(en|ko)\b/i.test(l))?.startsWith('ko')||false;
+try{const saved=localStorage.getItem('cb-lang');if(saved)ko=saved==='ko'}catch{}
+const tr=(en,kr)=>ko?kr:en;
+const labels=all('[data-ko]');
+labels.forEach(el=>el.dataset.en=el.textContent);
+for(const key of '`1234567890-=⌫'){
+  const el=document.createElement('span');el.textContent=key;$('.keys').append(el);
+}
+// A self-contained sample, independent of YouTube and the system player.
+const peaks=[[56,27,19],[122,62,29],[193,19,18],[278,42,40],[324,66,16],[410,35,34],[492,22,24],[577,46,39],[648,139,26],[704,55,33],[820,32,30],[874,72,20],[926,30,22],[1010,50,40],[1055,66,15],[1140,28,24]];
+function height(x){
+  const base=peaks.reduce((h,[at,level,width])=>h+level*Math.exp(-.5*((x-at)/width)**2),9);
+  return base*(1+.045*Math.sin(x*.18)+.03*Math.sin(x*.36))+3*Math.sin(x*.11)+2*Math.cos(x*.28);
+}
+const line=Array.from({length:601},(_,i)=>(i?'L':'M')+i*2+' '+(180-height(i*2)).toFixed(2)).join(' ');
+$('#trace').setAttribute('d',line);
+for(const el of [$('#fill'),$('#mini path')])el.setAttribute('d',line+' L1200 180H0Z');
+const graph=$('.graph'), play=$('#play'),clock=$('#clock'),pin=$('#pin'),modes=all('.modes button');
+let time=263,mode=0,remaining=false,playing=false,frame,last,names;
+const stamp=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function paint(){
+  const at=Math.min(4,Math.floor(time/120)),pct=time/6+'%',display=stamp(time);
+  pin.style.left=$('#head').style.left=pct;
+  $('#pin b').textContent=display;
+  $('#pin b').style.marginLeft=Math.max(24-graph.clientWidth*time/600,Math.min(0,graph.clientWidth*(1-time/600)-24))+'px';
+  $('#pin i').style.bottom='calc('+height(time*2)/1.8+'% - 5px)';
+  graph.setAttribute('aria-valuenow',Math.floor(time));
+  graph.setAttribute('aria-valuetext',names[at]+' '+display);
+  $('#now').textContent=names[at];
+  clock.textContent=(remaining?'−'+stamp(Math.ceil(600-time)):display)+' / 10:00';
+  all('#segments button,#cards button').forEach((b,i)=>{
+    b.style.setProperty('--pct',Math.max(0,Math.min(100,(time-(i%5)*120)/1.2))+'%');
+  });
+}
+function setMode(i){
+  mode=i;$('.strip').className='strip '+['timeline','wide','carousel'][i];
+  modes.forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+  $('#hint').textContent=[
+    tr('Drag the heatmap or tap a chapter to try the timeline.','위 히트맵을 드래그하거나 챕터를 눌러 탐색해 보세요.'),
+    tr('The title stays in view. Tap the clock to see time remaining.','챕터 제목을 크게 볼 수 있어요. 시간을 누르면 남은 시간으로 바뀝니다.'),
+    tr('Tap a chapter card to jump straight to its opening.','챕터 카드를 누르면 해당 챕터의 시작으로 이동합니다.')
+  ][i];paint();
+}
+function playLabel(){
+  play.setAttribute('aria-label',playing?tr('Pause demo','예시 일시 정지'):tr('Play demo','예시 재생'));
+  $('#play path').setAttribute('d',playing?'M3 2H8V18H3ZM12 2H17V18H12Z':'M4 2L18 10 4 18Z');
+}
+function language(){
+  document.documentElement.lang=ko?'ko':'en';
+  labels.forEach(el=>el.textContent=ko?el.dataset.ko:el.dataset.en);
+  $('#locale').textContent=tr('한국어','English');
+  $('#guide').href='https://github.com/dltkddnr04/ChapterBar/blob/main/'+tr('README.en.md','README.md');
+  graph.setAttribute('aria-label',tr('Preview timeline','타임라인 미리보기'));
+  clock.title=tr('Switch time display','시간 표시 전환');
+  names=tr(['Intro','Light','Color','Motion','Finale'],['시작','빛','색감','움직임','마무리']);
+  for(const el of [$('#segments'),$('#cards')]){
+    el.replaceChildren();
+    names.forEach((name,i)=>{
+      const b=document.createElement('button'),s=document.createElement('span');
+      s.textContent=name;b.append(s);b.onclick=()=>seek(i*120);el.append(b);
+    });
+  }
+  playLabel();setMode(mode);
+}
+$('#locale').onclick=()=>{ko=!ko;try{localStorage.setItem('cb-lang',ko?'ko':'en')}catch{}language()};
+modes.forEach((b,i)=>b.onclick=()=>setMode(i));
+clock.onclick=()=>{remaining=!remaining;paint()};
+function seek(t){time=Math.max(0,Math.min(600,t));paint()}
+function tick(now){
+  seek(time+(now-last)/1000);last=now;
+  if(time>=600)toggle();else frame=requestAnimationFrame(tick);
+}
+function toggle(){
+  playing=!playing;playLabel();
+  if(playing){if(time===600)seek(0);last=performance.now();frame=requestAnimationFrame(tick)}
+  else cancelAnimationFrame(frame);
+}
+play.onclick=toggle;
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)toggle()});
+graph.onkeydown=e=>{
+  const keys={ArrowLeft:time-5,ArrowRight:time+5,ArrowDown:time-5,ArrowUp:time+5,Home:0,End:600};
+  if(Object.hasOwn(keys,e.key)){e.preventDefault();seek(keys[e.key])}
+};
+graph.onpointerdown=e=>{
+  if(e.button!==0)return;
+  graph.setPointerCapture(e.pointerId);
+  const move=ev=>{const r=graph.getBoundingClientRect();seek((ev.clientX-r.left)*600/r.width)};
+  graph.onpointermove=move;graph.onlostpointercapture=()=>graph.onpointermove=null;move(e);
+};
+let feedback;
+$('#copy').onclick=async()=>{
+  const code=$('#command'),btn=$('#copy');clearTimeout(feedback);
+  try{await navigator.clipboard.writeText(code.textContent);btn.textContent=tr('Copied ✓','복사 완료 ✓')}
+  catch{const r=document.createRange();r.selectNodeContents(code);const s=getSelection();s.removeAllRanges();s.addRange(r);btn.textContent=tr('Press ⌘C to copy','⌘C로 복사하세요')}
+  feedback=setTimeout(()=>btn.textContent=tr(btn.dataset.en,btn.dataset.ko),2400);
+};
+language();window.addEventListener('resize',paint);
+</script>
+</body>
 </html>
