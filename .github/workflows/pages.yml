@@ -40,7 +40,9 @@ jobs:
           cp install.sh _site/install.sh
           touch _site/.nojekyll
           cmp install.sh _site/i
-      - name: Test responsive preview and installation links\n        run: python3 site/check.py\n      - uses: actions/upload-pages-artifact@v3
+      - name: Test responsive preview and installation links
+        run: python3 site/check.py
+      - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
       - uses: actions/deploy-pages@v4

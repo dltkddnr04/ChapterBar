@@ -1,5 +1,6 @@
 """Run in the Pages build with the runner's Chrome. Never publish the test harness."""
 from pathlib import Path
+from html import escape
 from tempfile import TemporaryDirectory
 import subprocess
 
@@ -36,7 +37,6 @@ try {
 with TemporaryDirectory() as tmp:
     page = Path(tmp) / "preview.html"
     for width in (320, 390, 768, 1440):
-        from html import escape
         content = html.replace("</body>",test.replace("WIDTH",str(width))+"</body>")
         page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.textContent" width="{width}" height="900" srcdoc="{escape(content,quote=True)}"></iframe></body>')
         result = subprocess.run(["google-chrome","--headless","--disable-gpu",
