@@ -119,6 +119,8 @@ footer{gap:12px;font-size:13px}.lede{max-width:440px}
 </main>
 <footer class="wrap"><span>ChapterBar</span><a id="guide" href="https://github.com/dltkddnr04/ChapterBar/blob/main/README.en.md" data-ko="사용 설명서 ↗">User guide ↗</a><a href="https://github.com/dltkddnr04/ChapterBar/issues" data-ko="문제 신고 ↗">Report an issue ↗</a></footer>
 <script>
+(()=>{
+"use strict";
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 let ko=(navigator.languages||[navigator.language]).find(l=>/^(en|ko)\b/i.test(l))?.startsWith('ko')||false;
 try{const saved=localStorage.getItem('cb-lang');if(saved)ko=saved==='ko'}catch{}
@@ -204,7 +206,7 @@ function resize(){
  resetPan();paint();
 }
 const targetWidth=()=>clamp(cards[shown].natural,0,Math.max(0,Math.min(viewport*.55,viewport-56)));
-function chrome(){
+function drawControlStrip(){
  box(0,0,width,30,0,'#000');box(0,0,playW,30,6,'#373737');
  const c=playW/2;
  if(playing){for(const x of [-6,1])box(c+x,7,5,16,1,'white')}
@@ -411,7 +413,7 @@ function paint(){
   }
   if(u===1)transition=null;else wake();
  }
- chrome();ctx.save();ctx.translate(left,0);
+ drawControlStrip();ctx.save();ctx.translate(left,0);
  alpha(body,()=>visible===2?drawCards(t):drawTrack(f,labels,t,dt));
  if(clockOpacity)drawClock(area-1,true,clockOpacity);
  ctx.restore();
@@ -594,6 +596,7 @@ $('#copy').onclick=async()=>{
   feedback=setTimeout(()=>btn.textContent=tr(btn.dataset.en,btn.dataset.ko),2400);
 };
 language();resize();window.addEventListener('resize',resize);document.fonts.ready.then(resize);
+})();
 </script>
 </body>
 </html>

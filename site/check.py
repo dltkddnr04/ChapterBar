@@ -6,7 +6,6 @@ import subprocess
 
 html = Path("site/index.html").read_text()
 test = """
-<script>
 function check(condition, name) { if (!condition) throw Error(name); }
 try {
   check(innerWidth === WIDTH, 'viewport width');
@@ -69,12 +68,12 @@ try {
   }
   document.body.textContent='CHECK_OK';
 } catch(e) {document.body.textContent='CHECK_FAILED '+String(e);}
-</script>
 """
 with TemporaryDirectory() as tmp:
     page = Path(tmp) / "preview.html"
     for width in (320, 390, 768, 1440):
-        content = html.replace("</body>",test.replace("WIDTH",str(width))+"</body>")
+        content = html.replace("})();\n</script>",test.replace("WIDTH",str(width))+"})();\n</script>")
+        content = content.replace("<script>", "<script>window.onerror=(msg,src,line)=>document.body.textContent='JS_ERROR '+msg+' at '+line;</script><script>",1)
         page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.textContent.trim()" width="{width}" height="900" srcdoc="{escape(content,quote=True)}"></iframe></body>')
         result = subprocess.run(["google-chrome","--headless","--disable-gpu",
             "--no-sandbox","--disable-dev-shm-usage","--user-data-dir="+tmp+"/profile",
