@@ -32,7 +32,7 @@ h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spa
 .primary,.copy{display:inline-flex;align-items:center;gap:10px;border-radius:99px;background:var(--accent);color:#171029;padding:12px 22px;transition:background .18s}
 .primary:hover,.copy:hover{background:#e0d6ff;color:#171029}
 .secondary{color:#cfccdc}
-.stage{width:min(1280px,96%);margin:8px auto 0;position:relative}
+.stage{width:min(1280px,96%);margin:28px auto 0;position:relative}
 .graph{height:clamp(152px,15vw,222px);position:relative;cursor:ew-resize;touch-action:pan-y;user-select:none}
 .graph svg{position:absolute;bottom:0;left:0;width:100%;height:85%;overflow:visible}
 #trace{filter:drop-shadow(0 -3px 9px #9c70ff99)}
@@ -43,7 +43,7 @@ h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spa
 .strip{height:58px;display:flex;align-items:center;background:#030304;border-radius:10px;box-shadow:0 1px 1px #fff5,0 -2px 3px #0009;gap:12px;padding:7px;font-size:14px}
 #play,.system span{background:#303033;border-radius:6px;display:grid;place-items:center;height:100%;width:6%;font-size:19px}
 #play svg{width:20px;fill:white}
-#bar{flex:1;min-width:0;display:flex;align-items:center;gap:14px}
+#bar{position:relative;flex:1;min-width:0;display:flex;align-items:center;gap:14px}
 #slider{flex:1;position:relative;touch-action:pan-y;cursor:pointer;min-width:0;height:44px}
 #mini{position:absolute;top:0;left:0;width:100%;height:27px}
 #segments,#cards{display:flex;gap:4px;position:absolute;inset:0;align-items:end}

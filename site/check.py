@@ -20,6 +20,13 @@ try {
       check(document.documentElement.scrollWidth<=innerWidth,'page overflow');
       check($('.strip').scrollWidth<=$('.strip').clientWidth+1,'strip overflow');
       check($('#slider').clientWidth>70,'track width');
+      if(i===0){
+        const bar=$('#bar').getBoundingClientRect();
+        for(const label of [$('#clock'),$('#now')]){
+          const r=label.getBoundingClientRect();
+          check(r.top>=bar.top-1 && r.right<=bar.right+1 && r.left>=bar.left-1,'label placement');
+        }
+      }
       $(i===2?'#cards button:nth-child(4)':'#segments button:nth-child(4)').click();
       check(time===360,'seek');
     }
