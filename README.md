@@ -6,9 +6,9 @@
 
 <p align="center"><a href="README.md">한국어</a> · <a href="README.en.md">English</a></p>
 
-[![타임라인 · 챕터별 재생 위치와 히트맵 — 데모 열기](assets/timeline.png)](https://dltkddnr04.github.io/ChapterBar/#demo)
+[![타임라인 · 챕터별 재생 위치와 히트맵 — 데모 열기](assets/timeline.png)](https://dltkddnr04.github.io/ChapterBar/)
 
-<p align="center"><strong><a href="https://dltkddnr04.github.io/ChapterBar/#demo">데모 체험하기</a>　·　<a href="https://github.com/dltkddnr04/ChapterBar/releases/latest">최신 버전 다운로드</a>　·　<a href="#설치">설치하기</a></strong></p>
+<p align="center"><strong><a href="https://dltkddnr04.github.io/ChapterBar/">데모 체험하기</a>　·　<a href="https://github.com/dltkddnr04/ChapterBar/releases/latest">최신 버전 다운로드</a>　·　<a href="#설치">설치하기</a></strong></p>
 
 <p align="center"><a href="https://github.com/dltkddnr04/ChapterBar/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dltkddnr04/ChapterBar/actions/workflows/ci.yml/badge.svg"></a> <a href="https://github.com/dltkddnr04/ChapterBar/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/dltkddnr04/ChapterBar"></a></p>
 
@@ -24,13 +24,13 @@
 
 ### 와이드
 
-[![와이드 · 현재 챕터 제목과 시간](assets/wide.png)](https://dltkddnr04.github.io/ChapterBar/#demo)
+[![와이드 · 현재 챕터 제목과 시간](assets/wide.png)](https://dltkddnr04.github.io/ChapterBar/)
 
 현재 챕터 제목과 시간을 크게 표시합니다. 제목 길이에 맞춰 가운데 재생바가 늘어나거나 줄어듭니다. 긴 제목은 좌우로 밀어 읽을 수 있습니다.
 
 ### 챕터 캐러셀
 
-[![챕터 캐러셀 · 카드별 진행률](assets/chapter_carousel.png)](https://dltkddnr04.github.io/ChapterBar/#demo)
+[![챕터 캐러셀 · 카드별 진행률](assets/chapter_carousel.png)](https://dltkddnr04.github.io/ChapterBar/)
 
 좌우로 밀어 챕터를 둘러보고 카드를 탭해 이동하세요. 카드를 길게 누르면 해당 챕터가 펼쳐집니다. 드래그한 뒤 손을 떼면 위치가 확정되고 카드 목록으로 돌아갑니다.
 

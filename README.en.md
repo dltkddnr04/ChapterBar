@@ -6,9 +6,9 @@
 
 <p align="center"><a href="README.md">한국어</a> · <a href="README.en.md">English</a></p>
 
-[![Timeline with chapter markers and replay heatmap — open demo](assets/timeline.png)](https://dltkddnr04.github.io/ChapterBar/#demo)
+[![Timeline with chapter markers and replay heatmap — open demo](assets/timeline.png)](https://dltkddnr04.github.io/ChapterBar/)
 
-<p align="center"><strong><a href="https://dltkddnr04.github.io/ChapterBar/#demo">Try the demo</a>　·　<a href="https://github.com/dltkddnr04/ChapterBar/releases/latest">Download latest</a>　·　<a href="#install">Install</a></strong></p>
+<p align="center"><strong><a href="https://dltkddnr04.github.io/ChapterBar/">Try the demo</a>　·　<a href="https://github.com/dltkddnr04/ChapterBar/releases/latest">Download latest</a>　·　<a href="#install">Install</a></strong></p>
 
 <p align="center"><a href="https://github.com/dltkddnr04/ChapterBar/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dltkddnr04/ChapterBar/actions/workflows/ci.yml/badge.svg"></a> <a href="https://github.com/dltkddnr04/ChapterBar/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/dltkddnr04/ChapterBar"></a></p>
 
@@ -24,13 +24,13 @@ The screenshot above shows the entire video, split into chapters with a replay h
 
 ### Wide
 
-[![Wide with a large chapter title and clock](assets/wide.png)](https://dltkddnr04.github.io/ChapterBar/#demo)
+[![Wide with a large chapter title and clock](assets/wide.png)](https://dltkddnr04.github.io/ChapterBar/)
 
 The current title and time appear in larger type. The timeline resizes as the title changes. Swipe across a long title to read the rest.
 
 ### Chapter Carousel
 
-[![Chapter Carousel with progress on each card](assets/chapter_carousel.png)](https://dltkddnr04.github.io/ChapterBar/#demo)
+[![Chapter Carousel with progress on each card](assets/chapter_carousel.png)](https://dltkddnr04.github.io/ChapterBar/)
 
 Swipe to browse chapters and tap a card to jump. Hold a card to expand that chapter, drag to seek within it, then release to return to the cards.
 
