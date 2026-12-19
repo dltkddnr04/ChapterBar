@@ -140,6 +140,11 @@ jobs:
           # validation and the immutable release checks for all app changes.
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             before=$(jq -r '.before' "$GITHUB_EVENT_PATH")
+            if git diff --quiet "$before" "$GITHUB_SHA" -- . ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude).github/workflows/ci.yml' &&
+               ! git diff --quiet "$before" "$GITHUB_SHA" -- README.md README.en.md; then
+              echo "README only; no application release."
+              exit 0
+            fi
             if git diff --quiet "$before" "$GITHUB_SHA" -- . ':(exclude)site/**' ':(exclude).github/workflows/pages.yml' ':(exclude).github/workflows/ci.yml' &&
                ! git diff --quiet "$before" "$GITHUB_SHA" -- site/; then
               echo "Website only; no application release."
