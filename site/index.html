@@ -112,6 +112,12 @@ nav a:first-child{display:none}
 footer{gap:12px;font-size:13px}.lede{max-width:440px}
 }
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+#videoTools{display:flex;align-items:center;justify-content:center;gap:12px;font-size:14px;color:var(--accent)}
+#videoTools button{padding:8px 12px;border-radius:20px;background:#ffffff14;color:inherit}
+#videoTools [hidden],.live .screen,.stage:not(.live) :is(#collapse,#movie),#notice:empty{display:none}
+.stage{scroll-margin-top:10px}
+.live #movie{width:min(96%,110vh);aspect-ratio:16/9;min-height:200px;margin:auto;background:#000;border-radius:14px;overflow:hidden}
+#movie iframe{display:block;width:100%;height:100%;border:0}
 </style>
 </head>
 <body>
@@ -125,6 +131,8 @@ footer{gap:12px;font-size:13px}.lede{max-width:440px}
 <p class="lede" data-ko="Safari에서 보는 YouTube 챕터와 다시보기 히트맵을 MacBook의 Touch Bar에서 바로 탐색하세요.">Explore YouTube chapters and replay heatmaps right on your MacBook Touch Bar in Safari.</p>
 <div class="actions"><a class="primary" href="#install"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span data-ko="설치하기">Install ChapterBar</span></a><a class="secondary" href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="최신 릴리스 ↗">Latest release ↗</a></div>
 <div class="stage">
+<div id="videoTools"><span id="notice" role="status"></span><button id="retry" hidden data-ko="다시 연결">Retry</button><button id="collapse" data-ko="영상 접기">Close video</button></div>
+<div id="movie"></div>
 <div class="screen">
 <div class="graph" tabindex="0" role="slider" aria-label="Demo timeline" aria-valuemin="0" aria-valuemax="1569">
 <svg viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true"><path id="fill" fill="#c4c4c4"/></svg>
@@ -192,7 +200,7 @@ const chapters=[
 const originalTitle=chapters[10][1];
 $('#long').onchange=e=>{
  cancel();chapters[10][1]=e.target.checked?tr('Going deeper — How the attention mechanism builds context across multiple layers','더 깊이 알아보기 — 여러 층을 거치며 어텐션이 문맥을 만드는 과정'):originalTitle;
- time=1410;shown=10;titleAlpha=1;resize();
+ time=1410;commitSeek();shown=10;titleAlpha=1;resize();
 };
 const duration=1569, end=i=>chapters[i+1]?.[0]??duration;
 const peaks=[1,5,3,5,6,5,6,6,6,4,6,8,8,5,3,5,8,8,7,6,9,9,11,11,11,11,11,9,11,16,20,21,18,16,16,16,16,16,15,12,9,9,9,12,11,7,8,10,8,8,11,13,13,13,12,12,9,8,10,9,16,16,15,17,18,17,16,15,13,11,10,9,9,8,7,8,9,9,8,7,6,7,7,9,10,9,8,7,7,6,6,6,6,6,7,7,7,7,8,8,6,5,5,6,5,5,5,6,6,6,6,7,6,5,4,4,4,5,5,4,4];
@@ -459,7 +467,7 @@ function wake(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint()})}
 function paint(){
  if(!cards)return;
  const t=now(),dt=Math.max(0,t-last);last=t;
- if(playing&&!contact?.seek){
+ if(playing&&!session&&!contact?.seek){
   time=Math.min(duration,time+dt);
   if(time>=duration)playing=false;else wake();
  }
@@ -556,8 +564,94 @@ function learn(held){
  const a=valley(.03),b=valley(.045);
  if(Math.abs(a-b)<=.05)threshold+=clamp(((a+b)/2-threshold)*.35,-.02,.02);
 }
-function toggle(){if(!playing&&time>=duration)time=0;playing=!playing;last=now();paint()}
-function seek(t){time=clamp(t,0,duration);if(!contact)last=now();paint()}
+const stage=$('.stage'),slot=$('#movie'),notice=$('#notice');
+let session=null,offline=false;
+function closeVideo(failed=false){
+ const s=session;
+ session=null;playing=false;offline=failed;
+ clearTimeout(s?.timeout);clearInterval(s?.poll);
+ s?.player?.destroy?.();slot.replaceChildren();
+ stage.classList.remove('live');
+ notice.textContent=failed?tr('YouTube unavailable · Preview mode','YouTube에 연결할 수 없어 미리보기로 전환했습니다'):'';
+ $('#retry').hidden=!failed;
+ paint();
+}
+$('#collapse').onclick=()=>{closeVideo();ytPlay.focus({preventScroll:true})};
+$('#retry').onclick=()=>{offline=false;openVideo()};
+function openVideo(){
+ const s=session={ready:false,until:0};
+ playing=false;
+ stage.classList.add('live');
+ $('#retry').hidden=true;
+ notice.textContent=tr('Loading YouTube…','YouTube 연결 중…');
+ slot.innerHTML='<div id="embed"></div>';
+ const fail=()=>{if(session===s)closeVideo(true)};
+ s.timeout=setTimeout(fail,15000);
+ function sync(){
+  if(session!==s||!s.ready||contact?.seek)return;
+  const t=s.player.getCurrentTime();
+  if(!Number.isFinite(t)||now()<s.until&&Math.abs(t-time)>1.5)return;
+  s.until=0;
+  if(t!==time){time=clamp(t,0,duration);paint()}
+ }
+ function mount(){
+  if(session!==s||s.player)return;
+  try{
+   s.player=new YT.Player('embed',{
+    videoId:'eMlx5fFNoYc',width:'100%',height:'100%',
+    playerVars:{origin:location.origin,playsinline:1,start:Math.floor(time),controls:1},
+    events:{
+     onReady:()=>{
+      if(session!==s)return;
+      clearTimeout(s.timeout);s.ready=true;
+      notice.textContent='';
+      s.player.loadVideoById({videoId:'eMlx5fFNoYc',startSeconds:time});
+      s.until=now()+2;
+      s.poll=setInterval(sync,100);
+     },
+     onStateChange:({data})=>{
+      if(session!==s)return;
+      playing=data===1;
+      if(playing)notice.textContent='';
+      if(data===0&&!contact?.seek)time=duration;
+      else sync();
+      paint();
+     },
+     onAutoplayBlocked:()=>{if(session===s)notice.textContent=tr('Press play inside YouTube','영상 안의 재생 버튼을 눌러주세요')},
+     onError:fail
+    }
+   });
+  }catch{fail()}
+ }
+ if(window.YT?.Player)mount();
+ else{
+  window.onYouTubeIframeAPIReady=mount;
+  const script=document.createElement('script');
+  script.src='https://www.youtube.com/iframe_api';script.onerror=fail;
+  document.head.append(script);
+ }
+ stage.scrollIntoView({block:'start',behavior:reduced.matches?'instant':'smooth'});
+ paint();
+}
+function toggle(){
+ if(!playing&&time>=duration)time=0;
+ if(!session&&!offline)return openVideo();
+ if(session){
+  if(session.ready)playing?session.player.pauseVideo():session.player.playVideo();
+  return;
+ }
+ playing=!playing;last=now();paint();
+}
+function commitSeek(){
+ if(!session?.ready)return;
+ session.until=now()+1.5;
+ session.player.seekTo(time,true);
+}
+function seek(t){
+ time=clamp(t,0,duration);
+ if(!contact){last=now();commitSeek()}
+ paint();
+}
 function xAt(el,e){
  const r=el.getBoundingClientRect(),u=(e.clientX-r.left)/r.width;
  return el===graph?u*duration:u*width-left;
@@ -628,12 +722,13 @@ function finish(e){
    let v=c.v*clamp((.09-(at-c.sample))/.06);
    if(Math.abs(v)<45)v=0;
    p.fling={v,origin:p.x,view:c.view,len:c.len,at};
-  }else if(c.index>=0&&x>=0&&x<viewport)time=chapters[c.index][0];
+  }else if(c.index>=0&&x>=0&&x<viewport){time=chapters[c.index][0];commitSeek()}
  }else if(!c.moved){
   if(c.kind==='play')toggle();
   if(c.kind==='clock')remaining=!remaining;
   if(c.kind==='track'&&held<threshold)time=chapters[active()][0];
  }
+ if(c.seek)commitSeek();
  if(!c.moved&&(c.kind==='track'||c.kind==='cards'&&c.index>=0))learn(held);
  last=at;paint();
 }
@@ -664,7 +759,7 @@ $bar.onwheel=e=>{
  e.preventDefault();pan.x=bounded(pan.x-(e.deltaX||e.deltaY),viewport,total);
  pan.target=pan.move=pan.fling=null;pan.until=now()+1.6;paint();
 };
-document.addEventListener('visibilitychange',()=>{if(document.hidden){cancel();playing=false;paint()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){cancel();if(!session)playing=false;paint()}});
 let feedback;
 $('#copy').onclick=async()=>{
   const code=$('#command'),btn=$('#copy');clearTimeout(feedback);

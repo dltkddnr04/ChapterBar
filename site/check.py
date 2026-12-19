@@ -28,6 +28,15 @@ try {
     check($('.strip').scrollWidth<=$('.strip').clientWidth+1,'strip overflow');
     check(viewport>80&&$bar.height>=58,'track width and density');
   }
+  let cursor,config;
+  window.YT={Player:class {
+    constructor(id,c){config=c}
+    loadVideoById(v){cursor=v.startSeconds;this.playVideo()}
+    playVideo(){config.events.onStateChange({data:1})}
+    pauseVideo(){config.events.onStateChange({data:2})}
+    seekTo(t){cursor=t}
+    getCurrentTime(){return cursor}
+  }};
   check(time===1163&&active()===8,'sample');
   for(const lang of ['ko','en']){
     ko=lang==='ko';language();
@@ -37,9 +46,12 @@ try {
     check(graph.clientWidth>0&&ranges.length===chapters.length,'player segments');
     check(Math.abs($('#ytTrack').scrollWidth-graph.clientWidth)<=1,'timeline alignment');
     check($('.yt').scrollWidth<=$('.yt').clientWidth+1,'YouTube overflow');
-    ytPlay.click();check(playing,'video playback');step(.2);ytPlay.click();check(!playing,'video pause');
+    seek(1163);ytPlay.click();
+    check(config.videoId==='eMlx5fFNoYc'&&slot.clientHeight>=200,'embed');
+    config.events.onReady();check(playing&&cursor===1163,'video playback');
+    step(2.1);cursor=900;session.player.pauseVideo();check(!playing&&time===900,'player sync');
     check(track.x===3&&track.span===area-3,'timeline layout');
-    tap(track.x+track.span*.25);check(time===269,'chapter snap');
+    tap(track.x+track.span*.25);check(time===269&&cursor===269,'chapter snap');
     check(ytClock.textContent==='04:29 / 26:09'&&ytName.textContent===chapters[2][1],'sync');
     tap(track.x+track.span*.25,.22);check(Math.abs(time-duration*.25)<.1,'hold');
     touch('down',track.x+track.span*.6);touch('move',track.x+track.span*.4);
@@ -68,7 +80,10 @@ try {
     step(2);step(1.65);step(.5);check(Math.abs(pan.x-home)<.1,'recenter');
     change(0);seek(1163);
     graph.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
-    check(time===1168,'keyboard');
+    check(time===1168&&cursor===1168,'keyboard');
+    config.events.onError();check(!session&&offline&&graph.clientWidth>0,'fallback');
+    $('#retry').click();config.events.onReady();$('#collapse').click();
+    check(!session&&!offline&&!playing,'close');
     check($('#command').textContent.includes('https://dltkddnr04.github.io/ChapterBar/i'),'installer');
     check($('.primary').hash==='#install' && $('#install'),'install link');
   }
