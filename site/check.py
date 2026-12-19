@@ -33,8 +33,14 @@ try {
     ko=lang==='ko';language();
     check(document.documentElement.lang===lang,'locale');
     change(0);
+    check($('.keys').children.length===14&&$('.lower').children.length===14,'physical key layout');
+    check(graph.clientWidth>0&&ranges.length===chapters.length,'player segments');
+    check(Math.abs($('#ytTrack').scrollWidth-graph.clientWidth)<=1,'timeline alignment');
+    check($('.yt').scrollWidth<=$('.yt').clientWidth+1,'YouTube overflow');
+    ytPlay.click();check(playing,'video playback');step(.2);ytPlay.click();check(!playing,'video pause');
     check(track.x===3&&track.span===area-3,'timeline layout');
     tap(track.x+track.span*.25);check(time===269,'chapter snap');
+    check(ytClock.textContent==='04:29 / 26:09'&&ytName.textContent===chapters[2][1],'sync');
     tap(track.x+track.span*.25,.22);check(Math.abs(time-duration*.25)<.1,'hold');
     touch('down',track.x+track.span*.6);touch('move',track.x+track.span*.4);
     touch('up',track.x+track.span*.4);check(Math.abs(time-duration*.4)<.1,'scrub');

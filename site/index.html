@@ -32,24 +32,54 @@ h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spa
 .primary,.copy{display:inline-flex;align-items:center;gap:10px;border-radius:99px;background:var(--accent);color:#171029;padding:12px 22px;transition:background .18s}
 .primary:hover,.copy:hover{background:#e0d6ff;color:#171029}
 .secondary{color:#cfccdc}
-.stage{width:min(1280px,96%);margin:28px auto 0;position:relative}
-.graph{height:clamp(152px,15vw,222px);position:relative;cursor:ew-resize;touch-action:pan-y;user-select:none}
-.graph svg{position:absolute;bottom:0;left:0;width:100%;height:85%;overflow:visible}
-#trace{filter:drop-shadow(0 -3px 9px #9c70ff99)}
-#pin{position:absolute;bottom:0;height:85%;width:1px;background:#f7f4ff;box-shadow:0 0 10px #e5d5ff}
-#pin b{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);background:#eee8ff;color:#1b1532;font:600 12px/24px ui-monospace,monospace;padding:0 9px;border-radius:7px}
-#pin i{position:absolute;left:-5px;background:white;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 5px #c2a6ff50,0 0 16px #eee}
-.laptop{position:relative;padding:16px 2.2% 0;border:1px solid #777782;border-bottom:0;border-radius:23px 23px 0 0;background:linear-gradient(105deg,#45454f,#73737e 42%,#45454e 82%,#303037);box-shadow:inset 0 2px 3px #ffffff45,0 -9px 50px #9776ff14;mask-image:linear-gradient(black 54%,transparent 100%);-webkit-mask-image:linear-gradient(black 54%,transparent 100%)}
-/* The 1004 × 30 AppKit surface is drawn at display density. */
-.strip{background:black;border-radius:8px;box-shadow:0 1px 1px #fff5,0 -2px 3px #0009;position:relative}
+.stage{width:min(1320px,98%);margin:30px auto 0;position:relative;container-type:inline-size}
+.screen{position:relative;background:#030303;isolation:isolate;overflow:hidden;margin:0 2.6%;border-radius:0 0 12px 12px;padding:0 1.2% 1%;height:max(182px,18cqw);display:flex;flex-direction:column;justify-content:end;mask-image:linear-gradient(transparent,#000 25%)}
+.screen:before,.screen:after{position:absolute;content:"";inset:0;z-index:-1}
+.screen:before{background:url(safari-preview.webp) 3.64% 0 / 144.63% auto no-repeat;top:auto;height:58cqw;bottom:-.45cqw;background-position:3.64% -1cqw}
+.screen:after{background:linear-gradient(#09090d 0%,#09090d33 40%,#0009 66%,#111 100%)}
+.graph{position:relative;height:max(64px,6.6cqw);cursor:ew-resize;touch-action:pan-y;user-select:none;flex:none}
+.graph svg{position:absolute;bottom:14px;left:0;width:100%;height:calc(100% - 18px);opacity:.64}
+#pin{position:absolute;bottom:4px;height:14px;width:14px;background:#f03;border-radius:50%;transform:translateX(-50%);pointer-events:none}
+#pin b{position:absolute;bottom:calc(100% + 42px);left:50%;transform:translateX(-50%);background:#151515ed;color:white;font:600 13px/26px system-ui;padding:0 10px;border-radius:8px;opacity:0}
+.graph:hover #pin b,.graph:focus-visible #pin b,.graph:active #pin b{opacity:1}
+#ytTrack{position:absolute;inset:auto 0 9px;height:5px;display:flex;transition:height .12s}
+.graph:is(:hover,:active) #ytTrack{height:7px;bottom:8px}
+#ytTrack i{flex:none;background:#ffffff30;border-radius:1px;position:relative;overflow:hidden;margin:0 2px}
+#ytTrack i:first-child{margin-left:0;border-radius:4px 0 0 4px}
+#ytTrack i:last-child{margin-right:0;border-radius:0 4px 4px 0}
+#ytTrack i:before{content:"";position:absolute;inset:0;background:linear-gradient(to right,#f03,#ff004e);transform:scaleX(var(--fill));transform-origin:left}
+.yt{height:clamp(34px,3.9cqw,54px);display:flex;align-items:center;gap:.85cqw;color:white;font:500 clamp(12px,1.28cqw,18px)/1.2 Arial,sans-serif}
+.yt>*{display:flex;height:100%;background:#050505be;border-radius:99px;align-items:center;justify-content:center;gap:.5em;white-space:nowrap;flex:none}
+.yt svg{width:clamp(20px,2.2cqw,31px);height:auto;fill:white;flex:none}
+.yt button,.sound{aspect-ratio:1}
+.yt button:hover{background:#333c}
+.yt time,.yt .current{padding:0 1.15em;font-variant-numeric:tabular-nums}
+.current{min-width:0;flex:0 1 auto}
+.current span{overflow:hidden;text-overflow:ellipsis}
+.current svg{width:1.1em}
+.yt .options{margin-left:auto;padding:0 1.55cqw;gap:2.5cqw}
+.hinge{width:90%;height:clamp(10px,1.55cqw,22px);margin:auto;background:linear-gradient(#08080a,#171719 55%,#030304);border-inline:1px solid #333}
+.laptop{position:relative;padding:1.55% 6.1% 0;border-top:1px solid #aaa9ac;border-radius:1.55cqw 1.55cqw 0 0;background:linear-gradient(105deg,#58595e,#818185 42%,#606063 82%,#4b4b51);box-shadow:inset 0 2px 3px #ffffff40;mask-image:linear-gradient(black 56%,transparent 100%)}
+.laptop:before,.laptop:after{content:"";position:absolute;top:1.65cqw;width:3.5%;height:90%;background:radial-gradient(circle,#212225 31%,transparent 36%) 0 0 / 3px 3px}
+.laptop:before{left:1.45%}.laptop:after{right:1.45%}
+.deck,.keys{display:flex;gap:.72cqw}
+.deck{align-items:stretch}
+.esc,.sensor,.keys span{background:linear-gradient(160deg,#222225,#101013);color:#fff;border-radius:.52cqw;box-shadow:0 0 0 1.5px #08080a,0 2px 2px #ffffff60,inset 0 1px 2px #ffffff29,inset 0 -2px 3px #000a}
+.esc,.sensor{width:6.15%;flex:none;display:flex;align-items:center;font:1.03cqw Arial,sans-serif}
+.esc{padding-left:.8cqw}
+.sensor{background:linear-gradient(140deg,#17171a,#09090b);box-shadow:inset 0 0 0 1px #222,0 0 0 1.5px #050505}
+.strip{flex:1;min-width:0;background:#000;border-radius:.55cqw;padding:.27cqw .38cqw;box-shadow:0 1px 1px #fff5,0 0 0 2px #101010;position:relative}
 canvas{display:block;width:100%;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-radius:8px}
 #demo:focus-visible{outline-offset:2px}
 #hint{min-height:3.2em}
 .sample{color:#93919f;font-size:13px;display:inline-block;margin:12px auto 0}
 .sample:hover{text-decoration:underline}
-.keys{display:flex;gap:1%;margin-top:12px;height:clamp(55px,6vw,82px)}
-.keys span{min-width:0;flex:1;padding:8px;background:linear-gradient(#17171b,#060609);border-radius:8px;box-shadow:0 0 0 2px #000,inset 0 1px 2px #fff3;font-size:16px;color:#ddd}
-.keys span:last-child{flex:1.5}
+.keys{height:5.38cqw;margin-top:.86cqw}
+.keys span{min-width:0;flex:1;display:flex;flex-direction:column;justify-content:center;white-space:pre;font:1.23cqw/1.3 Arial,sans-serif}
+.keys span:last-child,.keys.lower span:first-child{flex:1.55;font-size:1.01cqw;align-items:end;justify-content:end;padding:0 .76cqw .54cqw}
+.keys.lower span:first-child{align-items:start}
+.keys.lower{height:3.6cqw}
+.keys.lower span:last-child{flex:1;align-items:center;justify-content:center;padding:0}
 .modes{width:fit-content;max-width:96%;margin:6px auto 14px;padding:4px;background:#19191f;border:1px solid var(--rule);border-radius:30px}
 .modes button{padding:8px 20px;font-size:14px;color:#b3b2c0;border-radius:30px}
 .modes button[aria-pressed=true]{background:#393843;color:white;box-shadow:0 1px 5px #0005}
@@ -68,9 +98,15 @@ details p{margin-top:12px}
 footer{border-top:1px solid var(--rule);padding:26px 0;flex-wrap:wrap}
 @media(max-width:760px){
 header{height:66px}.brand{font-size:17px}.brand img{width:31px}nav{gap:15px;font-size:13px}#locale{padding-left:13px}
-nav a:first-child,.system,.keys span:nth-child(n+9){display:none}
-.graph{height:142px}.stage{margin-top:26px}.laptop{padding:10px 2% 0;border-radius:14px 14px 0 0}
-.keys span{font-size:14px}
+nav a:first-child{display:none}
+.stage{width:100%;margin-top:16px}.laptop{padding:14px 2% 0;border-radius:10px 10px 0 0}
+.esc,.sensor,.laptop:before,.laptop:after{display:none}
+.keys{height:7cqw;margin-top:1.2cqw;gap:1.25cqw}
+.keys span{font-size:1.72cqw}.strip{padding:3px;border-radius:6px}
+.screen{margin:0 1%;padding:0 2% 2%;height:158px}
+.screen:before{height:100%;background-size:max(235%,740px) auto;background-position:25% 57%}
+.yt .options{gap:1.5cqw}.yt .options svg:nth-child(-n+4){display:none}
+.yt .current,.yt time{padding:0 .6em}
 .modes button{font-size:13px;padding:7px 10px}.actions{font-size:14px;gap:16px}.primary{padding:11px 16px}
 .terminal{flex-direction:column;align-items:start}.copy{align-self:end}#install{margin:66px auto;padding-top:40px}
 footer{gap:12px;font-size:13px}.lede{max-width:440px}
@@ -89,20 +125,29 @@ footer{gap:12px;font-size:13px}.lede{max-width:440px}
 <p class="lede" data-ko="Safari에서 보는 YouTube 챕터와 다시보기 히트맵을 MacBook의 Touch Bar에서 바로 탐색하세요.">Explore YouTube chapters and replay heatmaps right on your MacBook Touch Bar in Safari.</p>
 <div class="actions"><a class="primary" href="#install"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span data-ko="설치하기">Install ChapterBar</span></a><a class="secondary" href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="최신 릴리스 ↗">Latest release ↗</a></div>
 <div class="stage">
+<div class="screen">
 <div class="graph" tabindex="0" role="slider" aria-label="Demo timeline" aria-valuemin="0" aria-valuemax="1569">
-<svg viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true">
-<defs>
-<linearGradient id="wave"><stop stop-color="#738cff"/><stop offset=".46" stop-color="#c9a8ff"/><stop offset="1" stop-color="#feaecc"/></linearGradient>
-<linearGradient id="fade" x2="0" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity=".07"/></linearGradient>
-<mask id="soft"><rect width="1200" height="180" fill="url(#fade)"/></mask>
-<pattern id="grid" width="20" height="180" patternUnits="userSpaceOnUse"><path d="M0 0V180" stroke="white" stroke-opacity=".14"/><path d="M0 171V180" stroke="#ddd"/></pattern>
-</defs>
-<path id="fill" fill="url(#wave)" mask="url(#soft)"/><rect width="1200" height="180" fill="url(#grid)" opacity=".46"/>
-<path id="trace" stroke="url(#wave)" stroke-width="2" vector-effect="non-scaling-stroke" fill="none"/>
-</svg><div id="pin"><b></b><i></i></div></div>
+<svg viewBox="0 0 1200 180" preserveAspectRatio="none" aria-hidden="true"><path id="fill" fill="#c4c4c4"/></svg>
+<div id="ytTrack"></div><div id="pin"><b></b></div></div>
+<div class="yt">
+<button id="ytPlay"><svg viewBox="0 0 24 24"><path d="M5 3L21 12 5 21Z"/></svg></button>
+<div class="sound" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 9H6L12 4V20L6 15H2Z"/><path d="M16 8Q20 12 16 16M19 5Q26 12 19 19" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"/></svg></div>
+<time></time><div class="current"><span></span><svg viewBox="0 0 20 20"><path d="M6 3L13 10 6 17" fill="none" stroke="white" stroke-width="2.5"/></svg></div>
+<div class="options" aria-hidden="true">
+<svg viewBox="0 0 28 24"><rect x="1" y="6" width="26" height="12" rx="6" opacity=".45"/><circle cx="19" cy="12" r="8"/><path d="M17 8V16M21 8V16" stroke="#111" stroke-width="2"/></svg>
+<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 3H23V21H1ZM3 5V19H21V5Z"/><path d="M5 11H12M14 11H19M5 15H9M11 15H19" stroke="white" stroke-width="2"/></svg>
+<svg viewBox="0 0 27 24"><path fill="none" stroke="white" stroke-width="2" d="M9 4L10 1H14L15 4L18 6H21L23 10L21 12V14L22 16L20 19H17L15 20L14 23H10L9 20L6 19H3L1 15L3 13V11L1 9L3 5H6ZM16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12"/><rect x="14" width="13" height="9" fill="#f03" rx="2"/><text x="15" y="7" font-size="7" font-weight="bold">HD</text></svg>
+<svg viewBox="0 0 24 24"><path d="M1 3H23V17H1ZM9 6L5 10 9 14M15 6L19 10 15 14M6 21H18" fill="none" stroke="white" stroke-width="2"/></svg>
+<svg viewBox="0 0 24 24"><path d="M5 18H1V3H23V18H19" stroke="white" stroke-width="2" fill="none"/><path d="M12 13L20 22H4Z"/></svg>
+<svg viewBox="0 0 24 24"><path d="M3 10V3H10M3 3L10 10M14 14L21 21M14 21H21V14" fill="none" stroke="white" stroke-width="2"/></svg>
+</div></div></div>
+<div class="hinge"></div>
 <div class="laptop">
+<div class="deck"><span class="esc" aria-hidden="true">esc</span>
 <div class="strip"><canvas id="demo" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="1569" aria-describedby="hint"></canvas></div>
+<span class="sensor" aria-hidden="true"></span></div>
 <div class="keys" aria-hidden="true"></div>
+<div class="keys lower" aria-hidden="true"></div>
 </div></div>
 <div class="modes"><button data-ko="타임라인">Timeline</button><button data-ko="와이드">Wide</button><button data-ko="챕터 캐러셀">Chapter carousel</button></div>
 <p id="hint" aria-live="polite"></p>
@@ -128,9 +173,14 @@ try{const saved=localStorage.getItem('cb-lang');if(saved)ko=saved==='ko'}catch{}
 const tr=(en,kr)=>ko?kr:en;
 const labels=all('[data-ko]');
 labels.forEach(el=>el.dataset.en=el.textContent);
-for(const key of '`1234567890-=⌫'){
-  const el=document.createElement('span');el.textContent=key;$('.keys').append(el);
+function keyboard(el,keys){
+ for(const key of keys){
+  const cap=document.createElement('span');
+  cap.textContent=key.replace(' ','\n');el.append(cap);
+ }
 }
+keyboard($('.keys'),['~ `','! 1','@ 2','# 3','$ 4','% 5','^ 6','& 7','* 8','( 9',') 0','_ -','+ =','delete']);
+keyboard($('.lower'),['tab',...'QWERTYUIOP','{ [','} ]','| \\']);
 // Reconstructed from the repository's 19:23 reference frames. Titles belong
 // to the sample video, so they stay in the source language in both locales.
 const chapters=[
@@ -153,9 +203,30 @@ function heat(x){
  const k=clamp(x)*(peaks.length-1),i=Math.min(Math.floor(k),peaks.length-2);
  return (peaks[i]+(peaks[i+1]-peaks[i])*ease(k-i))/22;
 }
-const line=Array.from({length:601},(_,i)=>(i?'L':'M')+i*2+' '+(180-180*heat(i/600)).toFixed(2)).join(' ');
-$('#trace').setAttribute('d',line);
-$('#fill').setAttribute('d',line+' L1200 180H0Z');
+const stripImage=new Image();
+stripImage.onload=()=>wake();
+stripImage.src='timeline.png';
+const ytPlay=$('#ytPlay'),ytClock=$('.yt time'),ytName=$('.current span');
+const ranges=chapters.map(([a],i)=>{
+ const part=document.createElement('i');part.style.width='calc('+((end(i)-a)/duration*100)+'% - '+(i&&i<chapters.length-1?4:2)+'px)';
+ $('#ytTrack').append(part);return part;
+});
+function ytPath(){
+ const unit=1200/Math.max(1,graph.clientWidth);
+ $('#fill').setAttribute('d',chapters.map(([start],i)=>{
+  const l=1200*start/duration+(i?2*unit:0),r=1200*end(i)/duration-(i===chapters.length-1?0:2*unit);
+  let path='M'+l+' 180';
+  for(let x=l;x<r;x+=1)path+='L'+x.toFixed(2)+' '+(180-180*heat(x/1200)).toFixed(2);
+  return path+'L'+r+' 180Z';
+ }).join(' '));
+}
+function youtube(){
+ ytClock.textContent=fmt(time)+' / 26:09';ytName.textContent=chapters[active()][1];
+ ytPlay.setAttribute('aria-label',playing?tr('Pause preview','미리보기 일시 정지'):tr('Play preview','미리보기 재생'));
+ $('#ytPlay path').setAttribute('d',playing?'M5 3H10V21H5ZM14 3H19V21H14Z':'M5 3L21 12 5 21Z');
+ ranges.forEach((el,i)=>el.style.setProperty('--fill',clamp((time-chapters[i][0])/(end(i)-chapters[i][0]))));
+}
+ytPlay.onclick=toggle;
 let time=1163,mode=0,playing=false,remaining=false,phase=-1,frame=0,last=now(),transition=null;
 let width,scale,left,playW,area,clockW,viewport,cards,total,track,contact=null,expanded=null;
 let shown=8,titleAlpha=1,wide=0,wideMotion=null,clockSide=1,clockAlpha=1,fillEdge,correction;
@@ -189,14 +260,14 @@ function value(m,t){
 function resize(){
  cancel();
  const css=$bar.getBoundingClientRect().width;
- scale=css>=800?css/1004:Math.max(1,css/700);
+ scale=css>=670?css/1004:Math.max(1,css/620);
  width=css/scale;
- const density=Math.max(2,devicePixelRatio)*scale;
+ const density=Math.max(2,devicePixelRatio*scale);
  $bar.style.height=30*scale+'px';
  $bar.width=Math.round(width*density);$bar.height=Math.round(30*density);
  ctx.setTransform($bar.width/width,0,0,$bar.height/30,0,0);
- playW=css>=800?72:Math.min(60,width*.135);
- left=playW+8;area=(css>=800?684:width-3)-left;
+ playW=css>=670?72:Math.min(60,width*.135);
+ left=playW+8;area=(css>=670?684:width-3)-left;
  font(15);clockW=Math.ceil(measure('−26:09 / 26:09'))+2;viewport=area-clockW-6;
  font(15,600);total=0;
  cards=chapters.map(([,name])=>{
@@ -204,7 +275,7 @@ function resize(){
   const card={x:total,w,natural};total+=w+5;return card;
  });total-=5;
  wide=targetWidth();wideMotion=null;fillEdge=correction=null;
- resetPan();paint();
+ resetPan();ytPath();paint();
 }
 const targetWidth=()=>clamp(cards[shown].natural,0,Math.max(0,Math.min(viewport*.55,viewport-56)));
 function drawControlStrip(){
@@ -212,6 +283,11 @@ function drawControlStrip(){
  const c=playW/2;
  if(playing){for(const x of [-6,1])box(c+x,7,5,16,1,'white')}
  else{ctx.fillStyle='white';ctx.fill(new Path2D('M'+(c-6)+' 7l14 8-14 8Z'))}
+ if(stripImage.naturalWidth===2008){
+  if(!playing&&playW===72)ctx.drawImage(stripImage,0,0,144,60,0,0,playW,30);
+  if(width>=1003)ctx.drawImage(stripImage,1402,0,606,60,701,0,303,30);
+  return;
+ }
  if(width<1003)return;
  // Fixed macOS Control Strip, decorative only.
  for(const [x,w] of [[701,15],[718,55],[775,65],[842,52],[896,52],[950,54]])box(x,0,w,30,2,'#363636');
@@ -422,7 +498,7 @@ function paint(){
  pin.style.left=pct*100+'%';
  $('#pin b').textContent=fmt(time);
  $('#pin b').style.marginLeft=Math.max(28-graph.clientWidth*pct,Math.min(0,graph.clientWidth*(1-pct)-28))+'px';
- $('#pin i').style.bottom='calc('+heat(pct)*100+'% - 5px)';
+ youtube();
  for(const el of [graph,$bar]){
   el.setAttribute('aria-valuenow',Math.floor(time));
   el.setAttribute('aria-valuetext',chapters[i][1]+' '+fmt(time));
@@ -449,7 +525,7 @@ function language(){
  labels.forEach(el=>el.textContent=ko?el.dataset.ko:el.dataset.en);
  $('#locale').textContent=tr('한국어','English');
  $('#guide').href='https://github.com/dltkddnr04/ChapterBar/blob/main/'+tr('README.en.md','README.md');
- graph.setAttribute('aria-label',tr('Sample heatmap','예시 히트맵'));
+ graph.setAttribute('aria-label',tr('YouTube preview timeline','유튜브 미리보기 재생바'));
  $bar.setAttribute('aria-label',tr('Touch Bar preview. Space to play, arrows to seek, T to toggle time in wide or carousel.','터치바 미리보기. 스페이스로 재생, 방향키로 탐색, 와이드와 캐러셀에서 T로 시간 전환'));
  if($('#long').checked)$('#long').onchange({target:$('#long')});
  setMode(mode);

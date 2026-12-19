@@ -6,6 +6,8 @@ on:
       - install.sh
       - site/**
       - assets/chapterbar-heatmap.svg
+      - assets/timeline.png
+      - assets/safari-preview.webp
       - .github/workflows/pages.yml
   workflow_dispatch:
 permissions:
@@ -34,6 +36,7 @@ jobs:
           bash tests/install.test.sh
           mkdir -p _site
           cp site/index.html _site/index.html
+          cp assets/timeline.png assets/safari-preview.webp _site/
           cp assets/chapterbar-heatmap.svg _site/chapterbar-heatmap.svg
           test -s _site/chapterbar-heatmap.svg
           cp install.sh _site/i
