@@ -21,12 +21,12 @@ try {
       button:0,clientX:rect.left+(left+x)*rect.width/width}));
   }
   function tap(x,s=.05){touch('down',x);step(s);touch('up',x)}
+  const bounds=q=>$(q).getBoundingClientRect();
   function change(i){
     modes[i].click();settle();
     check(modes[i].getAttribute('aria-pressed')==='true','mode '+i);
     check(document.documentElement.scrollWidth<=innerWidth,'page overflow');
     check($('.strip').scrollWidth<=$('.strip').clientWidth+1,'strip overflow');
-    const bounds=q=>$(q).getBoundingClientRect();
     check(bounds('.modes').top>=bounds('.deck').bottom && bounds('.modes').top<bounds('.keys').bottom,'mode position');
     check(bounds('.sample').top>=bounds('#hint').bottom-1,'sample placement');
     check(viewport>80&&$bar.height>=58,'track width and density');
