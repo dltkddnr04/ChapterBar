@@ -83,7 +83,8 @@ try {
     change(0);seek(1163);
     graph.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
     check(time===1168&&cursor===1168,'keyboard');
-    config.events.onError();check(!session&&offline&&graph.clientWidth>0,'fallback');
+    config.events.onAutoplayBlocked();check(session&&notice.textContent,'manual play');
+    config.events.onError({data:153});check(notice.textContent.includes('153'),'error detail');check(!session&&offline&&graph.clientWidth>0,'fallback');
     $('#retry').click();config.events.onReady();$('#collapse').click();
     check(!session&&!offline&&!playing,'close');
     check($('#command').textContent.includes('https://dltkddnr04.github.io/ChapterBar/i'),'installer');

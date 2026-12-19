@@ -117,7 +117,7 @@ nav a:first-child{display:none}
 footer{gap:12px;font-size:13px}.lede{max-width:440px}
 }
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
-#videoTools{display:flex;align-items:center;justify-content:center;gap:12px;font-size:14px;color:var(--accent)}
+#videoTools{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px;font-size:14px;color:var(--accent)}
 #videoTools button{padding:8px 12px;border-radius:20px;background:#ffffff14;color:inherit}
 #videoTools [hidden],.live .screen,.stage:not(.live) :is(#collapse,#movie),#notice:empty{display:none}
 .stage{scroll-margin-top:10px}
@@ -584,7 +584,7 @@ function closeVideo(failed=false){
  paint();
 }
 $('#collapse').onclick=()=>{closeVideo();ytPlay.focus({preventScroll:true})};
-$('#retry').onclick=()=>{offline=false;openVideo()};
+$('#retry').onclick=()=>{if(session)closeVideo();offline=false;openVideo()};
 function openVideo(){
  const s=session={ready:false,until:0};
  playing=false;
@@ -592,10 +592,23 @@ function openVideo(){
  $('#retry').hidden=true;
  notice.textContent=tr('Loading YouTube…','YouTube 연결 중…');
  slot.innerHTML='<div id="embed"></div>';
- const fail=()=>{if(session===s)closeVideo(true)};
- s.timeout=setTimeout(fail,15000);
+ const fail=({data}={})=>{
+  if(session!==s)return;
+  closeVideo(true);
+  notice.textContent=Number.isInteger(data)
+   ?tr('YouTube error '+data+' · Preview mode','YouTube 오류 '+data+' · 미리보기 모드')
+   :tr('Player failed to load · Preview mode','플레이어 로드 실패 · 미리보기 모드');
+ };
+ function stalled(){
+  if(session!==s)return;
+  notice.textContent=s.ready
+   ?tr('Playback delayed. Press play in the video.','재생이 지연되고 있습니다. 영상 안의 재생 버튼을 눌러주세요.')
+   :tr('Still loading YouTube…','YouTube 연결이 지연되고 있습니다…');
+  $('#retry').hidden=false;
+ }
+ s.timeout=setTimeout(stalled,15000);
  function sync(){
-  if(session!==s||!s.ready||contact?.seek)return;
+  if(session!==s||!s.ready||!s.started||contact?.seek)return;
   const t=s.player.getCurrentTime();
   if(!Number.isFinite(t)||now()<s.until&&Math.abs(t-time)>1.5)return;
   s.until=0;
@@ -613,7 +626,8 @@ function openVideo(){
       if(session!==s)return;
       clearTimeout(s.timeout);s.ready=true;
       notice.textContent='';
-      s.timeout=setTimeout(fail,18000);
+      $('#retry').hidden=true;
+      s.timeout=setTimeout(stalled,10000);
       if(time!==start)commitSeek();
       s.player.playVideo();
       s.until=now()+2;
@@ -622,8 +636,8 @@ function openVideo(){
      onStateChange:({data})=>{
       if(session!==s)return;
       if(data===1||data===2||data===0)clearTimeout(s.timeout);
-      playing=data===1;
-      if(playing)notice.textContent='';
+      playing=data===1;if(playing)s.started=true;
+      if(playing){notice.textContent='';$('#retry').hidden=true}
       if(data===0&&!contact?.seek)time=duration;
       else sync();
       paint();
