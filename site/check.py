@@ -66,15 +66,15 @@ try {
     check($('#command').textContent.includes('https://dltkddnr04.github.io/ChapterBar/i'),'installer');
     check($('.primary').hash==='#install' && $('#install'),'install link');
   }
-  document.body.textContent='CHECK_OK';
-} catch(e) {document.body.textContent='CHECK_FAILED '+String(e);}
+  document.body.dataset.check='CHECK_OK';
+} catch(e) {document.body.dataset.check='CHECK_FAILED '+String(e);}
 """
 with TemporaryDirectory() as tmp:
     page = Path(tmp) / "preview.html"
     for width in (320, 390, 768, 1440):
         content = html.replace("})();\n</script>",test.replace("WIDTH",str(width))+"})();\n</script>")
-        content = content.replace("<script>", "<script>window.onerror=(msg,src,line)=>document.body.textContent='JS_ERROR '+msg+' at '+line;</script><script>",1)
-        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.textContent.trim()" width="{width}" height="900" srcdoc="{escape(content,quote=True)}"></iframe></body>')
+        content = content.replace("<script>", "<script>window.onerror=(msg,src,line)=>document.body.dataset.check||='JS_ERROR '+msg+' at '+line;</script><script>",1)
+        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.dataset.check" width="{width}" height="900" srcdoc="{escape(content,quote=True)}"></iframe></body>')
         result = subprocess.run(["google-chrome","--headless","--disable-gpu",
             "--no-sandbox","--disable-dev-shm-usage","--user-data-dir="+tmp+"/profile",
             "--window-size=1600,1000","--dump-dom",page.as_uri()],
