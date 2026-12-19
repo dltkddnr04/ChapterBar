@@ -38,11 +38,11 @@ with TemporaryDirectory() as tmp:
     page = Path(tmp) / "preview.html"
     for width in (320, 390, 768, 1440):
         content = html.replace("</body>",test.replace("WIDTH",str(width))+"</body>")
-        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.textContent" width="{width}" height="900" srcdoc="{escape(content,quote=True)}"></iframe></body>')
+        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.textContent.trim()" width="{width}" height="900" srcdoc="{escape(content,quote=True)}"></iframe></body>')
         result = subprocess.run(["google-chrome","--headless","--disable-gpu",
             "--no-sandbox","--disable-dev-shm-usage","--user-data-dir="+tmp+"/profile",
             "--window-size=1600,1000","--dump-dom",page.as_uri()],
             capture_output=True,text=True,timeout=45,check=True)
-        if "<body>CHECK_OK</body>" not in result.stdout:
+        if result.stdout.partition("<body>")[2].partition("</body>")[0].strip() != "CHECK_OK":
             raise RuntimeError(f"{width}px: {result.stdout[-250:]} {result.stderr[-300:]}")
         print(f"PASS {width}px")
