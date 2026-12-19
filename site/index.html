@@ -71,7 +71,12 @@ h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spa
 .strip{flex:1;min-width:0;background:#000;border-radius:.55cqw;padding:.27cqw .38cqw;box-shadow:0 1px 1px #fff5,0 0 0 2px #101010;position:relative}
 canvas{display:block;width:100%;touch-action:pan-y;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-radius:8px}
 #demo:focus-visible{outline-offset:2px}
-#hint{min-height:3.2em}
+.demoOptions{position:relative;margin-top:-10.7cqw;min-height:11.2cqw;padding-top:1.25cqw;display:flex;align-items:center;flex-direction:column;text-shadow:0 1px 4px black,0 1px 12px black}
+.demoOptions .modes{margin:0 auto 10px;box-shadow:0 4px 18px #0009;border-color:#ffffff30}
+.demoOptions #hint{color:#fff;line-height:1.45;margin:0;position:relative;isolation:isolate}
+.demoOptions #hint:before{content:"";position:absolute;inset:-5px -12px;background:#09090ded;filter:blur(10px);z-index:-1}
+.demoOptions .sample{margin:auto auto 0;padding:12px 8px 0;color:#c4c3ce;text-wrap:balance}
+#longOption{margin-top:7px}
 .sample{color:#93919f;font-size:13px;display:inline-block;margin:12px auto 0}
 .sample:hover{text-decoration:underline}
 .keys{height:5.38cqw;margin-top:.86cqw}
@@ -101,7 +106,7 @@ header{height:66px}.brand{font-size:17px}.brand img{width:31px}nav{gap:15px;font
 nav a:first-child{display:none}
 .stage{width:100%;margin-top:16px}.laptop{padding:14px 2% 0;border-radius:10px 10px 0 0}
 .esc,.sensor,.laptop:before,.laptop:after{display:none}
-.keys{height:7cqw;margin-top:1.2cqw;gap:1.25cqw}
+.demoOptions{margin-top:-13cqw;padding-top:2cqw}.keys{height:7cqw;margin-top:1.2cqw;gap:1.25cqw}
 .keys span{font-size:1.72cqw}.strip{padding:3px;border-radius:6px}
 .screen{margin:0 1%;padding:0 2% 2%;height:158px}
 .screen:before{height:100%;background-size:max(235%,740px) auto;background-position:25% 57%}
@@ -156,11 +161,13 @@ footer{gap:12px;font-size:13px}.lede{max-width:440px}
 <span class="sensor" aria-hidden="true"></span></div>
 <div class="keys" aria-hidden="true"></div>
 <div class="keys lower" aria-hidden="true"></div>
-</div></div>
+</div>
+<div class="demoOptions">
 <div class="modes"><button data-ko="타임라인">Timeline</button><button data-ko="와이드">Wide</button><button data-ko="챕터 캐러셀">Chapter carousel</button></div>
 <p id="hint" aria-live="polite"></p>
 <div id="longOption" hidden><label style="cursor:pointer;font-size:14px;color:var(--accent)"><input type="checkbox" id="long" autocomplete="off"> <span data-ko="긴 챕터명 예시로 체험하기">Try a long chapter title</span></label></div>
 <a class="sample" href="https://www.youtube.com/watch?v=eMlx5fFNoYc&amp;t=1163" data-ko="예시 영상 · 3Blue1Brown — Attention in transformers ↗">Sample · 3Blue1Brown — Attention in transformers ↗</a>
+</div></div>
 </section>
 <section id="install">
 <h2 data-ko="ChapterBar 설치">Install ChapterBar</h2>
