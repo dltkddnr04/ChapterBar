@@ -45,16 +45,17 @@ try {
     check(document.documentElement.lang===lang,'locale');
     change(0);
     check($('.keys').children.length===14&&$('.lower').children.length===14,'physical key layout');
-    check(graph.clientWidth>0&&ranges.length===chapters.length,'player segments');
-    check(Math.abs($('#ytTrack').scrollWidth-graph.clientWidth)<=1,'timeline alignment');
-    check($('.yt').scrollWidth<=$('.yt').clientWidth+1,'YouTube overflow');
-    seek(1163);ytPlay.click();
+    check(!$('.screen')&&!$('#ytPlay'),'no preview');
+    fitVideo();
+    if(innerWidth>=1000)check(bounds('.sample').bottom+scrollY<=innerHeight && bounds('.sample').bottom+scrollY>=innerHeight-22,'first screen');
+    check(bounds('.sample').top>=bounds('.laptop').bottom+19,'keyboard clearance');
+    seek(1163);openVideo();
     check(config.videoId==='eMlx5fFNoYc'&&slot.clientHeight>=200,'embed');
-    config.events.onReady();check(playing&&cursor===1163,'video playback');
+    config.events.onReady();check(!playing,"no autoplay");toggle();check(playing&&cursor===1163,'video playback');
     step(2.1);cursor=900;session.player.pauseVideo();check(!playing&&time===900,'player sync');
     check(track.x===3&&track.span===area-3,'timeline layout');
     tap(track.x+track.span*.25);check(time===269&&cursor===269,'chapter snap');
-    check(ytClock.textContent==='04:29 / 26:09'&&ytName.textContent===chapters[2][1],'sync');
+    check(active()===2,'sync');
     tap(track.x+track.span*.25,.22);check(Math.abs(time-duration*.25)<.1,'hold');
     touch('down',track.x+track.span*.6);touch('move',track.x+track.span*.4);
     touch('up',track.x+track.span*.4);check(Math.abs(time-duration*.4)<.1,'scrub');
@@ -81,12 +82,12 @@ try {
     step(.05);check(pan.x<home-40,'inertia');
     step(2);step(1.65);step(.5);check(Math.abs(pan.x-home)<.1,'recenter');
     change(0);seek(1163);
-    graph.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
+    $bar.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
     check(time===1168&&cursor===1168,'keyboard');
     config.events.onAutoplayBlocked();check(session&&notice.textContent,'manual play');
-    config.events.onError({data:153});check(notice.textContent.includes('153'),'error detail');check(!session&&offline&&graph.clientWidth>0,'fallback');
-    $('#retry').click();config.events.onReady();$('#collapse').click();
-    check(!session&&!offline&&!playing,'close');
+    config.events.onError({data:153});check(notice.textContent.includes('153'),'error detail');check(!session&&!$('#retry').hidden,'retry');
+    $('#retry').click();config.events.onReady();closeVideo();
+    check(!session&&!playing,'close');
     check($('#command').textContent.includes('https://dltkddnr04.github.io/ChapterBar/i'),'installer');
     check($('.primary').hash==='#install' && $('#install'),'install link');
   }
@@ -95,10 +96,10 @@ try {
 """
 with TemporaryDirectory() as tmp:
     page = Path(tmp) / "preview.html"
-    for width in (320, 390, 768, 1440):
-        content = html.replace("})();\n</script>",test.replace("WIDTH",str(width))+"})();\n</script>")
+    for width in (320, 390, 768, 1152, 1280, 1440, 1680, 1792, 1920):
+        content = html.replace("\nopenVideo();","").replace("})();\n</script>",test.replace("WIDTH",str(width))+"})();\n</script>")
         content = content.replace("<script>", "<script>window.onerror=(msg,src,line)=>document.body.dataset.check||='JS_ERROR '+msg+' at '+line;</script><script>",1)
-        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.dataset.check" width="{width}" height="900" srcdoc="{escape(content,quote=True)}"></iframe></body>')
+        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.dataset.check" width="{width}" height="{width*5//8 if width>=1000 else 900}" srcdoc="{escape(content,quote=True)}"></iframe></body>')
         result = subprocess.run(["google-chrome","--headless","--disable-gpu",
             "--no-sandbox","--disable-dev-shm-usage","--user-data-dir="+tmp+"/profile",
             "--window-size=1600,1000","--dump-dom",page.as_uri()],
