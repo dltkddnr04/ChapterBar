@@ -38,7 +38,16 @@ try {
     check(!document.querySelector('iframe')&&!window.YT,'no embedded video');
     check(bounds('.sample').top>=bounds('.laptop').bottom+19,'keyboard clearance');
     check(bounds('.modes').top>=bounds('.deck').bottom&&bounds('.modes').top<bounds('.keys').bottom,'mode position');
-    if(innerWidth>=1000)check(bounds('.sample').bottom+scrollY<=innerHeight&&bounds('.sample').bottom+scrollY>=innerHeight-22,'first screen');
+    if(innerWidth>=1000){
+      const mac=innerWidth*10===innerHeight*16;
+      const w=Math.min(innerWidth,innerHeight*16/9), h=mac?innerHeight:w*9/16;
+      const bottom=bounds('.sample').bottom+scrollY;
+      check(Math.abs(bottom-h+14)<2,'caption '+bottom+' expected '+(h-14));
+      const stage=bounds('.stage');
+      check(Math.abs(stage.left*2+stage.width-innerWidth)<2,'centered');
+      check(Math.abs(stage.width-(mac?Math.min(w*.98,Math.max(1320,w*.85)):w*.85))<2,'frame width');
+      if(innerHeight>h+200)check(bounds('#install h2').top<innerHeight,'next section visible');
+    }
     check(graph.clientWidth>0&&ranges.length===chapters.length,'player segments');
     check(Math.abs($('#ytTrack').scrollWidth-graph.clientWidth)<=1,'timeline alignment');
     check($('.yt').scrollWidth<=$('.yt').clientWidth+1,'YouTube overflow');
@@ -98,15 +107,19 @@ try {
 """
 with TemporaryDirectory() as tmp:
     page = Path(tmp) / "preview.html"
-    for width in (320, 390, 768, 1152, 1280, 1440, 1680, 1792, 1920):
+    cases = [(w, 900) for w in (320, 390, 768)]
+    cases += [(w, w*5//8) for w in (1152, 1280, 1440, 1680, 1792, 1920)]
+    cases += [(1024, 576), (1280, 720), (1920, 1080), (2560, 1080), (3840, 1080),
+              (1280, 1024), (1440, 1000), (1080, 1920), (1920, 1440)]
+    for width, height in cases:
         content = html.replace("})();\n</script>",test.replace("WIDTH",str(width))+"})();\n</script>")
         content = content.replace("<script>", "<script>window.onerror=(msg,src,line)=>document.body.dataset.check||='JS_ERROR '+msg+' at '+line;</script><script>",1)
-        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.dataset.check" width="{width}" height="{width*5//8 if width>=1000 else 900}" srcdoc="{escape(content,quote=True)}"></iframe></body>')
+        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.dataset.check" width="{width}" height="{height}" srcdoc="{escape(content,quote=True)}"></iframe></body>')
         result = subprocess.run(["google-chrome","--headless","--disable-gpu",
             "--no-sandbox","--disable-dev-shm-usage","--user-data-dir="+tmp+"/profile",
             "--window-size=1600,1000","--dump-dom",page.as_uri()],
             capture_output=True,text=True,timeout=45,check=True)
         if result.stdout.partition("<body>")[2].partition("</body>")[0].strip() != "CHECK_OK":
-            raise RuntimeError(f"{width}px: {result.stdout[-250:]} {result.stderr[-300:]}")
-        print(f"PASS {width}px")
+            raise RuntimeError(f"{width}x{height}: {result.stdout[-250:]} {result.stderr[-300:]}")
+        print(f"PASS {width}x{height}")
 
