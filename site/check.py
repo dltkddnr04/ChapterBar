@@ -43,9 +43,10 @@ try {
       const w=Math.min(innerWidth,innerHeight*16/9), h=mac?innerHeight:w*9/16;
       const bottom=bounds('.sample').bottom+scrollY;
       check(Math.abs(bottom-h+14)<2,'caption '+bottom+' expected '+(h-14));
-      const stage=bounds('.stage');
-      check(Math.abs(stage.left*2+stage.width-innerWidth)<2,'centered');
-      check(Math.abs(stage.width-(mac?Math.min(w*.98,Math.max(1320,w*.85)):w*.85))<2,'frame width');
+      const stage=bounds('.stage'),pageWidth=document.documentElement.clientWidth;
+      const frameWidth=Math.min(pageWidth,innerHeight*16/9);
+      check(Math.abs(stage.left*2+stage.width-pageWidth)<2,'centered');
+      check(Math.abs(stage.width-(mac?Math.min(frameWidth*.98,Math.max(1320,w*.85)):frameWidth*.85))<2,'frame width');
       if(innerHeight>h+200)check(bounds('#install h2').top<innerHeight,'next section visible');
     }
     check(graph.clientWidth>0&&ranges.length===chapters.length,'player segments');
