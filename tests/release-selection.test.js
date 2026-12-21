@@ -17,3 +17,13 @@ assert.throws(()=>select({message:'API rate limit exceeded'}));
 assert.throws(()=>select([rel('0.3.27',{assets:null})]));
 assert.throws(()=>select([rel('0.3.27'),rel('0.3.27')]));
 console.log('PASS: stable release ordering, draft/prerelease rejection, assets and malformed metadata');
+
+const preview=(v,extra={})=>rel(v,{prerelease:true,...extra});
+const pick=data=>ctx.selectReleasePage(data,'prerelease');
+const mixed=[rel('0.3.47'),preview('0.3.48'),preview('0.3.50',{draft:true}),preview('0.3.9')];
+assert.equal(select(mixed),'4 0.3.47 ready');
+assert.equal(pick(mixed),'4 0.3.48 ready');
+assert.equal(pick([rel('0.3.49')]),'1 none none');
+assert.equal(pick([preview('0.3.48'),preview('0.3.49',{assets:[]})]),'2 0.3.49 pending');
+assert.equal(pick([rel('0.3.49'),preview('0.3.48')]),'2 0.3.48 ready');
+console.log('PASS: explicit preview channel, no stable fallback or partial uploads');

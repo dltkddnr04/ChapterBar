@@ -54,6 +54,17 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 ```
 
 <details>
+<summary>Install a prerelease</summary>
+
+Selects the highest numbered published prerelease for this installation only. The app continues checking for stable updates. The installer blocks downgrades.
+
+```bash
+s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --trust-release --prerelease
+```
+
+</details>
+
+<details>
 <summary>Manual installation</summary>
 
 1. Download the ZIP from the [latest release](https://github.com/dltkddnr04/ChapterBar/releases/latest).

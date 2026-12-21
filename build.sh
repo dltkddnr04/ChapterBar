@@ -23,8 +23,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>106</string>
-<key>CFBundleShortVersionString</key><string>0.3.47</string>
+<key>CFBundleVersion</key><string>107</string>
+<key>CFBundleShortVersionString</key><string>0.3.48</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>ChapterBar needs to control Safari to display and control YouTube playback on the Touch Bar.</string>
 </dict></plist>
@@ -35,7 +35,16 @@ xcrun swift tools/render-icon.swift assets/chapterbar-heatmap.svg "$tmp/ChapterB
 iconutil -c icns "$tmp/ChapterBar.iconset" -o "$app/Contents/Resources/ChapterBar.icns"
 test -s "$app/Contents/Resources/ChapterBar.icns"
 for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do
-  xcrun clang -target "$target" -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework ImageIO src/main.m src/setup_wizard.m src/safari_transport.m src/timeline.m src/timeline_input.m src/display_modes.m src/platform.m src/update_task.m src/app_update.m src/session_controller.m -o "$tmp/$target"
+  # Compile each Objective-C unit with ARC. Let the Swift driver link its runtime.
+  objects=()
+  for source in src/main.m src/setup_wizard.m src/safari_transport.m src/timeline.m src/timeline_input.m src/display_modes.m src/platform.m src/update_task.m src/app_update.m src/session_controller.m; do
+    object="$tmp/$target-${source##*/}.o"
+    xcrun clang -target "$target" -fobjc-arc -fblocks -c "$source" -o "$object"
+    objects+=("$object")
+  done
+  xcrun swiftc -target "$target" -swift-version 5 -O -parse-as-library \
+    -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework ImageIO \
+    src/ClockWave.swift src/ClockView.swift "${objects[@]}" -o "$tmp/$target"
   xcrun clang -target "$target" -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap-$target"
 done
 xcrun lipo -create "$tmp/x86_64-apple-macos10.15" "$tmp/arm64-apple-macos11.0" -output "$app/Contents/MacOS/ChapterBar"

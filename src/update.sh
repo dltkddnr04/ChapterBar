@@ -36,6 +36,12 @@ check_latest(){
     if [[ -n "$current" ]]; then
         valid_version "$current" || die "Invalid installed version"
         if newer "$current" "$v"; then
+            # A preview may legitimately lead stable. Never install another
+            # preview automatically or accept a stale response without proof.
+            if [[ "$(latest_release_version prerelease)" == "$current" ]]; then
+                printf '%s\n' "$current"
+                return 0
+            fi
             die "Server returned older v$v than installed v$current; latest version not established."
         fi
     fi

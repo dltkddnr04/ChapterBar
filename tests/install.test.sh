@@ -22,6 +22,14 @@ printf 'changed archive\n' >>"$tmp/$asset"
 ! verify_archive "$tmp/$asset" "$tmp/SHA256SUMS.txt"
 printf 'PASS: installer release URL and checksum validation\n'
 
+[[ "$(bash -c "$(cat ./install.sh)" -- --help)" == *"--prerelease"* ]]
+release_page_fetch(){ printf '%s' "$1" > "$2"; }
+release_page_parse(){
+    [[ "$2" == prerelease ]] || return 1
+    if [[ "$(cat "$1")" == 1 ]]; then echo '100 0.3.9 ready'; else echo '1 0.3.48 ready'; fi
+}
+[[ "$(latest_release_version prerelease)" == 0.3.48 ]]
+! latest_release_version bogus
 # Test API pagination, stale metadata, and partial publication without network.
 release_page_fetch(){ printf '%s' "$1" > "$2"; }
 release_page_parse(){
@@ -42,6 +50,11 @@ echo 'PASS: metadata pagination and fail-closed API results'
 # On macOS exercise the exact JXA parser used in production as well.
 if [[ $(uname -s) == Darwin ]]; then
     printf '%s' '[{"tag_name":"v0.3.27","draft":false,"prerelease":false,"published_at":"2026-12-15T00:00:00Z","assets":[{"name":"ChapterBar-macOS-universal.zip","state":"uploaded","size":100},{"name":"SHA256SUMS.txt","state":"uploaded","size":97}]}]' > "$tmp/api.json"
+    sed 's/"prerelease":false/"prerelease":true/' "$tmp/api.json" > "$tmp/preview.json"
+    ( source ./install.sh
+      [[ "$(release_page_parse "$tmp/preview.json" prerelease)" == '1 0.3.27 ready' ]]
+      [[ "$(release_page_parse "$tmp/preview.json")" == '1 none none' ]]
+    )
     # The earlier shell mock shadows this function; invoke the real command.
     [[ "$(/usr/bin/osascript -l JavaScript -e "$(release_selector_source)" "$tmp/api.json")" == '1 0.3.27 ready' ]]
 fi

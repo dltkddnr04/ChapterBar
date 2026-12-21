@@ -23,6 +23,8 @@ for f in tests/*.test.c; do
   "$tmp/test"
 done
 if [[ $(uname -s) == Darwin ]]; then
+  xcrun swiftc src/ClockWave.swift src/ClockView.swift tests/ClockWaveTests.swift -o "$tmp/clock-wave"
+  "$tmp/clock-wave"
   probe="$tmp/ChapterBar.app/Contents"
   mkdir -p "$probe/MacOS" "$probe/Resources"
   sed -n '/^<?xml/,/^<\/dict><\/plist>/p' build.sh > "$probe/Info.plist"

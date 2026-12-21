@@ -54,6 +54,17 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 ```
 
 <details>
+<summary>프리릴리스 설치</summary>
+
+가장 높은 버전의 공개 프리릴리스만 선택합니다. 이 옵션은 이번 설치에만 적용되며 앱은 이후 정식 업데이트를 확인합니다. 이전 버전으로의 덮어쓰기는 차단됩니다.
+
+```bash
+s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --trust-release --prerelease
+```
+
+</details>
+
+<details>
 <summary>수동 설치</summary>
 
 1. [최신 릴리스](https://github.com/dltkddnr04/ChapterBar/releases/latest)에서 ZIP을 다운로드합니다.

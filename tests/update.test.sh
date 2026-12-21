@@ -68,6 +68,11 @@ rm "$stage/apply-go"; ln -s "$stage/prepared-owner" "$stage/apply-go"
 ! approval_matches "$stage" "$$" 0.3.26
 echo 'PASS: explicit update handoff approval'
 
+latest_release_version(){ if [[ "${1:-stable}" == prerelease ]]; then echo 0.3.48; else echo 0.3.47; fi; }
+[[ "$(check_latest 0.3.48)" == 0.3.48 ]]
+[[ "$(check_latest 0.3.46)" == 0.3.47 ]]
+latest_release_version(){ echo 0.3.49; }
+[[ "$(check_latest 0.3.48)" == 0.3.49 ]]
 latest_release_version(){ echo 0.3.26; }
 [[ "$(check_latest 0.3.26)" == 0.3.26 ]]
 # die exits the updater subprocess, so exercise failures in a subshell.

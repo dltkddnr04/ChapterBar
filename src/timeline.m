@@ -63,7 +63,15 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (NSView *)hitTest:(NSPoint)point{return nil;}
 - (void)drawRect:(NSRect)dirty{if(self.staticPlane)[self.owner drawStatic];else [self.owner drawDynamic];}
 @end
+// Only a small, display-only interface crosses the Swift/AppKit boundary.
+@protocol CBReadingSurface
+- (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate;
+- (void)resetReading;
+@end
 @interface Timeline ()
+@property(strong) NSView<CBReadingSurface> *readingSurface;
+@property NSInteger readingSeconds;
+@property BOOL readingCanRoll;
 @property double clockFrom,clockStarted,clockPhase;
 @property uint64_t clockTotalSeconds;
 @property(copy) NSString *clockTotalLabel;
@@ -95,13 +103,26 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     self.clockPhase=self.clockFading?cb_clock_phase(self.clockFrom,self.remainingTime,CACurrentMediaTime()-self.clockStarted):target;
     if(self.clockPhase==target)self.clockFading=NO;
     BOOL shown=self.clockPhase>0;
+    if(self.readingSurface && self.renderedMode!=CB_MODE_TIMELINE){
+        self.readingSeconds=(NSInteger)cb_clock_seconds(time);
+        self.readingCanRoll=!self.dragging&&!self.carouselScrubbing&&!self.pendingSeek&&
+            ![self.state[@"scrubbing"] boolValue]&&![self.state[@"scrubSettling"] boolValue]&&
+            ![self.state[@"seeking"] boolValue]&&![self.state[@"paused"] boolValue]&&
+            [self.state[@"rate"] doubleValue]>0&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    }
     uint64_t total=cb_clock_seconds(duration);
     // Subtract displayed whole seconds to keep the two readings complementary.
     return [NSString stringWithFormat:@"%@%@ / %@",shown?@"−":@"",
             fmt(cb_clock_reading(time,total,shown),total),label];
 }
+- (void)resetReadingSurface {
+    if(self.readingSurface && !self.readingSurface.hidden){
+        self.readingSurface.hidden=YES;
+        [self.readingSurface resetReading];
+    }
+}
 - (void)drawClockLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha upper:(BOOL)upper {
-    if(alpha<=0||NSWidth(rect)<=0)return;
+    if(alpha<=0||NSWidth(rect)<=0){[self resetReadingSurface];return;}
     NSRange split=[label rangeOfString:@" / "];
     if(split.location==NSNotFound)return;
     NSString *suffix=[label substringFromIndex:split.location];
@@ -120,8 +141,18 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
         CGContextSetAlpha(ctx,alpha);
         [suffix drawAtPoint:NSMakePoint(divider,y) withAttributes:attributes];
-        CGContextSetAlpha(ctx,alpha*opacity);
-        [reading drawAtPoint:NSMakePoint(left,y) withAttributes:attributes];
+        NSView<CBReadingSurface> *surface=self.readingSurface;
+        if(surface && self.readingCanRoll && !self.clockFading && opacity==1 && alpha==1){
+            NSRect frame=NSMakeRect(NSMinX(rect),NSMinY(rect),fmax(0,divider-NSMinX(rect)),NSHeight(rect));
+            if(!NSEqualRects(surface.frame,frame))surface.frame=frame;
+            [surface updateReading:reading elapsed:self.readingSeconds remaining:self.remainingTime animate:!surface.hidden];
+            if(surface.hidden)surface.hidden=NO;
+        }else{
+            // Keep scrubbing and fades on the synchronous, frame-accurate path.
+            [self resetReadingSurface];
+            CGContextSetAlpha(ctx,alpha*opacity);
+            [reading drawAtPoint:NSMakePoint(left,y) withAttributes:attributes];
+        }
     }
     [NSGraphicsContext restoreGraphicsState];
 }
@@ -135,6 +166,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)drawRect:(NSRect)dirty{} // parent is only the input surface
 - (void)showMode:(CBDisplayMode)mode {
     if(self.renderedMode==mode)return;
+    if(mode==CB_MODE_TIMELINE)[self resetReadingSurface];
     [self stopTimeFadeTimer];self.renderedMode=mode;
     [self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];
     self.staticView.needsDisplay=YES;self.needsDisplay=YES;
@@ -250,12 +282,26 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];self.clockFading=NO;self.clockTracking=NO;[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    [super viewDidMoveToWindow];
+    [self resetReadingSurface];
+    if(@available(macOS 14.0,*)){
+        if(self.window&&!self.readingSurface&&![NSProcessInfo.processInfo.arguments containsObject:@"--legacy-clock"]){
+            Class cls=NSClassFromString(@"CBClockView");
+            NSView<CBReadingSurface> *view=[[cls alloc] initWithFrame:self.bounds];
+            if(view){
+                view.hidden=YES;
+                self.readingSurface=view;
+                [self addSubview:view];
+            }
+        }
+    }
+    self.clockFading=NO;self.clockTracking=NO;[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
+    [self resetReadingSurface];
     self.clockFading=NO;
     [self finishModeTransition];
     self.browserScrubBlend=(TBScrubBlend){0};
@@ -527,6 +573,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [NSGraphicsContext restoreGraphicsState];
 }
 - (void)drawDynamic {
+    if(self.bounds.size.width<8||self.bounds.size.height<=0||[self.state[@"duration"] doubleValue]<=0)
+        [self resetReadingSurface];
     if(self.renderedMode!=CB_MODE_TIMELINE){[self drawAlternateMode];return;}
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
     [[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);

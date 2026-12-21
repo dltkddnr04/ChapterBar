@@ -14,12 +14,12 @@ release_tag(){
 }
 
 # Query release metadata rather than the CDN-cached /releases/latest redirect.
-# Both the app and standalone installer use the same stable-version selection.
+# Both the app and standalone installer default to stable. Only the CLI can explicitly request previews.
 release_selector_source(){
     cat <<'CHAPTERBAR_RELEASE_SELECTOR'
 // One parser shared by the installer and bundled updater. No URL from the
 // JSON is executed or used as a download target.
-function selectReleasePage(data) {
+function selectReleasePage(data, channel) {
     if (!Array.isArray(data) || data.length > 100) throw Error('Invalid release list');
     var best=null, ready=false;
     function cmp(a,b) {
@@ -30,12 +30,12 @@ function selectReleasePage(data) {
     for(var i=0;i<data.length;i++){
         var r=data[i];
         if(!r || typeof r!=='object' || typeof r.draft!=='boolean' || typeof r.prerelease!=='boolean')throw Error('Malformed release');
-        if(r.draft||r.prerelease)continue;
+        if(r.draft||r.prerelease!==(channel==='prerelease'))continue;
         var match=typeof r.tag_name==='string'&&/^v((0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5}))$/.exec(r.tag_name);
         if(!match)continue;
         if(typeof r.published_at!=='string'||!Array.isArray(r.assets))throw Error('Incomplete release metadata');
         if(best!==null&&cmp(match[1],best)<0)continue;
-        if(best===match[1])throw Error('Duplicate stable release version');
+        if(best===match[1])throw Error('Duplicate release version');
         best=match[1];
         ready=['ChapterBar-macOS-universal.zip','SHA256SUMS.txt'].every(function(name){
             var matches=r.assets.filter(function(a){return a&&a.name===name;});
@@ -47,7 +47,7 @@ function selectReleasePage(data) {
 function run(argv) {
     ObjC.import('Foundation');
     var text=$.NSString.stringWithContentsOfFileEncodingError(argv[0],$.NSUTF8StringEncoding,null);
-    return selectReleasePage(JSON.parse(ObjC.unwrap(text)));
+    return selectReleasePage(JSON.parse(ObjC.unwrap(text)), argv[1]);
 }
 CHAPTERBAR_RELEASE_SELECTOR
 }
@@ -59,7 +59,7 @@ release_version_newer(){
     (( a>x || (a==x && b>y) || (a==x && b==y && c>z) ))
 }
 release_page_parse(){
-    /usr/bin/osascript -l JavaScript -e "$(release_selector_source)" "$1"
+    /usr/bin/osascript -l JavaScript -e "$(release_selector_source)" "$1" "${2:-stable}"
 }
 release_page_fetch(){
     local page="$1" file="$2" nonce
@@ -73,12 +73,14 @@ release_page_fetch(){
 }
 latest_release_version() (
     # Subshell owns temporary files; never overwrite the installer's EXIT trap.
+    local channel="${1:-stable}"
+    [[ "$channel" == stable || "$channel" == prerelease ]] || return 1
     local work page row count version status extra best='' best_status=''
     work=$(mktemp -d) || return 1
     trap 'rm -rf "$work"' EXIT
     for page in $(seq 1 20); do
         release_page_fetch "$page" "$work/releases.json" || { echo "GitHub release metadata request failed (page $page)." >&2; return 1; }
-        row=$(release_page_parse "$work/releases.json") || { echo "GitHub release metadata could not be parsed." >&2; return 1; }
+        row=$(release_page_parse "$work/releases.json" "$channel") || { echo "GitHub release metadata could not be parsed." >&2; return 1; }
         read -r count version status extra <<< "$row"
         [[ "$count" =~ ^(0|[1-9][0-9]{0,2})$ && "$count" -le 100 && -z "$extra" ]] || return 1
         if [[ "$version" != none ]]; then
@@ -86,11 +88,11 @@ latest_release_version() (
             if [[ -z "$best" ]] || release_version_newer "$version" "$best"; then
                 best="$version"; best_status="$status"
             elif [[ "$version" == "$best" ]]; then
-                echo "Duplicate stable version across release pages." >&2; return 1
+                echo "Duplicate $channel version across release pages." >&2; return 1
             fi
         elif [[ "$status" != none ]]; then return 1; fi
         if (( count < 100 )); then
-            [[ -n "$best" ]] || { echo "No stable ChapterBar release found." >&2; return 1; }
+            [[ -n "$best" ]] || { echo "No ChapterBar release found for $channel." >&2; return 1; }
             [[ "$best_status" == ready ]] || { echo "Release v$best is published but its installation assets are not ready." >&2; return 1; }
             printf '%s\n' "$best"; return 0
         fi
@@ -222,14 +224,16 @@ await_startup(){
 }
 main(){
     if [[ "$#" == 1 && "$1" == --help ]]; then
-        say "Usage: bash install.sh [--trust-release]"
+        say "Usage: bash install.sh [--trust-release] [--prerelease]"
+        say "--prerelease: install the highest numbered published prerelease only (default: stable)."
         say "--trust-release: remove quarantine only from the verified ChapterBar bundle."
         return 0
     fi
-    local trust=0 setup=1
+    local trust=0 setup=1 channel=stable
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
             --trust-release) trust=1 ;;
+            --prerelease) channel=prerelease ;;
             --skip-setup) setup=0 ;;
             *) die "Unknown argument. Use --help." ;;
         esac
@@ -264,9 +268,9 @@ main(){
     trap 'exit 130' INT
     trap 'exit 143' TERM
     say "최신 버전 확인 중…"
-    version=$(latest_release_version) || die "Could not establish the latest complete release."
+    version=$(latest_release_version "$channel") || die "Could not establish the latest complete release."
     tag="v$version"
-    say "ChapterBar $tag"
+    say "ChapterBar $tag ($channel)"
     say "다운로드 중…"
     curl --disable --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 180 -o "$work/$asset" "$repo/releases/download/$tag/$asset"
     curl --disable --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 60 -o "$work/SHA256SUMS.txt" "$repo/releases/download/$tag/SHA256SUMS.txt"

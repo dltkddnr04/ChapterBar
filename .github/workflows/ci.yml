@@ -185,5 +185,19 @@ jobs:
             fi
           fi
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          # One experimental build. The next version defaults to stable.
+          flags=(--latest)
+          if [[ "$tag" == v0.3.48 ]]; then
+            flags=(--prerelease --notes "SwiftUI rolling clock for Wide and Chapter Carousel on macOS 14+. Install with --prerelease. Use --legacy-clock to compare the original renderer.")
+          fi
           gh release create "$tag" dist/ChapterBar-macOS-universal.zip dist/SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ChapterBar $tag" --generate-notes --latest
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ChapterBar $tag" --generate-notes "${flags[@]}"
+          channel=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+          if [[ "$tag" == v0.3.48 ]]; then
+            [[ "$channel" == true ]]
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            [[ "$latest" != "$tag" ]]
+            echo "Preview $tag published. Stable remains $latest."
+          else
+            [[ "$channel" == false ]]
+          fi
