@@ -62,13 +62,17 @@ import SwiftUI
                     .environment(\.displayScale, scale)
                 let renderer = ImageRenderer(content: content)
                 renderer.scale = scale
-                let image = renderer.cgImage!
-                var bytes = Data(count: image.width * image.height * 4)
-                bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
-                    let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
-                        bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-                    context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
+                let width = Int(96 * scale), height = Int(30 * scale)
+                var bytes = Data(count: width * height * 4)
+                renderer.render(rasterizationScale: scale) { size, draw in
+                    precondition(size == CGSize(width: 96, height: 30))
+                    bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                        let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                            bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                        context.scaleBy(x: scale, y: scale)
+                        draw(context)
+                    }
                 }
                 precondition(bytes.contains { $0 != 0 })
                 return bytes
