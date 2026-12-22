@@ -26,6 +26,16 @@
 // Never extrapolate beyond an observed browser position.
 #define CB_SCRUB_BLEND_MAX_SECONDS (4.0*CB_ANIMATION_FRAME_INTERVAL)
 #define CB_SCRUB_BLEND_MIN_SECONDS CB_ANIMATION_FRAME_INTERVAL
+// During steady playback sample the moving edge every 1/8 point (1/4
+// Retina pixel), with an earlier wake at clock and chapter boundaries.
+// Gestures and other animations use the independent 60 Hz timer.
+static inline double cb_playback_delay(double t,double rate,double pointsPerSecond,double chapterEnd){
+    if(!isfinite(rate)||rate<=0||!isfinite(t))return CB_ANIMATION_FRAME_INTERVAL;
+    double delay=.125/fmax(1.,pointsPerSecond*rate);
+    double boundary=fmin(floor(t)+1,chapterEnd);
+    if(boundary>t)delay=fmin(delay,(boundary-t)/rate);
+    return fmax(CB_ANIMATION_FRAME_INTERVAL,delay);
+}
 // Shared opacity integrator; callers own their mode-specific label snapshots.
 static inline double cb_fade_alpha_step(double alpha,double elapsed,bool fadeIn){
     double dt=fmax(0,elapsed);

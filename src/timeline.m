@@ -68,7 +68,30 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate;
 - (void)resetReading;
 @end
+// Keep the unchanging duration out of the dynamic track backing store.
+@interface CBDurationView:NSView
+@property(copy) NSString *text,*total;
+@property(copy) NSDictionary *attributes;
+@property NSSize textSize;
+@end
+@implementation CBDurationView
+- (NSView *)hitTest:(NSPoint)point{return nil;}
+- (void)drawRect:(NSRect)dirty {
+    [self.text drawAtPoint:NSMakePoint(0,NSMidY(self.bounds)-self.textSize.height*.5)
+            withAttributes:self.attributes];
+}
+@end
 @interface Timeline ()
+@property(strong) CBDurationView *durationView;
+@property(copy) NSString *cachedClock,*cachedTotal,*cachedReading;
+@property uint64_t cachedElapsed,cachedDuration;
+@property BOOL cachedRemaining;
+@property(copy) NSString *sentReading;
+@property NSInteger sentSeconds;
+@property BOOL sentRemaining,sentAnimate;
+@property NSRect sentRect;
+@property CGFloat sentAlpha;
+@property(strong) NSDictionary *sentAttributes;
 @property(strong) NSView<CBReadingSurface> *readingSurface;
 @property NSInteger readingSeconds;
 @property BOOL readingCanRoll;
@@ -110,18 +133,60 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
             ![self.state[@"seeking"] boolValue]&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     }
     uint64_t total=cb_clock_seconds(duration);
-    // Subtract displayed whole seconds to keep the two readings complementary.
-    return [NSString stringWithFormat:@"%@%@ / %@",shown?@"−":@"",
-            fmt(cb_clock_reading(time,total,shown),total),label];
+    uint64_t elapsed=cb_clock_seconds(time);
+    if(!_cachedClock || elapsed!=_cachedElapsed || total!=_cachedDuration ||
+       shown!=_cachedRemaining || ![_cachedTotal isEqualToString:label]){
+        _cachedElapsed=elapsed;_cachedDuration=total;_cachedRemaining=shown;
+        _cachedTotal=[label copy];
+        _cachedReading=[NSString stringWithFormat:@"%@%@",shown?@"−":@"",fmt(cb_clock_reading(time,total,shown),total)];
+        _cachedClock=[NSString stringWithFormat:@"%@ / %@",_cachedReading,label];
+    }
+    return _cachedClock;
 }
 - (void)resetReadingSurface {
     if(self.readingSurface && !self.readingSurface.hidden){
         self.readingSurface.hidden=YES;
+        self.durationView.hidden=YES;
+        _sentReading=nil;
         [self.readingSurface resetReading];
     }
 }
 - (void)drawClockLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha upper:(BOOL)upper {
     if(alpha<=0||NSWidth(rect)<=0){[self resetReadingSurface];return;}
+    if(!upper && _readingSurface && label==_cachedClock){
+        NSView<CBReadingSurface> *surface=_readingSurface;
+        CGFloat visibility=alpha*fabs(_clockPhase);
+        BOOL animate=_readingCanRoll&&!surface.hidden&&!_clockFading&&visibility==1;
+        BOOL remaining=_clockPhase>0;
+        BOOL update=surface.hidden || _sentReading!=_cachedReading || _sentSeconds!=_readingSeconds ||
+                    _sentRemaining!=remaining || _sentAnimate!=animate;
+        if(!update && !_clockFading && _sentAlpha==alpha && NSEqualRects(_sentRect,rect) &&
+           _sentAttributes==attributes)return;
+        _sentAlpha=alpha;_sentRect=rect;_sentAttributes=attributes;
+        CBDurationView *suffix=_durationView;
+        if(![suffix.total isEqualToString:_cachedTotal] || suffix.attributes!=attributes){
+            suffix.attributes=attributes;
+            suffix.total=_cachedTotal;
+            suffix.text=[@" / " stringByAppendingString:_cachedTotal];
+            suffix.textSize=[suffix.text sizeWithAttributes:attributes];
+            suffix.needsDisplay=YES;
+        }
+        CGFloat divider=NSMaxX(rect)-1-suffix.textSize.width;
+        NSRect tail=NSMakeRect(divider,NSMinY(rect),suffix.textSize.width+1,NSHeight(rect));
+        NSRect frame=NSMakeRect(NSMinX(rect),NSMinY(rect),fmax(0,divider-NSMinX(rect)),NSHeight(rect));
+        if(!NSEqualRects(suffix.frame,tail))suffix.frame=tail;
+        if(suffix.alphaValue!=alpha)suffix.alphaValue=alpha;
+        if(suffix.hidden)suffix.hidden=NO;
+        if(!NSEqualRects(surface.frame,frame))surface.frame=frame;
+        if(surface.alphaValue!=visibility)surface.alphaValue=visibility;
+        if(update){
+            [surface updateReading:_cachedReading elapsed:_readingSeconds remaining:remaining animate:animate];
+            _sentReading=_cachedReading;_sentSeconds=_readingSeconds;
+            _sentRemaining=remaining;_sentAnimate=animate;
+        }
+        if(surface.hidden)surface.hidden=NO;
+        return;
+    }
     NSRange split=[label rangeOfString:@" / "];
     if(split.location==NSNotFound)return;
     NSString *suffix=[label substringFromIndex:split.location];
@@ -140,22 +205,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
         CGContextSetAlpha(ctx,alpha);
         [suffix drawAtPoint:NSMakePoint(divider,y) withAttributes:attributes];
-        NSView<CBReadingSurface> *surface=self.readingSurface;
-        if(surface){
-            NSRect frame=NSMakeRect(NSMinX(rect),NSMinY(rect),fmax(0,divider-NSMinX(rect)),NSHeight(rect));
-            if(!NSEqualRects(surface.frame,frame))surface.frame=frame;
-            // Keep identical glyph layout through pauses, scrubs and clock fades.
-            CGFloat visibility=alpha*opacity;
-            if(surface.alphaValue!=visibility)surface.alphaValue=visibility;
-            BOOL animate=self.readingCanRoll&&!surface.hidden&&!self.clockFading&&visibility==1;
-            [surface updateReading:reading elapsed:self.readingSeconds remaining:self.clockPhase>0 animate:animate];
-            if(surface.hidden)surface.hidden=NO;
-        }else{
-            // Legacy renderer for older systems and --legacy-clock.
-            [self resetReadingSurface];
-            CGContextSetAlpha(ctx,alpha*opacity);
-            [reading drawAtPoint:NSMakePoint(left,y) withAttributes:attributes];
-        }
+        [self resetReadingSurface];
+        CGContextSetAlpha(ctx,alpha*opacity);
+        [reading drawAtPoint:NSMakePoint(left,y) withAttributes:attributes];
     }
     [NSGraphicsContext restoreGraphicsState];
 }
@@ -295,6 +347,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
                 view.hidden=YES;
                 self.readingSurface=view;
                 [self addSubview:view];
+                _durationView=[[CBDurationView alloc] initWithFrame:NSZeroRect];
+                _durationView.hidden=YES;_durationView.wantsLayer=YES;
+                [self addSubview:_durationView];
             }
         }
     }

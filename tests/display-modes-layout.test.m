@@ -79,7 +79,44 @@ static void test_wide_title_scroll(void){
     cb_title_move(&s,80,20.1);cb_title_end(&s,20.3);cb_title_step(&s,24);
     assert(s.x==caught);
 }
+@interface ClockProbe : NSView
+@property NSInteger updates;
+@property(copy) NSString *reading;
+@end
+@implementation ClockProbe
+- (void)resetReading { self.reading=nil; }
+- (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate {
+    self.updates++;self.reading=text;
+}
+@end
+static void test_clock_delivery(void){
+    Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    v.renderedMode=CB_MODE_WIDE;
+    ClockProbe *probe=[[ClockProbe alloc] initWithFrame:NSZeroRect];
+    [v setValue:probe forKey:@"readingSurface"];
+    NSView *duration=[[NSClassFromString(@"CBDurationView") alloc] initWithFrame:NSZeroRect];
+    assert(duration);
+    [v setValue:duration forKey:@"durationView"];
+    NSDictionary *font=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:15 weight:NSFontWeightRegular]};
+    void (^draw)(double,CGFloat)=^(double t,CGFloat alpha){
+        NSString *s=[v clockAt:t duration:300 total:@"05:00"];
+        [v drawClockLabel:s rect:NSMakeRect(420,0,135,30) attributes:font alpha:alpha upper:NO];
+    };
+    for(int i=0;i<600;i++)draw(12+i/60.,1);
+    assert(probe.updates==10 && [probe.reading isEqual:@"00:21"]);
+    assert([[duration valueForKey:@"text"] isEqual:@" / 05:00"]);
+    v.remainingTime=YES;
+    draw(21.5,1);
+    assert(probe.updates==11 && [probe.reading isEqual:@"−04:39"]);
+    draw(215,1);
+    assert(probe.updates==12 && [probe.reading isEqual:@"−01:25"]);
+    draw(215,0);
+    assert(probe.hidden && duration.hidden);
+    draw(215,1);
+    assert(probe.updates==13 && !probe.hidden && !duration.hidden);
+}
 int main(void){@autoreleasepool{
+    test_clock_delivery();
     assert(cb_clock_phase(-1,1,0)==-1);
     assert(cb_clock_phase(-1,1,.12)==0);
     assert(cb_clock_phase(1,0,.12)==0);

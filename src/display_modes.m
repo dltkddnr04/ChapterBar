@@ -518,8 +518,24 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     [self drawClockLabel:clock rect:CBModeRect(w-cw,0,cw,h) attributes:CBModeClock() alpha:self.modeLabelAlpha upper:NO];
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
     BOOL animate=self.renderedMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
-    BOOL continuous=self.clockFading||advancing||animate||self.carouselPan.running||self.dragging||self.carouselTracking||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
+    BOOL continuous=self.clockFading||animate||self.carouselPan.running||self.dragging||self.carouselTracking||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
+    // A browser preview or pending seek owns the position until playback resumes.
+    if(!continuous && advancing && !self.pendingSeek && !self.carouselScrubbing &&
+       ![self.state[@"scrubbing"] boolValue] && ![self.state[@"scrubSettling"] boolValue]){
+        NSArray *chapters=CBModeChapters(self.state);
+        NSUInteger i=CBActive(chapters,t);
+        double end=i+1<chapters.count?[chapters[i+1][@"start"] doubleValue]:d;
+        double speed=tb_axis_span(NSWidth(self.modeTrackRect))/d;
+        if(self.renderedMode==CB_MODE_CAROUSEL){
+            const CBCardGeometry *cards=self.carouselGeometry.bytes;
+            double start=[chapters[i][@"start"] doubleValue];
+            speed=cards[i].width/fmax(.001,end-start);
+        }
+        double delay=cb_playback_delay(t,[self.state[@"rate"] doubleValue],speed,end);
+        if(delay<=CB_ANIMATION_FRAME_INTERVAL)continuous=YES;
+        else if(self.modeWakeAt<=0||now+delay<self.modeWakeAt)self.modeWakeAt=now+delay;
+    }
     [self updateTimeFadeTimer:continuous];
     BOOL needsWake=!continuous&&self.window&&self.modeWakeAt>now;
     if(self.modeWakeTimer&&(!needsWake||fabs(self.modeScheduledWakeAt-self.modeWakeAt)>.001)){
@@ -528,7 +544,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     if(needsWake&&!self.modeWakeTimer){
         self.modeScheduledWakeAt=self.modeWakeAt;
         __weak Timeline *weakSelf=self;
-        self.modeWakeTimer=[NSTimer timerWithTimeInterval:fmax(.001,self.modeWakeAt-now) repeats:NO block:^(NSTimer *timer){
+        self.modeWakeTimer=[NSTimer timerWithTimeInterval:fmax(.001,self.modeWakeAt-CACurrentMediaTime()) repeats:NO block:^(NSTimer *timer){
             Timeline *view=weakSelf;if(view.modeWakeTimer!=timer)return;view.modeWakeTimer=nil;view.modeScheduledWakeAt=0;view.needsDisplay=YES;
         }];
         [[NSRunLoop mainRunLoop] addTimer:self.modeWakeTimer forMode:NSRunLoopCommonModes];
