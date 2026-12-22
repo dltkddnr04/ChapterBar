@@ -99,17 +99,17 @@ static void test_clock_delivery(void){
     [v setValue:duration forKey:@"durationView"];
     NSDictionary *font=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:15 weight:NSFontWeightRegular]};
     void (^draw)(double,CGFloat)=^(double t,CGFloat alpha){
-        NSString *s=[v clockAt:t duration:300 total:@"05:00"];
+        NSString *s=[v clockAt:t duration:300 total:@"5:00"];
         [v drawClockLabel:s rect:NSMakeRect(420,0,135,30) attributes:font alpha:alpha upper:NO];
     };
     for(int i=0;i<600;i++)draw(12+i/60.,1);
-    assert(probe.updates==10 && [probe.reading isEqual:@"00:21"]);
-    assert([[duration valueForKey:@"text"] isEqual:@" / 05:00"]);
+    assert(probe.updates==10);assert([probe.reading isEqual:@"0:21"]);
+    assert([[duration valueForKey:@"text"] isEqual:@" / 5:00"]);
     v.remainingTime=YES;
     draw(21.5,1);
-    assert(probe.updates==11 && [probe.reading isEqual:@"−04:39"]);
+    assert(probe.updates==11 && [probe.reading isEqual:@"−4:39"]);
     draw(215,1);
-    assert(probe.updates==12 && [probe.reading isEqual:@"−01:25"]);
+    assert(probe.updates==12 && [probe.reading isEqual:@"−1:25"]);
     draw(215,0);
     assert(probe.hidden && duration.hidden);
     draw(215,1);
