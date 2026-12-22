@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import SwiftUI
+import QuartzCore
 
 @main struct ClockWaveTests {
     @MainActor static func main() {
@@ -52,6 +53,78 @@ import SwiftUI
                 }
             }
             view.resetReading()
+
+            // Inspect the actual animation installed by the default renderer.
+            // Sample the final discrete step, then remove it and compare against
+            // both the model layer and a freshly rendered static clock.
+            for scale: CGFloat in [1, 2] {
+                let size = CGSize(width: 95.25, height: 30)
+                let strip = ClockStrip()
+                let still = ClockStrip()
+                strip.root.frame = CGRect(origin: .zero, size: size)
+                still.root.frame = strip.root.frame
+                @MainActor func pixels(_ root: CALayer) -> Data {
+                    let w = Int(ceil(size.width * scale)), h = Int(size.height * scale)
+                    var data = Data(count: w * h * 4)
+                    data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+                        let ctx = CGContext(data: bytes.baseAddress, width: w, height: h,
+                            bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                        ctx.scaleBy(x: scale, y: scale)
+                        root.render(in: ctx)
+                    }
+                    precondition(data.contains { $0 != 0 })
+                    return data
+                }
+                var prior = base
+                strip.display(prior, size: size, scale: scale, animate: false)
+                let toggled = next.next("−10:00", seconds: 780, remaining: true, animate: true)
+                let restored = toggled.next("12:59", seconds: 779, remaining: false, animate: true)
+                var cases = [next, toggled, restored]
+                var tick = restored
+                for n in 780...790 {
+                    tick = tick.next(String(format: "13:%02d", n-780), seconds: n, remaining: false, animate: true)
+                    cases.append(tick)
+                }
+                for target in cases {
+                    let before = strip.root.sublayers!
+                    strip.display(target, size: size, scale: scale, animate: true)
+                    still.display(target, size: size, scale: scale, animate: false)
+                    let cells = strip.root.sublayers!
+                    for (i, cell) in cells.enumerated() {
+                        precondition(before[i] === cell)
+                        let changed = i == 0 ? prior.remaining != target.remaining :
+                            Array(prior.digits)[i-1] != Array(target.digits)[i-1]
+                        for item in cell.sublayers! {
+                            let animation = item.animation(forKey: "roll") as? CAKeyframeAnimation
+                            precondition((animation != nil) == changed)
+                            if let move = animation {
+                                precondition(move.keyPath == "position.y" && move.calculationMode == .discrete)
+                                let samples = move.values as! [NSNumber]
+                                precondition(samples.count > 2)
+                                for sample in samples {
+                                    let p = sample.doubleValue * scale
+                                    precondition(p == p.rounded())
+                                }
+                                precondition(samples.first!.doubleValue != item.position.y)
+                                precondition(samples.suffix(2).allSatisfy { $0.doubleValue == item.position.y })
+                            }
+                        }
+                    }
+                    let endpoint = pixels(strip.root)
+                    for cell in cells { cell.sublayers!.forEach { $0.removeAllAnimations() } }
+                    precondition(endpoint == pixels(strip.root))
+                    precondition(endpoint == pixels(still.root))
+                    prior = target
+                }
+                strip.display(base, size: size, scale: scale, animate: false)
+                precondition(strip.root.sublayers!.allSatisfy { cell in
+                    cell.sublayers!.allSatisfy { $0.animationKeys()?.isEmpty ?? true }
+                })
+                strip.clear()
+                precondition(strip.root.sublayers?.isEmpty ?? true)
+            }
+            print("PASS: fixed bitmap roll keyframes and removal at 1x/2x")
 
             // Compare the resting pixels, independently of animation frames.
             let model = ClockModel()
