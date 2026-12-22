@@ -17,6 +17,15 @@ import AppKit
         precondition(base.next("13:00", seconds: 780, remaining: false, animate: false).delays.isEmpty)
         let hour = ClockWave.delays(from: "09:59:59", to: "10:00:00")
         precondition(hour.count == 6 && hour.values.max()! + ClockWave.duration <= 0.320001)
+        for scale in [1.0, 2.0] {
+            for i in 0...120 {
+                let distance = ClockWave.height * Double(i) / 120
+                let y = ClockWave.offset(distance, scale: scale)
+                precondition(y * scale == (y * scale).rounded())
+                precondition(ClockWave.offset(-distance, scale: scale) == -y)
+            }
+            precondition(ClockWave.offset(0, scale: scale) == 0)
+        }
         if #available(macOS 14.0, *) {
             _ = NSApplication.shared
             let view = ClockView(frame: NSRect(x: 0, y: 0, width: 78, height: 30))
@@ -26,6 +35,15 @@ import AppKit
             view.update("12:59", elapsed: 779, remaining: false, animate: false)
             view.layoutSubtreeIfNeeded()
             view.update("13:00", elapsed: 780, remaining: false, animate: true)
+            let host = view.subviews.first!
+            let bounds = host.frame
+            for text in ["13:00", "13:01", "13:02", "−01:11", "−01:10"] {
+                for moving in [false, true, false] {
+                    view.update(text, elapsed: 780, remaining: text.hasPrefix("−"), animate: moving)
+                    view.layoutSubtreeIfNeeded()
+                    precondition(view.subviews.first === host && host.frame == bounds)
+                }
+            }
             view.resetReading()
         }
         print("PASS: clock wave direction, timing, rollover, discontinuities and motion suppression")

@@ -142,13 +142,17 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         CGContextSetAlpha(ctx,alpha);
         [suffix drawAtPoint:NSMakePoint(divider,y) withAttributes:attributes];
         NSView<CBReadingSurface> *surface=self.readingSurface;
-        if(surface && self.readingCanRoll && !self.clockFading && opacity==1 && alpha==1){
+        if(surface){
             NSRect frame=NSMakeRect(NSMinX(rect),NSMinY(rect),fmax(0,divider-NSMinX(rect)),NSHeight(rect));
             if(!NSEqualRects(surface.frame,frame))surface.frame=frame;
-            [surface updateReading:reading elapsed:self.readingSeconds remaining:self.remainingTime animate:!surface.hidden];
+            // Keep identical glyph layout through pauses, scrubs and clock fades.
+            CGFloat visibility=alpha*opacity;
+            if(surface.alphaValue!=visibility)surface.alphaValue=visibility;
+            BOOL animate=self.readingCanRoll&&!surface.hidden&&!self.clockFading&&visibility==1;
+            [surface updateReading:reading elapsed:self.readingSeconds remaining:self.clockPhase>0 animate:animate];
             if(surface.hidden)surface.hidden=NO;
         }else{
-            // Keep scrubbing and fades on the synchronous, frame-accurate path.
+            // Legacy renderer for older systems and --legacy-clock.
             [self resetReadingSurface];
             CGContextSetAlpha(ctx,alpha*opacity);
             [reading drawAtPoint:NSMakePoint(left,y) withAttributes:attributes];

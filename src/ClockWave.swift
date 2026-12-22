@@ -2,6 +2,12 @@ import Foundation
 
 // Position is the stable identity of a glyph. Separators never consume a beat.
 struct ClockWave {
+    static let height = 20.0
+    // A rigid translation on the physical pixel grid. The resting transform is zero.
+    static func offset(_ distance: Double, scale: Double) -> Double {
+        (distance * scale).rounded() / scale
+    }
+
     static let duration = 0.20
     static func delays(from old: String, to new: String) -> [Int: Double] {
         let a = Array(old), b = Array(new)
