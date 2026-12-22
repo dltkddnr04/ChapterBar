@@ -9,8 +9,14 @@ import AppKit
         precondition(next.delays == [4: 0, 3: 0.04, 1: 0.08])
         precondition(next.next("13:01", seconds: 781, remaining: false, animate: true).delays == [4: 0])
         let remaining = base.next("−10:00", seconds: 780, remaining: true, animate: true)
-        precondition(remaining.delays.isEmpty)
-        precondition(remaining.next("−09:59", seconds: 781, remaining: true, animate: true).delays == [5:0,4:0.04,2:0.08,1:0.12])
+        precondition(remaining.delays == [4:0,3:0.04,1:0.08] && remaining.signDelay == 0.08)
+        let back = remaining.next("12:59", seconds: 780, remaining: false, animate: true)
+        precondition(back.delays == remaining.delays && back.signDelay == 0.08)
+        let midpoint = base.next("−12:59", seconds: 779, remaining: true, animate: true)
+        precondition(midpoint.delays.isEmpty && midpoint.signDelay == 0)
+        let direct = base.next("−10:00", seconds: 779, remaining: true, animate: false)
+        precondition(direct.signDelay == nil && direct.delays.isEmpty)
+        precondition(remaining.next("−09:59", seconds: 781, remaining: true, animate: true).delays == [4:0,3:0.04,1:0.08,0:0.12])
         for second in [0, 778, 779, 781, 900] {
             precondition(base.next("13:00", seconds: second, remaining: false, animate: true).delays.isEmpty)
         }

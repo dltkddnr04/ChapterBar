@@ -93,7 +93,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     double now=CACurrentMediaTime();
     self.clockFrom=self.clockFading?cb_clock_phase(self.clockFrom,self.remainingTime,now-self.clockStarted):(self.remainingTime?1:-1);
     self.clockStarted=now;
-    self.clockFading=self.window&&[self.state[@"duration"] doubleValue]>0&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    self.clockFading=(!self.readingSurface||self.renderedMode==CB_MODE_TIMELINE)&&self.window&&[self.state[@"duration"] doubleValue]>0&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     self.remainingTime=remaining;
     self.needsDisplay=YES;
     if(self.clockChanged)self.clockChanged(remaining);
@@ -107,8 +107,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         self.readingSeconds=(NSInteger)cb_clock_seconds(time);
         self.readingCanRoll=!self.dragging&&!self.carouselScrubbing&&!self.pendingSeek&&
             ![self.state[@"scrubbing"] boolValue]&&![self.state[@"scrubSettling"] boolValue]&&
-            ![self.state[@"seeking"] boolValue]&&![self.state[@"paused"] boolValue]&&
-            [self.state[@"rate"] doubleValue]>0&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+            ![self.state[@"seeking"] boolValue]&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     }
     uint64_t total=cb_clock_seconds(duration);
     // Subtract displayed whole seconds to keep the two readings complementary.

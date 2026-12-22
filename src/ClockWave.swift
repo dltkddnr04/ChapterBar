@@ -24,12 +24,21 @@ struct ClockWave {
         var delays: [Int: Double] = [:]
         var generation = 0
 
+        // Reserve a sign cell independently of the time field so toggling never
+        // changes the identity of digits or separators.
+        var digits: String { remaining ? String(text.dropFirst()) : text }
+        var signDelay: Double? = nil
+
         func next(_ value: String, seconds: Int, remaining: Bool, animate: Bool) -> Frame {
-            let roll = animate && self.seconds >= 0 && seconds == self.seconds + 1 &&
-                self.remaining == remaining && text.count == value.count
-            return Frame(text: value, seconds: seconds, remaining: remaining,
-                         delays: roll ? ClockWave.delays(from: text, to: value) : [:],
-                         generation: roll ? generation : generation + 1)
+            var next = Frame(text: value, seconds: seconds, remaining: remaining,
+                             generation: generation + 1)
+            let toggle = self.remaining != remaining
+            guard animate, self.seconds >= 0, digits.count == next.digits.count,
+                  toggle || seconds == self.seconds + 1 else { return next }
+            next.generation = generation
+            next.delays = ClockWave.delays(from: digits, to: next.digits)
+            if toggle { next.signDelay = next.delays.values.max() ?? 0 }
+            return next
         }
     }
 }

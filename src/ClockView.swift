@@ -52,8 +52,10 @@ private struct ClockDigits: View {
 
     var body: some View {
         let snapshot = model.frame
-        let characters = Array(snapshot.text)
+        let characters = Array(snapshot.digits)
         HStack(spacing: 0) {
+            DigitCell(character: snapshot.remaining ? "−" : " ", remaining: snapshot.remaining,
+                      delay: snapshot.signDelay, width: ("−" as NSString).size(withAttributes: [.font: Self.font]).width)
             ForEach(characters.indices, id: \.self) { index in
                 let character = characters[index]
                 if character.isNumber {
