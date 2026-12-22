@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @available(macOS 14.0, *)
-private final class ClockModel: ObservableObject {
+final class ClockModel: ObservableObject {
     @Published var frame = ClockWave.Frame()
 }
 
@@ -24,19 +24,28 @@ private struct DigitCell: View {
     let remaining: Bool
     let delay: Double?
     let width: CGFloat
+    var native = false
 
     var body: some View {
         let travel = remaining ? -ClockWave.height : ClockWave.height
         Color.clear
             .frame(width: width, height: ClockWave.height)
             .overlay {
-                Text(verbatim: String(character))
-                    .fixedSize()
-                    .id(character)
-                    .transition(.asymmetric(
-                        insertion: .modifier(active: VerticalShift(travel), identity: VerticalShift(0)),
-                        removal: .modifier(active: VerticalShift(-travel), identity: VerticalShift(0))
-                    ))
+                if native && character.isNumber {
+                    // Keep the same Text identity and geometry at rest and in motion.
+                    Text(verbatim: String(character))
+                        .fixedSize()
+                        .contentTransition(.numericText(countsDown: remaining))
+                } else {
+                    // The sign is not a number. Slide it in its own reserved cell.
+                    Text(verbatim: String(character))
+                        .fixedSize()
+                        .id(character)
+                        .transition(.asymmetric(
+                            insertion: .modifier(active: VerticalShift(travel), identity: VerticalShift(0)),
+                            removal: .modifier(active: VerticalShift(-travel), identity: VerticalShift(0))
+                        ))
+                }
             }
             .clipped()
             .animation(delay.map { Animation.easeOut(duration: ClockWave.duration).delay($0) },
@@ -45,8 +54,9 @@ private struct DigitCell: View {
 }
 
 @available(macOS 14.0, *)
-private struct ClockDigits: View {
+struct ClockDigits: View {
     @ObservedObject var model: ClockModel
+    let native: Bool
     private static let font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .regular)
     private static let digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
 
@@ -60,7 +70,7 @@ private struct ClockDigits: View {
                 let character = characters[index]
                 if character.isNumber {
                     DigitCell(character: character, remaining: snapshot.remaining,
-                              delay: snapshot.delays[index], width: Self.digitWidth)
+                              delay: snapshot.delays[index], width: Self.digitWidth, native: native)
                 } else {
                     Text(verbatim: String(character))
                 }
@@ -83,7 +93,8 @@ private struct ClockDigits: View {
     private var rolling = false
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let host = NSHostingView(rootView: ClockDigits(model: model))
+        let native = !ProcessInfo.processInfo.arguments.contains("--custom-clock")
+        let host = NSHostingView(rootView: ClockDigits(model: model, native: native))
         host.sizingOptions = []
         host.frame = bounds
         host.autoresizingMask = [.width, .height]

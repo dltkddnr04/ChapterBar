@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import SwiftUI
 
 @main struct ClockWaveTests {
     @MainActor static func main() {
@@ -51,6 +52,36 @@ import AppKit
                 }
             }
             view.resetReading()
+
+            // Compare the resting pixels, independently of animation frames.
+            let model = ClockModel()
+            @MainActor func raster(_ state: ClockWave.Frame, native: Bool, scale: CGFloat) -> Data {
+                model.frame = state
+                let content = ClockDigits(model: model, native: native)
+                    .frame(width: 96, height: 30)
+                    .environment(\.displayScale, scale)
+                let renderer = ImageRenderer(content: content)
+                renderer.scale = scale
+                let image = renderer.cgImage!
+                var bytes = Data(count: image.width * image.height * 4)
+                bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                    let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                        bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
+                }
+                precondition(bytes.contains { $0 != 0 })
+                return bytes
+            }
+            for scale: CGFloat in [1, 2] {
+                for state in [next, remaining, back, midpoint] {
+                    let still = state.next(state.text, seconds: state.seconds, remaining: state.remaining, animate: false)
+                    let expected = raster(still, native: true, scale: scale)
+                    precondition(raster(state, native: true, scale: scale) == expected)
+                    precondition(raster(still, native: false, scale: scale) == expected)
+                }
+            }
+            print("PASS: 1x and 2x clock endpoint pixel parity")
         }
         print("PASS: clock wave direction, timing, rollover, discontinuities and motion suppression")
     }
