@@ -16,8 +16,7 @@ a,button{color:inherit;text-decoration:none;cursor:pointer}
 button{font:inherit;background:none;border:0;padding:0}
 a:hover,button:hover{color:white}
 @media not (forced-colors:active){
- :focus-visible{outline:none}
- html.tabFocus :focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+ :focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 }
 .wrap{width:min(1120px,90%);margin:auto}
 header,footer,nav,.brand,.actions,.modes,.copy,.manual{display:flex;align-items:center}
@@ -32,7 +31,7 @@ h1,h2,p{margin:0}
 h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spacing:-.035em;padding-right:.035em;background:linear-gradient(169deg,#fff 38%,#ccc2ef 78%);background-clip:text;-webkit-background-clip:text;color:transparent}
 .lede{font-size:clamp(17px,1.65vw,23px);line-height:1.45;letter-spacing:-.032em;color:#c4c2d1;max-width:620px;margin:18px auto 27px;padding:0 16px;text-wrap:balance}
 .actions{gap:24px;justify-content:center;font-size:15px;font-weight:550}
-.primary,.copy{display:inline-flex;align-items:center;gap:10px;border-radius:99px;background:var(--accent);color:#171029;padding:12px 22px;transition:background .18s}
+.primary,.copy{display:inline-flex;align-items:center;justify-content:center;gap:10px;border-radius:99px;background:var(--accent);color:#171029;padding:12px 22px;transition:background .18s}
 .primary:hover,.copy:hover{background:#e0d6ff;color:#171029}
 .secondary{color:#cfccdc}
 .stage{width:min(1320px,98%);margin:30px auto 0;position:relative;container-type:inline-size}
@@ -42,7 +41,7 @@ h1{font-size:clamp(50px,9.5vw,132px);font-weight:650;line-height:1.04;letter-spa
 .screen:after{background:linear-gradient(#09090d 0%,#09090d33 40%,#0009 66%,#111 100%)}
 .graph{position:relative;height:max(64px,6.6cqw);cursor:ew-resize;touch-action:pan-y;user-select:none;flex:none}
 .graph svg{position:absolute;bottom:14px;left:0;width:100%;height:calc(100% - 18px);opacity:.64}
-#pin{position:absolute;bottom:4px;height:14px;width:14px;background:#f03;border-radius:50%;transform:translateX(-50%);pointer-events:none}
+#pin{position:absolute;left:0;bottom:4px;height:14px;width:14px;margin-left:-7px;background:#f03;border-radius:50%;pointer-events:none}
 #pin b{position:absolute;bottom:calc(100% + 42px);left:50%;transform:translateX(-50%);background:#151515ed;color:white;font:600 13px/26px system-ui;padding:0 10px;border-radius:8px;opacity:0}
 .graph:hover #pin b,html.tabFocus .graph:focus-visible #pin b,.graph:active #pin b{opacity:1}
 #ytTrack{position:absolute;inset:auto 0 9px;height:5px;display:flex;transition:height .12s}
@@ -76,7 +75,7 @@ canvas{display:block;width:100%;touch-action:pan-y;cursor:pointer;user-select:no
 html.tabFocus #demo:focus-visible{outline-offset:2px}
 .demoOptions{position:relative;margin-top:-10.7cqw;min-height:10.7cqw;font-size:13px;padding-top:1.25cqw;display:flex;align-items:center;flex-direction:column;text-shadow:0 1px 3px #000,0 2px 6px #000,0 2px 14px #000}
 .demoOptions .modes{margin:0 auto 10px;box-shadow:0 3px 9px #000,0 6px 25px 6px #000d;border-color:#ffffff30}
-.demoOptions #hint{color:#fff;line-height:1.45;margin:0;position:relative;isolation:isolate}
+.demoOptions #hint{color:#fff;line-height:1.45;margin:0;position:relative;isolation:isolate;max-width:calc(100% - 32px)}
 .demoOptions #hint:before{content:"";position:absolute;inset:-6px -16px;background:#050508;filter:blur(7px);z-index:-1}
 .stage .sample{margin:20px auto 0;display:block;width:fit-content;padding:0 8px;line-height:1.5;color:#c4c3ce;text-wrap:balance}
 #longOption{margin-top:7px;margin-bottom:12px}
@@ -94,16 +93,36 @@ html.tabFocus #demo:focus-visible{outline-offset:2px}
 .modes button[aria-pressed=true]{background:#393843;color:white;box-shadow:0 1px 5px #0005}
 #hint{font-size:15px;color:var(--muted);padding:0 15px;text-wrap:balance}
 #install{width:min(880px,89%);margin:96px auto 86px;border-top:1px solid var(--rule);padding-top:60px}
-h2{font-size:clamp(32px,4vw,48px);letter-spacing:-.055em;line-height:1.2;margin-bottom:16px}
-#install p,details{color:var(--muted)}
-.terminal{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px;border-radius:15px;background:#16161d;border:1px solid #383744;margin:24px 0 14px}
-code{font:14px/1.7 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+h2{font-size:clamp(32px,4vw,48px);letter-spacing:-.045em;line-height:1.2}
+.installHead{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;margin-bottom:12px}
+.installHead .primary{font-size:15px;font-weight:550}
+#install p,details{color:#c4c2d1}
+.steps{list-style:none;padding:0;margin:36px 0;counter-reset:step}
+.steps>li{position:relative;padding-left:48px;counter-increment:step}
+.steps>li+li{margin-top:24px}
+.steps>li:before{content:counter(step);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:#231e36;color:var(--accent);text-align:center;font-weight:600;line-height:30px}
+.steps h3{margin:0 0 4px;font-size:18px;letter-spacing:-.02em}
+.steps p,.firstOpen,details{font-size:15px}
+.firstOpen{margin-top:14px;border-left:2px solid #8872c7;padding:14px 20px;background:#171521;border-radius:0 12px 12px 0}
+.firstOpen p{margin-top:6px}
+.firstOpen ol{margin:12px 0;padding-left:1.4em;color:#e5e3ed}
+.firstOpen li+li{margin-top:5px}
+.firstOpen li::marker{color:var(--accent)}
+.firstOpen strong{color:var(--ink);font-weight:600}
+.menuIcon{display:inline-block;vertical-align:middle;margin:0 3px;color:var(--ink)}
+#install .firstOpen p:last-child{font-size:14px;color:#b9b5c9}
+.terminal{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px;border-radius:15px;background:#16161d;border:1px solid #383744;margin-top:16px}
+code{font:14px/1.7 ui-monospace,monospace;color:var(--ink);overflow-wrap:anywhere;word-break:normal;user-select:all;-webkit-user-select:all}
 .copy{flex:none;font-size:14px;padding:9px 16px}
-#install .note{font-size:14px;margin-bottom:24px}
-#install a,footer a:hover{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+#install .note{font-size:14px;color:var(--muted);margin-top:20px}
+#install a:not(.primary),footer a:hover{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+#install a:not(.primary){white-space:nowrap}
 details{padding:18px 0;border-top:1px solid var(--rule)}
-summary{cursor:pointer;color:white;font-weight:550}
+details:last-of-type{border-bottom:1px solid var(--rule)}
+summary{cursor:pointer;color:white;font-size:16px;font-weight:550}
 details p{margin-top:12px}
+details ol{margin:12px 0 0;padding-left:1.5em}
+details li+li{margin-top:6px}
 footer{border-top:1px solid var(--rule);padding:26px 0;flex-wrap:wrap}
 @media(max-width:760px){
 header{height:66px}.brand{font-size:17px}.brand img{width:31px}nav{gap:15px;font-size:13px}#locale{padding-left:13px}
@@ -116,14 +135,20 @@ nav a:first-child{display:none}
 .screen:before{height:100%;background-size:max(235%,740px) auto;background-position:25% 57%}
 .yt .options{gap:1.5cqw}.yt .options svg:nth-child(-n+4){display:none}
 .yt .current,.yt time{padding:0 .6em}
-.modes button{font-size:13px;padding:7px 10px}.actions{font-size:14px;gap:16px}.primary{padding:11px 16px}
-.terminal{flex-direction:column;align-items:start}.copy{align-self:end}#install{margin:66px auto;padding-top:40px}
+.modes button{font-size:13px;padding:7px 10px}.actions{font-size:14px;gap:12px 16px;flex-wrap:wrap;padding:0 10px}.primary{padding:11px 16px}
+.installHead{gap:16px}.steps>li{padding-left:38px}.steps{margin:28px 0}.steps h3{font-size:17px}
+.firstOpen{margin-left:-38px;padding:14px 16px}.steps>li:before{width:26px;height:26px;line-height:26px;font-size:14px}
+.demoOptions #hint{padding:0}
+.terminal{flex-direction:column;align-items:start;padding:16px}.copy{align-self:end}#install{margin:66px auto;padding-top:40px}
 footer{gap:12px;font-size:13px}.lede{max-width:440px}
 }
+@media(max-width:460px){.installHead .primary{width:100%}}
+@media(max-width:350px){.actions{gap:10px;font-size:13px}.actions .primary{padding-inline:12px}.modes button{padding-inline:8px}}
+@media(forced-colors:active){h1{color:CanvasText}.primary,.copy,.modes button[aria-pressed=true]{border:1px solid ButtonText}}
 @media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
 /* Size the desktop introduction against a centered 16:9 frame.
    At 16:10 retain the original full-height Mac layout. */
-@media(min-width:1000px){
+@media(min-width:1000px) and (min-height:560px){
  body{
   --frame-height:min(100vh,56.25vw);
   --header-height:clamp(54px,calc(var(--frame-height)*.068),76px);
@@ -135,29 +160,37 @@ footer{gap:12px;font-size:13px}.lede{max-width:440px}
  .lede{font-size:clamp(16px,calc(var(--frame-height)*.02),23px);margin:calc(var(--frame-height)*.01) auto calc(var(--frame-height)*.02)}
  .stage{margin:auto auto 0;width:85%}
 }
-@media(min-width:1000px) and (aspect-ratio:16/10){
+@media(min-width:1000px) and (min-height:560px) and (aspect-ratio:16/10){
  body{--frame-height:100vh}
  .stage{width:min(98%,max(1320px,85vw))}
 }
 @media(min-width:1000px) and (max-width:1199px) and (max-aspect-ratio:16/9) and (not (aspect-ratio:16/10)),
-      (min-width:1000px) and (max-height:674px) and (min-aspect-ratio:16/9){
+      (min-width:1000px) and (min-height:560px) and (max-height:674px) and (min-aspect-ratio:16/9){
  h1{font-size:calc(var(--frame-height)*.09)}
  .lede{margin:4px auto 8px}
  .screen{height:16cqw}
  .primary{padding-block:8px}
 }
+@media(min-width:761px) and (max-height:559px){
+ body{max-width:1000px;margin:auto}header{height:54px}.hero{padding-top:24px}
+ h1{font-size:54px}.lede{font-size:16px;margin:8px auto 15px}.stage{width:90%;margin-top:12px}
+}
 </style>
+<noscript><style>.stage,#locale,#copy{display:none}.hero{min-height:0;padding-top:64px}</style></noscript>
 </head>
 <body>
 <header class="wrap">
 <a class="brand" href="./"><img src="chapterbar-heatmap.svg" alt="">ChapterBar</a>
-<nav><a href="#install" data-ko="설치 안내">Installation</a><a href="https://github.com/dltkddnr04/ChapterBar">GitHub ↗</a><button id="locale">한국어</button></nav>
+<nav><a href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="최신 릴리스 ↗">Latest release ↗</a><a href="https://github.com/dltkddnr04/ChapterBar">GitHub ↗</a><button id="locale">한국어</button></nav>
 </header>
 <main>
 <section class="hero">
 <h1>ChapterBar</h1>
 <p class="lede" data-ko="Safari에서 보는 YouTube 챕터와 다시보기 히트맵을 MacBook의 Touch Bar에서 바로 탐색하세요.">Explore YouTube chapters and replay heatmaps right on your MacBook Touch Bar in Safari.</p>
-<div class="actions"><a class="primary" href="#install"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span data-ko="설치하기">Install ChapterBar</span></a><a class="secondary" href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="최신 릴리스 ↗">Latest release ↗</a></div>
+<div class="actions">
+<a class="primary" href="https://github.com/dltkddnr04/ChapterBar/releases/latest/download/ChapterBar-macOS-universal.zip"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4"/></svg><span data-ko="Mac용 다운로드">Download for Mac</span></a>
+<a class="secondary" href="#install" data-ko="설치 안내 ↓">Install guide ↓</a>
+</div>
 <div class="stage">
 <div class="screen">
 <div class="graph" tabindex="0" role="slider" aria-label="Demo timeline" aria-valuemin="0" aria-valuemax="1569">
@@ -191,13 +224,55 @@ footer{gap:12px;font-size:13px}.lede{max-width:440px}
 <a class="sample" href="https://www.youtube.com/watch?v=eMlx5fFNoYc&amp;t=1163" data-ko="예시 영상 · 3Blue1Brown — Attention in transformers ↗">Sample · 3Blue1Brown — Attention in transformers ↗</a>
 </div>
 </section>
-<section id="install">
-<h2 data-ko="ChapterBar 설치">Install ChapterBar</h2>
-<p data-ko="Touch Bar가 있는 MacBook Pro와 Safari가 필요합니다. 터미널에 아래 명령을 붙여넣고 실행한 다음, 앱에서 Safari 연결 설정을 마치세요.">Requires a MacBook Pro with Touch Bar and Safari. Run this command in Terminal, then follow the Safari setup assistant in the app.</p>
+<section id="install" aria-labelledby="installTitle">
+<div class="installHead">
+<h2 id="installTitle" tabindex="-1" data-ko="ChapterBar 설치">Install ChapterBar</h2>
+<a class="primary" href="https://github.com/dltkddnr04/ChapterBar/releases/latest/download/ChapterBar-macOS-universal.zip" data-ko="최신 ZIP 다운로드">Download latest ZIP</a>
+</div>
+<p data-ko="Touch Bar가 있는 MacBook Pro와 Safari가 필요합니다. Intel과 Apple Silicon을 모두 지원합니다.">Requires a MacBook Pro with a Touch Bar and Safari. Works on Intel and Apple silicon.</p>
+<ol class="steps" role="list">
+<li>
+<h3 data-ko="응용 프로그램 폴더로 옮기기">Move the app to Applications</h3>
+<p data-ko="Finder에서 다운로드 폴더를 여세요. ZIP 파일만 보인다면 두 번 클릭해 압축을 푸세요. ChapterBar 앱을 응용 프로그램 폴더로 드래그하세요.">In Finder, open Downloads and double-click the ZIP if Safari hasn’t unpacked it already. Drag the ChapterBar app into Applications.</p>
+</li>
+<li>
+<h3 data-ko="ChapterBar 처음 열기">Open ChapterBar for the first time</h3>
+<p data-ko="응용 프로그램 폴더에서 ChapterBar를 두 번 클릭하세요. 앱이 바로 열리면 다음 단계로 넘어가세요.">Double-click ChapterBar in Applications. If it opens, skip to the next step.</p>
+<div class="firstOpen">
+<strong data-ko="개발자나 앱의 안전성을 확인할 수 없다는 경고가 뜨면">If macOS can’t verify the developer or check the app for malware</strong>
+<p data-ko="ChapterBar는 Developer ID 서명과 Apple 공증을 받지 않았습니다. 공식 배포본을 신뢰할 때만 진행하세요.">ChapterBar does not have a Developer ID signature or Apple notarization. Continue only if you trust this official download.</p>
+<ol>
+<li data-ko="경고에서 ‘완료’를 누르거나 창을 닫으세요.">Click Done or dismiss the alert.</li>
+<li><span data-ko="왼쪽 위 ">Open the </span><strong data-ko="Apple 메뉴 → 시스템 설정 → 개인정보 보호 및 보안">Apple menu → System Settings → Privacy &amp; Security</strong><span data-ko="을 열고 아래쪽 ‘보안’까지 스크롤하세요.">. Scroll down to Security.</span></li>
+<li><span data-ko="ChapterBar 차단 메시지 옆의 ">Next to the message about ChapterBar, click </span><strong data-ko="‘그래도 열기’">Open Anyway</strong><span data-ko="를 누르세요. 필요한 경우 Touch ID나 Mac 암호로 인증하고, 확인 창에서 ‘열기’를 선택하세요.">. Authenticate if prompted, then choose Open in the confirmation dialog.</span></li>
+</ol>
+<p><span data-ko="버튼은 앱을 열려고 시도한 뒤 약 1시간 동안 표시됩니다. 보이지 않으면 ChapterBar를 다시 한 번 열어 보세요. 앱이 손상됐거나 악성코드가 발견됐다는 경고가 뜨면 실행을 중단하세요.">The button is available for about an hour after you try to open the app. If it’s missing, try opening ChapterBar again. Stop if macOS reports damage or malware.</span> <a id="openHelp" href="https://support.apple.com/en-us/102445" data-ko="Apple 안내 ↗">Apple support ↗</a></p>
+</div>
+</li>
+<li>
+<h3 data-ko="메뉴 막대에서 Safari 연결하기">Connect Safari from the menu bar</h3>
+<p><span data-ko="앱 창이 뜨지 않아도 화면 상단 메뉴 막대에 있는 ChapterBar 아이콘">Even if no window appears, click the ChapterBar icon</span>
+<svg class="menuIcon" width="24" height="18" viewBox="0 0 36 24" preserveAspectRatio="none" fill="currentColor" aria-hidden="true">
+<path d="M1 11C4 11 4 5 8 5S11 8 13 5S16 0 18 2C19.5 3.5 20.4 6.1 22.17 7.4V12H1ZM25.17 7.5C27 6 28.6 2.3 30 3C32 4 33 9 35 10V12H25.17Z"/>
+<rect x="1" y="16" width="21.17" height="2.5" rx="1.25" opacity=".45"/><rect x="25.17" y="16" width="9.83" height="2.5" rx="1.25" opacity=".45"/>
+<rect x="1" y="16" width="11.33" height="2.5" rx="1.25"/><ellipse cx="12.33" cy="17.25" rx="3.94" ry="3.5"/>
+</svg><span data-ko="을 누르세요. "> in the menu bar at the top of the screen. Choose </span><strong data-ko="설정 → Safari 연결 설정…">Settings → Set Up Safari…</strong><span data-ko="을 선택하고 안내에 따라 연결한 뒤 Safari에서 YouTube 영상을 재생하세요.">, follow the prompts, then play a YouTube video in Safari.</span></p>
+</li>
+</ol>
+<details id="safari">
+<summary data-ko="Safari 설정과 제어 권한">Safari settings and permissions</summary>
+<ol>
+<li data-ko="Safari 설정 → 고급에서 ‘웹 개발자용 기능 보기’를 켜세요.">In Safari → Settings → Advanced, select “Show features for web developers”.</li>
+<li data-ko="Safari 설정 → 개발자 → 자동화에서 ‘Apple Events의 JavaScript 허용’을 켜세요. 이전 버전에서는 개발자용 메뉴에서 선택하세요.">In Safari Settings → Developer → Automation, select “Allow JavaScript from Apple Events”. On older versions, use the Develop menu.</li>
+<li data-ko="Safari에 웹페이지를 열고 ChapterBar에서 ‘연결 확인’을 누르세요. Safari 제어 요청을 허용하세요. 전에 거부했다면 시스템 설정 → 개인정보 보호 및 보안 → 자동화 → ChapterBar에서 Safari를 허용하세요.">Open a webpage in Safari, click Check Connection in ChapterBar and allow it to control Safari. If you previously denied access, enable Safari under System Settings → Privacy &amp; Security → Automation → ChapterBar.</li>
+</ol>
+</details>
+<details id="terminal">
+<summary data-ko="터미널 명령으로 설치하기">Install using Terminal</summary>
+<p><span data-ko="공식 배포본을 신뢰할 때만 명령을 복사해 터미널에서 실행하세요. 설치 스크립트가 최신 정식 버전의 체크섬과 앱 서명을 검사합니다. --trust-release는 ChapterBar에만 다운로드 격리 속성을 제거합니다. 이 검사는 개발자 신원을 인증하지 않습니다.">Only run this command in Terminal if you trust the official release. The installer checks the latest stable ZIP’s checksum and the app’s signature. The --trust-release option removes download quarantine from ChapterBar only. These checks do not verify the developer’s identity.</span> <a href="https://github.com/dltkddnr04/ChapterBar/blob/main/install.sh" data-ko="스크립트 확인 ↗">Inspect installer ↗</a></p>
 <div class="terminal"><code id="command">s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) &amp;&amp; bash -c "$s" -- --trust-release</code><button class="copy" id="copy" aria-live="polite" data-ko="명령 복사">Copy command</button></div>
-<p class="note"><span data-ko="공식 배포본을 신뢰할 때만 실행하세요. 설치 스크립트를 모두 내려받은 뒤 실행하며, --trust-release는 검증된 미공증 ChapterBar 앱에 한해 격리 속성을 제거합니다.">Run only if you trust the release. The script downloads in full before running. --trust-release removes quarantine only from the verified, non-notarized ChapterBar app.</span> <a href="install.sh" data-ko="스크립트 확인 ↗">Inspect installer ↗</a></p>
-<details><summary data-ko="직접 설치하기">Manual installation</summary><p><a href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="최신 릴리스">Download the latest release</a><span data-ko="에서 ZIP 파일을 받아 압축을 풀고 ChapterBar를 응용 프로그램 폴더로 옮기세요. 앱을 열고 메뉴 막대에서 ‘Safari 연결 설정’을 선택하세요.">, unzip it and move ChapterBar to Applications. Open the app and choose Safari setup from its menu bar icon.</span></p></details>
-<details><summary data-ko="Safari 연결과 권한">Safari connection and permissions</summary><p data-ko="Safari 개발자 메뉴에서 Apple 이벤트의 JavaScript 허용을 켜고 macOS 자동화 권한을 승인하세요. 브라우저 확장 프로그램은 필요하지 않습니다.">Enable Allow JavaScript from Apple Events in Safari’s Develop menu and approve the macOS Automation request. No browser extension is required.</p></details>
+</details>
+<p class="note"><span data-ko="이미 설치했다면 메뉴 막대에서 ChapterBar → 업데이트 → 업데이트 확인…을 선택하세요.">Already installed? In the menu bar, choose ChapterBar → Updates → Check for Updates…</span> <a href="https://github.com/dltkddnr04/ChapterBar/releases/latest" data-ko="릴리스 정보 ↗">Release notes ↗</a></p>
 </section>
 </main>
 <footer class="wrap"><span>ChapterBar</span><a id="guide" href="https://github.com/dltkddnr04/ChapterBar/blob/main/README.en.md" data-ko="사용 설명서 ↗">User guide ↗</a><a href="https://github.com/dltkddnr04/ChapterBar/issues" data-ko="문제 신고 ↗">Report an issue ↗</a></footer>
@@ -210,6 +285,36 @@ try{const saved=localStorage.getItem('cb-lang');if(saved)ko=saved==='ko'}catch{}
 const tr=(en,kr)=>ko?kr:en;
 const labels=all('[data-ko]');
 labels.forEach(el=>el.dataset.en=el.textContent);
+
+// Installation works independently of canvas support in the demo.
+let refreshDemo,feedback;
+function language(){
+ document.documentElement.lang=ko?'ko':'en';
+ labels.forEach(el=>el.textContent=ko?el.dataset.ko:el.dataset.en);
+ $('#locale').textContent=tr('한국어','English');
+ $('#locale').lang=tr('ko','en');
+ $('#guide').href='https://github.com/dltkddnr04/ChapterBar/blob/main/'+tr('README.en.md','README.md');
+ $('#openHelp').href='https://support.apple.com/'+tr('en-us','ko-kr')+'/102445';
+ if(refreshDemo)refreshDemo();
+}
+$('#locale').onclick=()=>{ko=!ko;try{localStorage.setItem('cb-lang',ko?'ko':'en')}catch{}language()};
+language();
+$('.actions .primary').addEventListener('click',e=>{
+ // Keep the native ZIP link, including Save Link As and modified clicks.
+ if(e.defaultPrevented||e.button||e.shiftKey||e.metaKey||e.altKey||e.ctrlKey)return;
+ $('#installTitle').focus({preventScroll:true});
+ $('#install').scrollIntoView();
+});
+$('#copy').onclick=async()=>{
+ const code=$('#command'),btn=$('#copy');clearTimeout(feedback);
+ try{await navigator.clipboard.writeText(code.textContent);btn.textContent=tr('Copied ✓','복사 완료 ✓')}
+ catch{
+  const r=document.createRange();r.selectNodeContents(code);
+  const s=getSelection();s.removeAllRanges();s.addRange(r);
+  btn.textContent=tr('Press ⌘C to copy','⌘C로 복사하세요');
+ }
+ feedback=setTimeout(()=>btn.textContent=tr(btn.dataset.en,btn.dataset.ko),2400);
+};
 function keyboard(el,keys){
  for(const key of keys){
   const cap=document.createElement('span');
@@ -227,13 +332,17 @@ const chapters=[
  [1399,'Going deeper'],[1494,'Ending']
 ];
 const originalTitle=chapters[10][1];
-$('#long').onchange=e=>{
- cancel();chapters[10][1]=e.target.checked?tr('Going deeper — How the attention mechanism builds context across multiple layers','더 깊이 알아보기 — 여러 층을 거치며 어텐션이 문맥을 만드는 과정'):originalTitle;
+function updateExample(){
+ chapters[10][1]=$('#long').checked?tr('Going deeper — How the attention mechanism builds context across multiple layers','더 깊이 알아보기 — 여러 층을 거치며 어텐션이 문맥을 만드는 과정'):originalTitle;
+}
+$('#long').onchange=()=>{
+ cancel();updateExample();
  time=1410;shown=10;titleAlpha=1;resize();
 };
 const duration=1569, end=i=>chapters[i+1]?.[0]??duration;
 const peaks=[1,5,3,5,6,5,6,6,6,4,6,8,8,5,3,5,8,8,7,6,9,9,11,11,11,11,11,9,11,16,20,21,18,16,16,16,16,16,15,12,9,9,9,12,11,7,8,10,8,8,11,13,13,13,12,12,9,8,10,9,16,16,15,17,18,17,16,15,13,11,10,9,9,8,7,8,9,9,8,7,6,7,7,9,10,9,8,7,7,6,6,6,6,6,7,7,7,7,8,8,6,5,5,6,5,5,5,6,6,6,6,7,6,5,4,4,4,5,5,4,4];
 const $bar=$('#demo'),ctx=$bar.getContext('2d'),graph=$('.graph'),pin=$('#pin'),modes=all('.modes button');
+if(!ctx){$('.stage').hidden=true;return}
 const clamp=(x,l=0,h=1)=>Math.min(h,Math.max(l,x)),ease=x=>clamp(x)**2*(3-2*clamp(x));
 const now=()=>performance.now()/1000, reduced=matchMedia('(prefers-reduced-motion: reduce)');
 function heat(x){
@@ -244,12 +353,15 @@ const stripImage=new Image();
 stripImage.onload=()=>wake();
 stripImage.src='timeline.png';
 const ytPlay=$('#ytPlay'),ytClock=$('.yt time'),ytName=$('.current span');
+const tip=$('#pin b'),playIcon=$('#ytPlay path'),preview={};
+let graphWidth;
 const ranges=chapters.map(([a],i)=>{
  const part=document.createElement('i');part.style.width='calc('+((end(i)-a)/duration*100)+'% - '+(i&&i<chapters.length-1?4:2)+'px)';
  $('#ytTrack').append(part);return part;
 });
 function ytPath(){
- const unit=1200/Math.max(1,graph.clientWidth);
+ graphWidth=Math.max(1,graph.getBoundingClientRect().width);
+ const unit=1200/graphWidth;
  $('#fill').setAttribute('d',chapters.map(([start],i)=>{
   const l=1200*start/duration+(i?2*unit:0),r=1200*end(i)/duration-(i===chapters.length-1?0:2*unit);
   let path='M'+l+' 180';
@@ -257,27 +369,59 @@ function ytPath(){
   return path+'L'+r+' 180Z';
  }).join(' '));
 }
-function youtube(){
- ytClock.textContent=fmt(time)+' / 26:09';ytName.textContent=chapters[active()][1];
- ytPlay.setAttribute('aria-label',playing?tr('Pause preview','미리보기 일시 정지'):tr('Play preview','미리보기 재생'));
- $('#ytPlay path').setAttribute('d',playing?'M5 3H10V21H5ZM14 3H19V21H14Z':'M5 3L21 12 5 21Z');
- ranges.forEach((el,i)=>el.style.setProperty('--fill',clamp((time-chapters[i][0])/(end(i)-chapters[i][0]))));
+// Write only what changed. The track width is measured during resize, before
+// animation. Reading layout after moving the pin forced a reflow every frame.
+function youtube(i){
+ const seconds=Math.floor(time),name=chapters[i][1];
+ if(preview.seconds!==seconds||preview.name!==name){
+  const stamp=fmt(seconds);
+  if(preview.name!==name)ytName.textContent=name;
+  if(preview.seconds!==seconds){ytClock.textContent=stamp+' / 26:09';tip.textContent=stamp}
+  for(const el of [graph,$bar]){
+   if(preview.seconds!==seconds)el.setAttribute('aria-valuenow',seconds);
+   el.setAttribute('aria-valuetext',name+' '+stamp);
+  }
+  preview.seconds=seconds;preview.name=name;
+ }
+ if(preview.playing!==playing||preview.ko!==ko){
+  ytPlay.setAttribute('aria-label',playing?tr('Pause preview','미리보기 일시 정지'):tr('Play preview','미리보기 재생'));
+  playIcon.setAttribute('d',playing?'M5 3H10V21H5ZM14 3H19V21H14Z':'M5 3L21 12 5 21Z');
+  preview.playing=playing;preview.ko=ko;
+ }
+ if(preview.time===time&&preview.width===graphWidth)return;
+ const x=time/duration*graphWidth;
+ pin.style.transform='translateX('+x+'px)';
+ const shift=clamp(x,29,graphWidth-29)-x;
+ if(preview.shift!==shift)tip.style.transform='translateX(calc(-50% + '+shift+'px))';
+ const start=preview.chapter==null?0:Math.min(i,preview.chapter);
+ const last=preview.chapter==null?ranges.length-1:Math.max(i,preview.chapter);
+ for(let j=start;j<=last;j++){
+  ranges[j].style.setProperty('--fill',clamp((time-chapters[j][0])/(end(j)-chapters[j][0])));
+ }
+ preview.width=graphWidth;preview.time=time;preview.chapter=i;preview.shift=shift;
 }
 ytPlay.onclick=toggle;
-let time=1163,mode=0,playing=false,remaining=false,phase=-1,frame=0,last=now(),transition=null;
+let time=1163,mode=0,playing=false,remaining=false,frame=0,last=now(),transition=null;
 let width,scale,left,playW,area,clockW,viewport,cards,total,track,contact=null,expanded=null;
 let shown=8,titleAlpha=1,wide=0,wideMotion=null,clockSide=1,clockAlpha=1,fillEdge,correction;
-const active=()=>Math.max(0,chapters.findLastIndex(c=>c[0]<=time));
+function active(){
+ for(let i=chapters.length-1;i>0;i--)if(chapters[i][0]<=time)return i;
+ return 0;
+}
 const fmt=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t%60)).padStart(2,'0');
-const clockText=()=>phase>0?'−'+fmt(duration-Math.floor(time)):fmt(time);
+const clockText=()=>remaining?'−'+fmt(duration-Math.floor(time)):fmt(time);
 const font=(n,b=400)=>{ctx.font=b+' '+n+'px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif'};
 const measure=t=>ctx.measureText(t).width;
 function text(t,x,y,color='#fff',align='center'){
  ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(t,x,y);
 }
+function shape(x,y,w,h,r){
+ ctx.beginPath();
+ if(ctx.roundRect)ctx.roundRect(x,y,w,h,r);else ctx.rect(x,y,w,h);
+}
 function box(x,y,w,h,r,c){
  if(w<=0)return;
- ctx.fillStyle=c;ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();
+ ctx.fillStyle=c;shape(x,y,w,h,r);ctx.fill();
 }
 function clip(x,w){ctx.save();ctx.beginPath();ctx.rect(x,0,Math.max(0,w),30);ctx.clip()}
 function alpha(a,fn){ctx.save();ctx.globalAlpha*=clamp(a);fn();ctx.restore()}
@@ -291,7 +435,7 @@ function edges(x,w,l,r){
 }
 const motion=(from,to,at,d)=>({from,to,at,d:reduced.matches?0:d});
 function value(m,t){
- if(!m.d||t>=m.at+m.d)return m.to;
+ if(!m.d||m.from===m.to||t>=m.at+m.d||reduced.matches)return m.to;
  wake();return m.from+(m.to-m.from)*ease((t-m.at)/m.d);
 }
 function resize(){
@@ -305,7 +449,8 @@ function resize(){
  ctx.setTransform($bar.width/width,0,0,$bar.height/30,0,0);
  playW=css>=670?72:Math.min(60,width*.135);
  left=playW+8;area=(css>=670?684:width-3)-left;
- font(15);clockW=Math.ceil(measure('−26:09 / 26:09'))+2;viewport=area-clockW-6;
+ font(15);clockW=Math.ceil(measure(' / 26:09'))+signWidth+4*digitWidth+separatorWidth+2;
+ viewport=area-clockW-6;
  font(15,600);total=0;
  cards=chapters.map(([,name])=>{
   const natural=measure(name),w=Math.min(viewport-2*Math.min(28,viewport*.12),Math.max(42,natural+16));
@@ -361,9 +506,50 @@ function label(name,x,w,moving){
  while(a.length&&measure(a+suffix)>w)a=a.slice(0,-1);
  text(a+suffix,x+w/2,25.5,'#bababa');
 }
+// Same cell widths, direction and stagger as ClockWave.swift. Seeks and
+// reduced motion use the final digits immediately, without queuing ticks.
+const signWidth=8,digitWidth=9,separatorWidth=4;
+let reading='',clockSeconds=-1,wave=null;
+function updateClock(t){
+ if(reduced.matches||contact?.seek||!mode||transition)wave=null;
+ const seconds=Math.floor(time);
+ if(clockSeconds===seconds&&(reading[0]==='−')===remaining)return;
+ const next=(remaining?'':' ')+clockText();
+ const toggle=reading[0]!==next[0];
+ wave=null;
+ if(reading&&mode&&!reduced.matches&&!contact?.seek&&!transition&&
+    (toggle||playing&&seconds===clockSeconds+1)){
+  const delays=[];
+  let delay=0;
+  for(let j=next.length-1;j>0;j--){
+   if(reading[j]!==next[j]){delays[j]=delay;delay+=.04}
+  }
+  if(toggle)delays[0]=Math.max(0,delay-.04);
+  wave={from:reading,at:t,delays,direction:remaining?-1:1};
+ }
+ reading=next;clockSeconds=seconds;
+}
 function drawClock(x,big,a){
- font(big?15:9);const y=big?15.5:6.5,suffix=' / 26:09';
- alpha(a,()=>{text(suffix,x,y,'white','right');alpha(Math.abs(phase),()=>text(clockText(),x-measure(suffix),y,'white','right'))});
+ font(big?15:9);
+ if(!big){alpha(a,()=>text(clockText()+' / 26:09',x,6.5,'white','right'));return}
+ const suffix=' / 26:09',y=15.5;
+ ctx.save();ctx.globalAlpha*=a;
+ text(suffix,x,y,'white','right');
+ x-=measure(suffix);
+ ctx.beginPath();ctx.rect(x-clockW,5,clockW,20);ctx.clip();
+ let moving=false;
+ for(let j=reading.length-1;j>=0;j--){
+  const w=!j?signWidth:reading[j]===':'?separatorWidth:digitWidth;
+  const delay=wave?.delays[j],cx=x-w/2;
+  if(delay!=null&&last<wave.at+delay+.2){
+   const dy=wave.direction*20,u=ease((last-wave.at-delay)/.2);
+   text(wave.from[j],cx,y+dy*u);text(reading[j],cx,y+dy*(u-1));
+   moving=true;
+  }else text(reading[j],cx,y);
+  x-=w;
+ }
+ ctx.restore();
+ if(moving)wake();else wave=null;
 }
 function drawTrack(f,labels,t,dt){
  const offset=(wide+6)*f,x=offset+3,span=area-(area-viewport+wide+6)*f-3;
@@ -400,32 +586,63 @@ function drawTrack(f,labels,t,dt){
 }
 // Same units and analytic fling / critically damped spring as display_modes.h.
 function bounded(x,view,len){return len<=view?(view-len)/2:clamp(x,view-len,0)}
+const panLimit=view=>Math.min(64,view*.34);
 function panDrag(start,dx,view,len){
- if(len<=view||reduced.matches)return bounded(start+dx,view,len);
- const limit=Math.min(84,view*.36),edge=bounded(start,view,len),over=start-edge;
- const raw=edge+over*limit/(.55*Math.max(.001,limit-Math.abs(over)))+dx;
+ if(len<=view||view<=0||reduced.matches)return bounded(start+dx,view,len);
+ const limit=panLimit(view),edge=bounded(start,view,len),over=start-edge;
+ const raw=edge+over*limit/Math.max(.001,limit-Math.abs(over))+dx;
  const bound=bounded(raw,view,len),pull=raw-bound;
- return bound+.55*pull*limit/(limit+.55*Math.abs(pull));
+ return bound+pull*limit/(limit+Math.abs(pull));
+}
+function samplePan(c,x,at){
+ const dt=at-c.sample,dx=x-c.prev;
+ if(dt<.001)return;
+ if(Math.abs(dx)<.01){
+  if(dt>=.09){c.v=0;c.sample=at;c.prev=x}
+  return;
+ }
+ if(c.v*dx<0&&Math.abs(dx)<1&&dt<.04)return;
+ const speed=clamp(dx/dt,-3600,3600);
+ if(dt>.12||speed*c.v<0)c.v=0;
+ c.v+=(speed-c.v)*(c.v?-Math.expm1(-dt/.028):1);
+ c.prev=x;c.sample=at;
+}
+function releasePan(p,view,len,v,at){
+ if(Math.abs(v)<18)v=0;
+ p.until=at+1.6;
+ if(reduced.matches||len<=view||view<=0){
+  p.x=bounded(p.x,view,len);p.fling=null;
+ }else p.fling=v||p.x!==bounded(p.x,view,len)?{v,origin:p.x,view,len,at}:null;
 }
 function coast(s,t){
- let {origin:x,v,view,len}=s,dt=t-s.at,edge=bounded(x,view,len);
- if(reduced.matches||len<=view)return edge;
- const drag=4.6,k=21;
- if(edge===x){
-  if(!v)return x;
-  edge=v>0?0:view-len;
-  const ratio=(edge-x)*drag/v,hit=ratio<1?-Math.log1p(-ratio)/drag:Infinity,stop=Math.log(Math.abs(v)/3)/drag;
-  if(dt<hit||stop<hit){
-   s.running=dt<stop;return x-v*Math.expm1(-drag*Math.min(dt,stop))/drag;
-  }
-  dt-=hit;x=edge;v*=1-ratio;
+ let {origin:x,v,view,len}=s,dt=Math.max(0,t-s.at),edge=bounded(x,view,len);
+ s.running=false;
+ if(reduced.matches||len<=view||view<=0)return edge;
+ const k=22;
+ function spring(d,speed,elapsed){
+  const decay=Math.exp(-k*elapsed),room=panLimit(view)-Math.abs(d);
+  let extra=speed*elapsed*decay;
+  if(speed*d>=0)extra=room>0?extra*room/Math.hypot(room,extra):0;
+  const diff=d*(1+k*elapsed)*decay+extra;
+  s.running=elapsed<=.06||Math.abs(diff)>=.08||Math.abs((speed+k*d)*decay)>=1;
+  return edge+(s.running?diff:0);
  }
- const d=x-edge,limit=k*Math.max(0,Math.min(84,view*.36)-Math.abs(d));
- if(d*v<0)v=Math.sign(v)*Math.min(Math.abs(v),k*Math.abs(d));
- v=clamp(v,-limit,limit);
- const diff=(d+(v+k*d)*dt)*Math.exp(-k*dt);
- s.running=dt<=.06||Math.abs(diff)>=.08;
- return edge+(s.running?diff:0);
+ if(edge!==x){
+  const d=x-edge,a=v+k*d,crossing=d*a<0?-d/a:Infinity;
+  if(dt<crossing)return spring(d,v,dt);
+  v=a*Math.exp(-k*crossing);dt-=crossing;x=edge;
+ }
+ if(Math.abs(v)<1)return x;
+ const duration=.90*Math.abs(v)/(Math.abs(v)+60),distance=v*duration*.25;
+ edge=v>0?0:view-len;
+ const fraction=(edge-x)/distance;
+ if(fraction<1){
+  const u=Math.sqrt(Math.sqrt(1-fraction)),hit=duration*(1-u);
+  if(dt>=hit)return spring(0,v*u*u*u,dt-hit);
+ }
+ if(dt>=duration)return x+distance;
+ s.running=true;
+ return x+distance*(1-(1-dt/duration)**4);
 }
 let pan={},titlePan={},marqueeAt=0,carouselAt=0;
 const center=()=>{const c=cards[active()];return bounded((viewport-c.w)/2-c.x,viewport,total)};
@@ -435,25 +652,29 @@ function resetPan(){
 function follow(p,target,t){
  if(p.held)return p.x;
  if(p.fling){
-  const s=p.fling;s.running=false;p.x=coast(s,t);
+  const s=p.fling;p.x=coast(s,t);
   if(s.running){wake();return p.x}
   p.fling=null;p.until=t+1.6;
  }
- if(t<p.until){wake();return p.x}
+ if(t<p.until){wakeAt(p.until);return p.x}
  if(p.target!==target){p.move=motion(p.x,target,t,.42);p.target=target}
  if(p.move)p.x=value(p.move,t);
  return p.x;
 }
 function marquee(t,overflow){
  if(overflow<=.5||reduced.matches)return 0;
- wake();return -clamp((t%(6+overflow/15)-3)*15,0,overflow);
+ const cycle=6+overflow/15,phase=t%cycle;
+ if(phase<3)wakeAt(last+3-phase);
+ else if(phase>=cycle-3)wakeAt(last+cycle-phase);
+ else wake();
+ return -clamp((phase-3)*15,0,overflow);
 }
 function titlePosition(t,overflow){
  const p=titlePan;
  if(p.manual){
   follow(p,p.anchor,t);
   if(!p.held&&!p.fling&&t>=p.until&&p.x===p.anchor){
-   p.manual=false;marqueeAt+=t-p.pause;
+   p.manual=false;marqueeAt=t+(p.x/15)-3;wake();
   }
  }else p.x=marquee(t-marqueeAt,overflow);
  return p.x;
@@ -469,7 +690,7 @@ function drawCards(t){
  clip(0,viewport);font(15,600);
  function draw(i,x,w,fill,open){
   if(x+w<=0||x>=viewport)return;
-  ctx.save();ctx.beginPath();ctx.roundRect(x,3,w,24,5);ctx.clip();
+  ctx.save();shape(x,3,w,24,5);ctx.clip();
   const room=w-16,dist=cards[i].natural-room;
   const pos=dist>0?marquee(t-carouselAt,dist):-dist/2;
   function layer(bg,fg){
@@ -492,7 +713,14 @@ function drawCards(t){
  }
  ctx.restore();
 }
-function wake(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint()})}
+// Sleep through marquee holds and the delay before returning to a chapter.
+let delayed=0,due=Infinity,visibleStage=true;
+function wakeAt(t){
+ if(!visibleStage||t>=due)return;
+ clearTimeout(delayed);due=t;
+ delayed=setTimeout(()=>{due=Infinity;wake()},Math.max(0,Math.ceil((t-now())*1000)));
+}
+function wake(){if(visibleStage&&!frame)frame=requestAnimationFrame(()=>{frame=0;paint()})}
 function paint(){
  if(!cards)return;
  const t=now(),dt=Math.max(0,t-last);last=t;
@@ -500,9 +728,7 @@ function paint(){
   time=Math.min(duration,time+dt);
   if(time>=duration)playing=false;else wake();
  }
- const goal=remaining?1:-1;
- phase=reduced.matches?goal:clamp(phase+(remaining?1:-1)*dt/.12,-1,1);
- if(phase!==goal)wake();
+ updateClock(t);
  const i=active();
  titleAlpha=reduced.matches?1:clamp(titleAlpha+(i===shown?1:-1)*dt/.2);
  if(i!==shown&&(!titleAlpha||reduced.matches)&&contact?.kind!=='title'){
@@ -531,15 +757,7 @@ function paint(){
  alpha(body,()=>visible===2?drawCards(t):drawTrack(f,labels,t,dt));
  if(clockOpacity)drawClock(area-1,true,clockOpacity);
  ctx.restore();
- const pct=time/duration;
- pin.style.left=pct*100+'%';
- $('#pin b').textContent=fmt(time);
- $('#pin b').style.marginLeft=Math.max(28-graph.clientWidth*pct,Math.min(0,graph.clientWidth*(1-pct)-28))+'px';
- youtube();
- for(const el of [graph,$bar]){
-  el.setAttribute('aria-valuenow',Math.floor(time));
-  el.setAttribute('aria-valuetext',chapters[i][1]+' '+fmt(time));
- }
+ youtube(i);
 }
 function setMode(next){
  cancel();
@@ -557,17 +775,12 @@ function setMode(next){
  ][mode];
  paint();
 }
-function language(){
- document.documentElement.lang=ko?'ko':'en';
- labels.forEach(el=>el.textContent=ko?el.dataset.ko:el.dataset.en);
- $('#locale').textContent=tr('한국어','English');
- $('#guide').href='https://github.com/dltkddnr04/ChapterBar/blob/main/'+tr('README.en.md','README.md');
+refreshDemo=()=>{
  graph.setAttribute('aria-label',tr('YouTube preview timeline','유튜브 미리보기 재생바'));
  $bar.setAttribute('aria-label',tr('Touch Bar preview. Space to play, arrows to seek, T to toggle time in wide or carousel.','터치바 미리보기. 스페이스로 재생, 방향키로 탐색, 와이드와 캐러셀에서 T로 시간 전환'));
- if($('#long').checked)$('#long').onchange({target:$('#long')});
+ if($('#long').checked){updateExample();resize()}
  setMode(mode);
-}
-$('#locale').onclick=()=>{ko=!ko;try{localStorage.setItem('cb-lang',ko?'ko':'en')}catch{}language()};
+};
 modes.forEach((b,i)=>b.onclick=()=>setMode(i));
 // Session-local equivalent of adaptive_touch.h. No touch history is uploaded.
 let threshold=.1765;
@@ -594,21 +807,30 @@ function learn(held){
  if(Math.abs(a-b)<=.05)threshold+=clamp(((a+b)/2-threshold)*.35,-.02,.02);
 }
 function toggle(){if(!playing&&time>=duration)time=0;playing=!playing;last=now();paint()}
-function seek(t){time=clamp(t,0,duration);if(!contact)last=now();paint()}
+function seek(t){
+ time=clamp(t,0,duration);
+ if(contact)wake();
+ else{last=now();paint()}
+}
 function xAt(el,e){
  const r=el.getBoundingClientRect(),u=(e.clientX-r.left)/r.width;
  return el===graph?u*duration:u*width-left;
 }
+// Measure the gesture on the event clock, start visible motion at delivery.
+function eventTime(e){
+ const t=e.timeStamp/1000,display=now();
+ return t>0&&t<=display+.001?t:display;
+}
 function begin(el,e){
  if(contact||e.button!==0||!e.isPrimary||transition)return;
- const x=xAt(el,e),at=now();
+ const x=xAt(el,e),at=eventTime(e);
  let kind='track',index=-1;
  if(el===graph)kind='graph';
  else if(x<0){if(x>playW-left)return;kind='play'}
  else if(x>area)return;
  else if(mode&&x>=area-clockW)kind='clock';
  else if(mode===2){
-  if(x>viewport)return;
+  if(x>=viewport||expanded)return;
   kind='cards';index=cards.findIndex(c=>x>=c.x+pan.x&&x<c.x+pan.x+c.w);
  }else if(mode===1&&x<wide){
   if(cards[shown].natural<=wide+.5)return;
@@ -622,19 +844,32 @@ function begin(el,e){
   c.origin=c.prev=p.x;c.sample=at;c.v=0;c.interrupted=!!p.fling;
   p.held=true;p.fling=p.move=p.target=null;p.until=0;
   if(kind==='title'){
-   p.anchor=bounded(p.x,c.view,c.len);p.pause=at;p.manual=true;
-  }else if(index>=0)c.timer=setTimeout(()=>expand(c),threshold*1000);
+   p.anchor=bounded(p.x,c.view,c.len);p.manual=true;
+  }else if(index>=0&&!c.interrupted){
+   c.deadline=at+threshold;
+   c.timer=setTimeout(()=>expand(c),Math.max(1000/60,(c.deadline-now())*1000));
+  }
  }
- move(c,x);
+ move(c,x,at);
 }
 function expand(c){
- if(contact!==c||c.moved||c.seek||c.index<0)return;
- c.seek=true;expanded={i:c.index,move:motion(0,1,now(),.24)};move(c,c.x);
+ if(contact!==c||c.moved||c.seek||!c.deadline)return;
+ const delay=c.deadline-now();
+ if(delay>.0001){c.timer=setTimeout(()=>expand(c),Math.ceil(delay*1000));return}
+ c.seek=true;expanded={i:c.index,move:motion(0,1,now(),.24)};
+ move(c,c.x,c.deadline);
 }
-function move(c,x){
- const at=now(),dx=x-c.x;
- if(c.kind==='cards'&&!c.seek&&at-c.at>=threshold)expand(c);
- if(Math.abs(dx)>=5){c.moved=true;clearTimeout(c.timer)}
+function move(c,x,at,ending=false){
+ const dx=x-c.x;
+ if(c.kind==='cards'&&c.deadline){
+  // A queued swipe or tap can predate a hold that has already been drawn.
+  if(c.seek&&at<c.deadline){
+   if(!ending&&Math.abs(dx)<5)return;
+   c.seek=false;expanded=null;time=c.original;
+  }
+  if(!c.seek&&at>=c.deadline)expand(c);
+ }
+ if(Math.abs(dx)>=5){c.moved=true;clearTimeout(c.timer);c.deadline=0}
  if(c.kind==='graph')return seek(x);
  if(c.kind==='track')return seek((x-c.axis.x)/c.axis.span*duration);
  if(c.seek){
@@ -642,37 +877,30 @@ function move(c,x){
   return seek(Math.min(b-(b===duration?0:Math.min(.05,(b-a)*.01)),a+(b-a)*clamp(x/viewport)));
  }
  if(!c.pan||!c.moved&&c.kind==='cards')return;
- const p=c.pan,dt=at-c.sample;
- p.x=panDrag(c.origin,dx,c.view,c.len);
- if(dt>=.001&&Math.abs(p.x-c.prev)>=.01){
-  const speed=clamp((p.x-c.prev)/dt,-3600,3600);
-  if(dt>.12||speed*c.v<0)c.v=0;
-  c.v+=(speed-c.v)*(c.v?-Math.expm1(-dt/.028):1);
-  c.prev=p.x;c.sample=at;
- }
- paint();
+ c.pan.x=panDrag(c.origin,dx,c.view,c.len);
+ samplePan(c,c.pan.x,at);
+ wake();
 }
 function finish(e){
  const c=contact;if(!c||e.pointerId!==c.id)return;
- const x=xAt(c.el,e);move(c,x);clearTimeout(c.timer);
- const at=now(),held=at-c.at;
+ const x=xAt(c.el,e),at=eventTime(e),held=at-c.at;
+ move(c,x,at,true);clearTimeout(c.timer);
+ const displayed=now();
  contact=null;
  if(c.pan){
   const p=c.pan;p.held=false;
   if(c.seek){
-   expanded.move=motion(value(expanded.move,at),0,at,.24);
+   expanded.move=motion(value(expanded.move,displayed),0,displayed,.24);
   }else if(c.moved||c.interrupted||c.kind==='title'){
-   let v=c.v*clamp((.09-(at-c.sample))/.06);
-   if(Math.abs(v)<45)v=0;
-   p.fling={v,origin:p.x,view:c.view,len:c.len,at};
+   releasePan(p,c.view,c.len,c.v*ease((.09-(at-c.sample))/.06),displayed);
   }else if(c.index>=0&&x>=0&&x<viewport)time=chapters[c.index][0];
  }else if(!c.moved){
   if(c.kind==='play')toggle();
-  if(c.kind==='clock')remaining=!remaining;
+  if(c.kind==='clock'&&x>=area-clockW&&x<area)remaining=!remaining;
   if(c.kind==='track'&&held<threshold)time=chapters[active()][0];
  }
- if(!c.moved&&(c.kind==='track'||c.kind==='cards'&&c.index>=0))learn(held);
- last=at;paint();
+ if(!c.moved&&!c.interrupted&&(c.kind==='track'||c.kind==='cards'&&c.index>=0))learn(held);
+ last=displayed;paint();
 }
 function cancel(){
  const c=contact;if(!c)return;
@@ -689,43 +917,64 @@ document.addEventListener('keydown',e=>{
     (e.key!==' '&&e.code!=='Space'))return;
  const target=e.target;
  if(target instanceof Element){
-  if(target.isContentEditable||target.closest('input,textarea,select,summary,[role="textbox"]'))return;
+  if(target.isContentEditable||target.closest('a,input,textarea,select,summary,[role="textbox"],#install,footer'))return;
   // Tab-focused mode buttons retain their native Space activation.
   if(target.closest('button,[role="button"]')&&!target.closest('#ytPlay')&&
      (!target.closest('.modes')||focusMode.contains('tabFocus')))return;
  }
+ // Outside the preview, Space should still scroll the installation guide.
+ const bounds=$('.stage').getBoundingClientRect();
+ if(bounds.bottom<=0||bounds.top>=innerHeight)return;
  e.preventDefault();
  if(!e.repeat&&!contact)toggle();
 });
 for(const el of [graph,$bar]){
  el.onpointerdown=e=>begin(el,e);
- el.onpointermove=e=>{if(contact?.id===e.pointerId&&contact.el===el)move(contact,xAt(el,e))};
+ el.onpointermove=e=>{if(contact?.id===e.pointerId&&contact.el===el)move(contact,xAt(el,e),eventTime(e))};
  el.onpointerup=finish;
  el.onpointercancel=el.onlostpointercapture=e=>{if(e.pointerId===contact?.id)cancel()};
  el.oncontextmenu=e=>e.preventDefault();
  el.onkeydown=e=>{
-  if(contact)return;
+  if(contact||e.defaultPrevented||e.isComposing||e.metaKey||e.ctrlKey||e.altKey)return;
   const keys={ArrowLeft:time-5,ArrowRight:time+5,ArrowDown:time-5,ArrowUp:time+5,Home:0,End:duration};
-  if(Object.hasOwn(keys,e.key))seek(keys[e.key]);
-  else if(e.key.toLowerCase()==='t'&&mode){remaining=!remaining;paint()}
+  if(Object.prototype.hasOwnProperty.call(keys,e.key))seek(keys[e.key]);
+  else if(!e.repeat&&e.key.toLowerCase()==='t'&&mode){remaining=!remaining;paint()}
   else return;
   e.preventDefault();
  };
 }
+// Let vertical scrolling reach the installation guide. The browser supplies
+// trackpad inertia, so only add the spring if that input crosses an edge.
 $bar.onwheel=e=>{
- if(mode!==2||contact||total<=viewport||(!e.deltaX&&!e.shiftKey))return;
- e.preventDefault();pan.x=bounded(pan.x-(e.deltaX||e.deltaY),viewport,total);
- pan.target=pan.move=pan.fling=null;pan.until=now()+1.6;paint();
+ if(mode!==2||contact||expanded||total<=viewport||e.ctrlKey||e.metaKey)return;
+ if(!e.shiftKey&&Math.abs(e.deltaY)>=Math.abs(e.deltaX))return;
+ const delta=(e.deltaX||e.deltaY)*(e.deltaMode===1?16:e.deltaMode===2?viewport:1);
+ if(!delta)return;
+ e.preventDefault();
+ pan.x=panDrag(pan.x,-delta,viewport,total);
+ pan.target=pan.move=null;
+ releasePan(pan,viewport,total,0,now());wake();
 };
-document.addEventListener('visibilitychange',()=>{if(document.hidden){cancel();playing=false;paint()}});
-let feedback;
-$('#copy').onclick=async()=>{
-  const code=$('#command'),btn=$('#copy');clearTimeout(feedback);
-  try{await navigator.clipboard.writeText(code.textContent);btn.textContent=tr('Copied ✓','복사 완료 ✓')}
-  catch{const r=document.createRange();r.selectNodeContents(code);const s=getSelection();s.removeAllRanges();s.addRange(r);btn.textContent=tr('Press ⌘C to copy','⌘C로 복사하세요')}
-  feedback=setTimeout(()=>btn.textContent=tr(btn.dataset.en,btn.dataset.ko),2400);
-};
-language();resize();window.addEventListener('resize',resize);document.fonts.ready.then(resize);
+function showPreview(visible){
+ visibleStage=visible;
+ if(!visible){
+  playing=false;cancel();clearTimeout(delayed);due=Infinity;
+  if(frame)cancelAnimationFrame(frame);
+  frame=0;
+ }
+ last=now();paint();
+}
+let inView=true;
+if('IntersectionObserver' in window)new IntersectionObserver(([entry])=>{
+ inView=entry.isIntersecting;showPreview(!document.hidden&&inView);
+}).observe($('.stage'));
+document.addEventListener('visibilitychange',()=>showPreview(!document.hidden&&inView));
+if(reduced.addEventListener)reduced.addEventListener('change',()=>{
+ if(reduced.matches)transition=null;
+ cancel();resize();
+});
+refreshDemo();resize();window.addEventListener('resize',resize);
+if(document.fonts)document.fonts.ready.then(resize);
 })();
 </script>
 </body>
