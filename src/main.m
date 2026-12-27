@@ -17,6 +17,7 @@
 #import "request_state.h"
 #import "update_task.h"
 #import "app_controller.h"
+#import "status_menu.h"
 #import <ImageIO/ImageIO.h>
 #import <sys/file.h>
 #import <fcntl.h>
@@ -107,10 +108,20 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [NSUserDefaults.standardUserDefaults setInteger:self.timeline.displayMode forKey:@"displayModeV1"];
     [self updateStatusMenu];
 }
-- (void)menuWillOpen:(NSMenu *)menu {if(menu==self.status.menu){self.updateMenuTracking=YES;self.autoUpdateIdleSince=-1;}}
-- (void)menuDidClose:(NSMenu *)menu {if(menu==self.status.menu){self.updateMenuTracking=NO;self.autoUpdateIdleSince=-1;}}
+- (void)menuWillOpen:(NSMenu *)menu {
+    if(menu==self.status.menu){self.updateMenuTracking=YES;self.autoUpdateIdleSince=-1;}
+    if([menu isKindOfClass:CBStatusMenu.class])[(CBStatusMenu *)menu beginRowCheck];
+}
+- (void)menuDidClose:(NSMenu *)menu {
+    if([menu isKindOfClass:CBStatusMenu.class])[(CBStatusMenu *)menu endRowCheck];
+    if(menu==self.status.menu){self.updateMenuTracking=NO;self.autoUpdateIdleSince=-1;}
+}
+- (void)menu:(NSMenu *)menu willHighlightItem:(NSMenuItem *)item {
+    if([menu isKindOfClass:CBStatusMenu.class])[(CBStatusMenu *)menu willHighlightRow:item];
+}
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     if(menu==self.status.menu){[self.timeline expireTouchLearning];[self updateStatusMenu];}
+    if([menu isKindOfClass:CBStatusMenu.class])[(CBStatusMenu *)menu prepareRowsForEvent:NSApp.currentEvent];
 }
 - (void)updateStatusIcon {
     NSStatusBarButton *button=self.status.button;
@@ -205,51 +216,44 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [panel layoutSubtreeIfNeeded];
     NSLog(@"panel budget: %.1f (empty escape=%d)",panel.widthBudget,self.emptyEscapeConfigured);
     self.status=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];[self updateStatusIcon];
-    NSMenu *menu=[NSMenu new];menu.delegate=self;
+    CBStatusMenu *menu=[CBStatusMenu new];menu.delegate=self;
     NSMenuItem *versionItem=[[NSMenuItem alloc] initWithTitle:[self versionLabel] action:NULL keyEquivalent:@""];
     versionItem.enabled=NO;[menu addItem:versionItem];
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Display Mode", nil) action:NULL keyEquivalent:@""];
-    self.displayModeMenu=[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Display Mode", nil)];
+    self.displayModeMenu=[[CBStatusMenu alloc] initWithTitle:NSLocalizedString(@"Display Mode", nil)];
     NSArray *modeNames=@[NSLocalizedString(@"Timeline", nil),NSLocalizedString(@"Wide", nil),NSLocalizedString(@"Chapter Carousel", nil)];
     for(NSInteger i=0;i<(NSInteger)modeNames.count;i++){
-        NSMenuItem *choice=[[NSMenuItem alloc] initWithTitle:modeNames[i] action:@selector(chooseDisplayMode:) keyEquivalent:@""];
-        choice.target=self;choice.tag=i;[self.displayModeMenu addItem:choice];
+        [self.displayModeMenu addCommand:modeNames[i] target:self action:@selector(chooseDisplayMode:)].tag=i;
     }
     display.submenu=self.displayModeMenu;[menu addItem:display];
     NSMenuItem *clockItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Time Display", nil) action:NULL keyEquivalent:@""];
-    self.clockMenu=[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Time Display", nil)];
+    self.clockMenu=[[CBStatusMenu alloc] initWithTitle:NSLocalizedString(@"Time Display", nil)];
     NSArray *clockNames=@[NSLocalizedString(@"Elapsed Time", nil),NSLocalizedString(@"Remaining Time", nil)];
     for(NSInteger i=0;i<2;i++){
-        NSMenuItem *choice=[[NSMenuItem alloc] initWithTitle:clockNames[i] action:@selector(chooseClock:) keyEquivalent:@""];
-        choice.target=self;choice.tag=i;[self.clockMenu addItem:choice];
+        [self.clockMenu addCommand:clockNames[i] target:self action:@selector(chooseClock:)].tag=i;
     }
     clockItem.submenu=self.clockMenu;[menu addItem:clockItem];
     [self.clockMenu addItem:NSMenuItem.separatorItem];
-    self.clockLockItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Lock Time Display on Touch Bar", nil) action:@selector(toggleClockLock:) keyEquivalent:@""];
-    self.clockLockItem.target=self;[self.clockMenu addItem:self.clockLockItem];
+    self.clockLockItem=[self.clockMenu addCommand:NSLocalizedString(@"Lock Time Display on Touch Bar", nil) target:self action:@selector(toggleClockLock:)];
     [menu addItem:NSMenuItem.separatorItem];
 
     NSMenuItem *settingsItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Settings", nil) action:NULL keyEquivalent:@""];
-    NSMenu *settings=[[NSMenu alloc] initWithTitle:settingsItem.title];
-    NSMenuItem *setupItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Set Up Safari…", nil) action:@selector(showSetup:) keyEquivalent:@""];setupItem.target=self;[settings addItem:setupItem];
-    NSMenuItem *resetTouch=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Reset Touch Learning", nil) action:@selector(resetTouchLearning:) keyEquivalent:@""];resetTouch.target=self;[settings addItem:resetTouch];
+    CBStatusMenu *settings=[[CBStatusMenu alloc] initWithTitle:settingsItem.title];
+    [settings addCommand:NSLocalizedString(@"Set Up Safari…", nil) target:self action:@selector(showSetup:)];
+    [settings addCommand:NSLocalizedString(@"Reset Touch Learning", nil) target:self action:@selector(resetTouchLearning:)];
     settingsItem.submenu=settings;[menu addItem:settingsItem];
 
     NSMenuItem *updatesItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Updates", nil) action:NULL keyEquivalent:@""];
-    NSMenu *updates=[[NSMenu alloc] initWithTitle:updatesItem.title];
-    self.updateMenuItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Check for Updates…", nil) action:@selector(checkUpdate:) keyEquivalent:@""];
-    self.updateMenuItem.target=self;[updates addItem:self.updateMenuItem];
-    self.autoUpdateMenuItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Automatic Updates", nil) action:@selector(toggleAutoUpdate:) keyEquivalent:@""];
-    self.autoUpdateMenuItem.target=self;[updates addItem:self.autoUpdateMenuItem];
+    CBStatusMenu *updates=[[CBStatusMenu alloc] initWithTitle:updatesItem.title];
+    self.updateMenuItem=[updates addCommand:NSLocalizedString(@"Check for Updates…", nil) target:self action:@selector(checkUpdate:)];
+    self.autoUpdateMenuItem=[updates addCommand:NSLocalizedString(@"Automatic Updates", nil) target:self action:@selector(toggleAutoUpdate:)];
     updatesItem.submenu=updates;[menu addItem:updatesItem];
     [menu addItem:NSMenuItem.separatorItem];
-    self.modeMenuItem=[[NSMenuItem alloc] initWithTitle:@"" action:@selector(toggle:) keyEquivalent:@""];
-    self.modeMenuItem.target=self;[menu addItem:self.modeMenuItem];
-    self.reopenMenuItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Reopen Touch Bar", nil) action:@selector(manual:) keyEquivalent:@""];
-    self.reopenMenuItem.target=self;[menu addItem:self.reopenMenuItem];
-    NSMenuItem *quitItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Quit ChapterBar", nil) action:@selector(quit:) keyEquivalent:@""];
-    quitItem.target=self;[menu addItem:quitItem];
+    self.modeMenuItem=[menu addCommand:@"" target:self action:@selector(toggle:)];
+    self.reopenMenuItem=[menu addCommand:NSLocalizedString(@"Reopen Touch Bar", nil) target:self action:@selector(manual:)];
+    [menu addCommand:NSLocalizedString(@"Quit ChapterBar", nil) target:self action:@selector(quit:)];
+    for(NSMenuItem *item in menu.itemArray)item.submenu.delegate=self;
     self.status.menu=menu;[self updateStatusMenu];[self startAutoUpdater];
     CBCloseBox(!self.emptyEscapeConfigured||[NSProcessInfo.processInfo.arguments containsObject:@"--show-close-box"]);
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];

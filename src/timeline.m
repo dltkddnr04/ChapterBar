@@ -62,6 +62,12 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 - (BOOL)isOpaque{return self.staticPlane;}
 - (NSView *)hitTest:(NSPoint)point{return nil;}
 - (void)drawRect:(NSRect)dirty{if(self.staticPlane)[self.owner drawStatic];else [self.owner drawDynamic];}
+- (void)scrollFrame:(CADisplayLink *)link API_AVAILABLE(macos(14.0)){
+    // A display link retains its target. The plane only holds a weak owner.
+    Timeline *view=self.owner;
+    if(!view.window){[link invalidate];return;}
+    view.needsDisplay=YES;
+}
 @end
 // Only a small, display-only interface crosses the Swift/AppKit boundary.
 @protocol CBReadingSurface
@@ -83,6 +89,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 }
 @end
 @interface Timeline ()
+@property(strong) CADisplayLink *scrollLink API_AVAILABLE(macos(14.0));
 @property(strong) NSBitmapImageRep *labelStrip;
 @property(strong) NSData *labelGeometry;
 @property long labelFirst,labelSecond;
@@ -336,9 +343,32 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     return self;
 }
 - (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
-- (void)stopTimeFadeTimer { [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;[self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0; }
+- (void)stopTimeFadeTimer {
+    if(@available(macOS 14.0,*)){[self.scrollLink invalidate];self.scrollLink=nil;}
+    [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;
+    [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0;
+}
 - (void)updateTimeFadeTimer:(BOOL)needed {
     if(!self.window){[self stopTimeFadeTimer];return;}
+    if(@available(macOS 14.0,*)){
+        if(needed&&(self.carouselPan.running||self.titleScroll.pan.running)){
+            if(self.scrollLink)return;
+            // A remote Touch Bar view need not be on a display. Use a
+            // screen clock for coasting only, capped at the bar's cadence.
+            NSScreen *screen=self.window.screen?:NSScreen.mainScreen;
+            if(screen.maximumFramesPerSecond>=60){
+                self.scrollLink=[screen displayLinkWithTarget:self.dynamicView selector:@selector(scrollFrame:)];
+                if(self.scrollLink){
+                    [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;
+                    self.scrollLink.preferredFrameRateRange=CAFrameRateRangeMake(60,60,60);
+                    [self.scrollLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+                    return;
+                }
+            }
+        }else if(self.scrollLink){
+            [self.scrollLink invalidate];self.scrollLink=nil;
+        }
+    }
     if(!needed){[self.timeFadeTimer invalidate];self.timeFadeTimer=nil;return;}
     if(self.timeFadeTimer)return;
     __weak Timeline *weakSelf=self;

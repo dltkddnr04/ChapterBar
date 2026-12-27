@@ -144,6 +144,8 @@ open build/ChapterBar.app
 
 v0.4.0은 YouTube 진행 막대와 Touch Bar 양쪽에서 탐색할 때 화면 갱신 주기에 맞춰 최신 위치를 반영합니다. [실제 YouTube 스크러빙 측정](docs/scrub-performance.md)에 테스트 조건과 한계를 기록했습니다.
 
+v0.4.1에서는 상태 메뉴가 넓게 표시될 때 행 높이를 24pt로 맞춥니다. 키보드로 하위 메뉴를 열면 처음 선택할 수 있는 항목이 강조됩니다. [상태 메뉴와 시간 전환, 스크롤 검증](docs/interaction-motion.md)에 메뉴 동작과 숫자 이동 방향, 관성과 끝단 복귀 측정 결과를 정리했습니다.
+
 </details>
 
 <details>

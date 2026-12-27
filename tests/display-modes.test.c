@@ -148,6 +148,14 @@ int main(void){
     assert(!cb_motion_active(m,2));
     CBCardGeometry cards[]={{0,40},{46,54},{106,30}};
     assert(cb_card_at(cards,3,39)==0&&cb_card_at(cards,3,43)==-1&&cb_card_at(cards,3,46)==1);
+    assert(cb_first_card_after(NULL,0,0)==0&&cb_card_at(NULL,0,0)==-1);
+    for(int i=-10;i<=580;i++){
+        double x=i*.25;
+        size_t first=0;
+        while(first<3&&cards[first].left+cards[first].width<=x)first++;
+        assert(cb_first_card_after(cards,3,x)==first);
+        assert(cb_card_at(cards,3,x)==(first<3&&cards[first].left<=x?(long)first:-1));
+    }
     assert(cb_card_progress(12,10,20)==.2&&cb_card_progress(30,10,20)==1&&cb_card_progress(0,10,20)==0);
     puts("PASS: display mode defaults, wide minimum track, bounded carousel, continuous retarget and card hit testing");return 0;
 }

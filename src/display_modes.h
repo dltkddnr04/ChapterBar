@@ -56,19 +56,28 @@ typedef struct {
     double sampleTime,sampleX,speed,origin,released;
     bool running,interrupted;
 } CBCarouselPan;
+static inline double cb_pan_limit(double view){return fmin(64,view*.34);}
 static inline double cb_pan_drag(double view,double length,double start,double dx){
     if(length<=view||view<=0)return cb_carousel_offset(view,length,start);
     double bound=cb_carousel_offset(view,length,start),over=start-bound;
-    double limit=fmin(84,view*.36);
+    double limit=cb_pan_limit(view);
     // Invert resistance when a finger catches a spring in flight.
-    double raw=bound+over*limit/(.55*fmax(.001,limit-fabs(over)))+dx;
+    double raw=bound+over*limit/fmax(.001,limit-fabs(over))+dx;
     bound=cb_carousel_offset(view,length,raw);
     double pull=raw-bound;
-    return bound+.55*pull*limit/(limit+.55*fabs(pull));
+    // The slope is one at the boundary, then falls as the pull increases.
+    return bound+pull*limit/(limit+fabs(pull));
 }
 static inline void cb_pan_sample(CBCarouselPan *p,double x,double now){
     double dt=now-p->sampleTime,dx=x-p->sampleX;
-    if(dt<.001||fabs(dx)<.01)return;
+    if(!isfinite(dt)||!isfinite(dx)||dt<.001)return;
+    if(fabs(dx)<.01){
+        if(dt>=.09){p->speed=0;p->sampleTime=now;p->sampleX=x;}
+        return;
+    }
+    // A sub-point wobble on lift must not turn a fast flick around. Leave
+    // the sample in place so even a slow, deliberate reversal accumulates.
+    if(p->speed*dx<0&&fabs(dx)<1&&dt<.04)return;
     double v=cb_mode_clamp(dx/dt,-3600,3600);
     if(dt>.12||p->speed*v<0)p->speed=0;
     p->speed+=(v-p->speed)*(p->speed==0?1:-expm1(-dt/.028));
@@ -76,35 +85,88 @@ static inline void cb_pan_sample(CBCarouselPan *p,double x,double now){
 }
 static inline void cb_pan_release(CBCarouselPan *p,double view,double length,double x,double now){
     double age=fmax(0,now-p->sampleTime);
-    p->speed*=cb_mode_clamp((.09-age)/.06,0,1);
-    if(fabs(p->speed)<45)p->speed=0;
+    p->speed*=cb_label_ease((.09-age)/.06);
+    if(fabs(p->speed)<18)p->speed=0;
     p->released=now;p->origin=x;
     p->running=length>view&&view>0&&(p->speed!=0||x!=cb_carousel_offset(view,length,x));
+}
+static inline double cb_pan_stop(CBCarouselPan *p,double x){
+    p->running=false;p->origin=x;
+    return x;
+}
+// Critically damped return. Compress only the outward excursion, not
+// the impact velocity. This preserves the first derivative at contact.
+static inline double cb_pan_spring(CBCarouselPan *p,double view,double edge,double d,double v,double t){
+    const double omega=CB_PAN_SPRING_OMEGA;
+    double decay=exp(-omega*t),extra=v*t*decay;
+    if(v*d>=0){
+        double room=cb_pan_limit(view)-fabs(d);
+        extra=room>0?extra*room/hypot(room,extra):0;
+    }
+    double delta=d*(1+omega*t)*decay+extra;
+    if(t>.06&&fabs(delta)<.08&&fabs((v+omega*d)*decay)<1)return cb_pan_stop(p,edge);
+    return edge+delta;
 }
 static inline double cb_pan_value(CBCarouselPan *p,double view,double length,double now){
     double x=p->origin,v=p->speed,t=fmax(0,now-p->released);
     double edge=cb_carousel_offset(view,length,x);
-    if(!p->running||length<=view||view<=0){p->running=false;return edge;}
-    const double drag=4.6,omega=21;
-    if(x==edge){
-        edge=v>0?0:view-length;
-        double ratio=(edge-x)*drag/v;
-        double hit=ratio<1?-log1p(-ratio)/drag:INFINITY;
-        double stop=log(fabs(v)/3)/drag;
-        if(t<hit||stop<hit){
-            if(t>=stop){p->running=false;t=stop;}
-            return x-v*expm1(-drag*t)/drag;
-        }
-        t-=hit;x=edge;v*=1-ratio;
+    if(!p->running||length<=view||view<=0)return cb_pan_stop(p,edge);
+    if(x!=edge){
+        // A deliberate flick back into the strip can cross the spring's
+        // equilibrium. Carry its residual speed into free scrolling.
+        double d=x-edge,coefficient=v+CB_PAN_SPRING_OMEGA*d;
+        double crossing=d*coefficient<0?-d/coefficient:INFINITY;
+        if(t<crossing)return cb_pan_spring(p,view,edge,d,v,t);
+        v=coefficient*exp(-CB_PAN_SPRING_OMEGA*crossing);
+        t-=crossing;x=edge;
     }
-    // Critical damping returns to the edge once, without oscillating.
-    double d=x-edge;
-    if(d*v<0)v=copysign(fmin(fabs(v),omega*fabs(d)),v);
-    double cap=fmin(84,view*.36);
-    v=cb_mode_clamp(v,-omega*fmax(0,cap-fabs(d)),omega*fmax(0,cap-fabs(d)));
-    double delta=(d+(v+omega*d)*t)*exp(-omega*t);
-    if(t>.06&&fabs(delta)<.08){p->running=false;return edge;}
-    return edge+delta;
+    if(fabs(v)<1)return cb_pan_stop(p,x);
+    // v(t) = v0 (1 - t/T)^3. Both velocity and acceleration reach zero
+    // at a finite time. Short swipes settle sooner than long flings.
+    double duration=CB_PAN_MAX_DURATION*fabs(v)/(fabs(v)+60);
+    double distance=v*duration*.25;
+    edge=v>0?0:view-length;
+    double fraction=(edge-x)/distance;
+    if(fraction<1){
+        double u=sqrt(sqrt(1-fraction)),hit=duration*(1-u);
+        if(t>=hit)return cb_pan_spring(p,view,edge,0,v*u*u*u,t-hit);
+    }
+    if(t>=duration)return cb_pan_stop(p,x+distance);
+    double u=1-t/duration;
+    return x+distance*(1-u*u*u*u);
+}
+// A trackpad supplies its own inertial deltas. Take ownership only once
+// that stream hits an edge, and ignore its remaining outward momentum.
+typedef enum {CB_WHEEL_UNDECIDED,CB_WHEEL_X,CB_WHEEL_Y} CBWheelAxis;
+typedef struct {bool tracking,absorbed; double last; CBWheelAxis axis;} CBScrollWheel;
+static inline double cb_wheel_delta(CBScrollWheel *wheel,double x,double y,bool begin){
+    if(!isfinite(x)||!isfinite(y))return 0;
+    // Keep the chosen axis through momentum. Near a diagonal, picking the
+    // largest component on every event can alternate the sign of the delta.
+    if(begin)wheel->axis=CB_WHEEL_UNDECIDED;
+    if(wheel->axis==CB_WHEEL_UNDECIDED&&(x!=0||y!=0))
+        wheel->axis=fabs(x)>fabs(y)?CB_WHEEL_X:CB_WHEEL_Y;
+    return wheel->axis==CB_WHEEL_X?x:y;
+}
+static inline double cb_wheel_step(CBScrollWheel *wheel,CBCarouselPan *pan,double view,double length,
+                                   double x,double delta,double now,bool contact,bool momentum,bool reduced){
+    if(!isfinite(delta)||!isfinite(now)||(momentum&&wheel->absorbed))return x;
+    double dt=now-wheel->last;
+    wheel->tracking=contact;wheel->last=now;wheel->absorbed=false;
+    *pan=(CBCarouselPan){0};
+    if(reduced||view<=0||length<=view)return cb_carousel_offset(view,length,x+delta);
+    double next=cb_pan_drag(view,length,x,delta);
+    double edge=cb_carousel_offset(view,length,next);
+    if(!contact&&next!=edge){
+        // No second fling in the interior. At impact give only the spring
+        // the velocity of the incoming system momentum, in points/second.
+        if(momentum&&dt>0&&dt<.1&&(next-edge)*delta>0)
+            pan->speed=cb_mode_clamp(delta/fmax(1./240,dt),-3600,3600);
+        pan->sampleTime=now;
+        cb_pan_release(pan,view,length,next,now);
+        wheel->absorbed=true;
+    }
+    return next;
 }
 // The rendered offset determines only the binary target. Opacity is
 // integrated in time using the same global fade policy as other UI modes.
@@ -208,6 +270,15 @@ typedef struct {
     double x,origin,finger,view,length,returnAt;
     bool manual,tracking,reduced;
 } CBTitleScroll;
+static inline void cb_title_reduce_motion(CBTitleScroll *s,double now){
+    if(!s->manual||s->reduced)return;
+    s->reduced=true;
+    s->x=cb_carousel_offset(s->view,s->length,s->x);
+    if(s->pan.running){
+        s->pan=(CBCarouselPan){0};s->origin=s->x;
+        s->returnAt=now+CB_CAROUSEL_BROWSE_SECONDS;
+    }
+}
 static inline bool cb_title_begin(CBTitleScroll *s,double view,double length,double finger,double now,bool reduced){
     if(s->tracking||view<=0||length<=view+.5||finger<0||finger>=view||!isfinite(finger))return false;
     double x=s->x;
@@ -304,9 +375,20 @@ static inline double cb_carousel_fill_step(CBCarouselFill *f,double target,long 
 static inline bool cb_carousel_fill_active(CBCarouselFill f,double now){
     return f.valid&&cb_motion_active(f.correction,now);
 }
+// Cards are ordered and non-overlapping. Skip the invisible prefix for
+// drawing and use the same half-open edges when hit testing between cards.
+static inline size_t cb_first_card_after(const CBCardGeometry *cards,size_t n,double position){
+    size_t lo=0,hi=n;
+    while(lo<hi){
+        size_t mid=lo+(hi-lo)/2;
+        if(cards[mid].left+cards[mid].width<=position)lo=mid+1;
+        else hi=mid;
+    }
+    return lo;
+}
 static inline long cb_card_at(const CBCardGeometry *cards,size_t n,double position){
-    for(size_t i=0;i<n;i++)if(position>=cards[i].left&&position<cards[i].left+cards[i].width)return (long)i;
-    return -1;
+    size_t i=cb_first_card_after(cards,n,position);
+    return i<n&&position>=cards[i].left?(long)i:-1;
 }
 // A held card maps the entire viewport to its chapter interval, independently
 // of the animated rectangle. Keep the endpoints stable during the gesture.

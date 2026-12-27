@@ -47,6 +47,10 @@ struct ClockWave {
         var digits: String { remaining ? String(text.dropFirst()) : text }
         var signDelay: Double? = nil
 
+        // Positive is down on screen. Match the outgoing glyph of Apple's
+        // numericText, including carries and changes of the time display.
+        var screenTravel: Double { remaining ? -ClockWave.height : ClockWave.height }
+
         func next(_ value: String, seconds: Int, remaining: Bool, animate: Bool) -> Frame {
             // Interrupt a running transition once. Subsequent scrub samples
             // update the existing cells instead of rebuilding the SwiftUI tree.

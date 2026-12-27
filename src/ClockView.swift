@@ -11,25 +11,26 @@ final class ClockModel: ObservableObject {
 @available(macOS 14.0, *)
 private struct VerticalShift: AnimatableModifier {
     @Environment(\.displayScale) private var scale
+    let model: ClockModel
     var animatableData: Double
 
-    init(_ distance: Double) { animatableData = distance }
-
     func body(content: Content) -> some View {
-        content.offset(y: ClockWave.offset(animatableData, scale: scale))
+        // SwiftUI retains the removal transition of the *old* cell. Look up
+        // the destination here so both cells travel in the same direction.
+        let distance = animatableData * model.frame.screenTravel
+        content.offset(y: ClockWave.offset(distance, scale: scale))
     }
 }
 
 @available(macOS 14.0, *)
 private struct DigitCell: View {
     let character: Character
-    let remaining: Bool
+    let model: ClockModel
     let delay: Double?
     let width: CGFloat
     var native = false
 
     var body: some View {
-        let travel = remaining ? -ClockWave.height : ClockWave.height
         Color.clear
             .frame(width: width, height: ClockWave.height)
             .overlay {
@@ -37,15 +38,17 @@ private struct DigitCell: View {
                     // Keep the same Text identity and geometry at rest and in motion.
                     Text(verbatim: String(character))
                         .fixedSize()
-                        .contentTransition(.numericText(countsDown: remaining))
+                        .contentTransition(.numericText(countsDown: model.frame.remaining))
                 } else {
-                    // The sign is not a number. Slide it in its own reserved cell.
+                    // The sign and custom digits share the same screen motion.
                     Text(verbatim: String(character))
                         .fixedSize()
                         .id(character)
                         .transition(.asymmetric(
-                            insertion: .modifier(active: VerticalShift(travel), identity: VerticalShift(0)),
-                            removal: .modifier(active: VerticalShift(-travel), identity: VerticalShift(0))
+                            insertion: .modifier(active: VerticalShift(model: model, animatableData: -1),
+                                                 identity: VerticalShift(model: model, animatableData: 0)),
+                            removal: .modifier(active: VerticalShift(model: model, animatableData: 1),
+                                               identity: VerticalShift(model: model, animatableData: 0))
                         ))
                 }
             }
@@ -67,12 +70,12 @@ struct ClockDigits: View {
         let snapshot = model.frame
         let characters = Array(snapshot.digits)
         HStack(spacing: 0) {
-            DigitCell(character: snapshot.remaining ? "−" : " ", remaining: snapshot.remaining,
+            DigitCell(character: snapshot.remaining ? "−" : " ", model: model,
                       delay: snapshot.signDelay, width: ClockWave.signWidth)
             ForEach(characters.indices, id: \.self) { index in
                 let character = characters[index]
                 if character.isNumber {
-                    DigitCell(character: character, remaining: snapshot.remaining,
+                    DigitCell(character: character, model: model,
                               delay: snapshot.delays[index], width: ClockWave.digitWidth, native: native)
                 } else {
                     Text(verbatim: String(character))
@@ -201,7 +204,8 @@ struct ClockDigits: View {
             current.removeAllAnimations()
             old.bounds = cell.bounds
             current.bounds = cell.bounds
-            let travel = state.remaining ? -ClockWave.height : ClockWave.height
+            // The bitmap host is an unflipped NSView. Its layer's +Y is up.
+            let travel = -state.screenTravel
             old.position = CGPoint(x: 0, y: travel)
             current.position = .zero
             let delay = i == 0 ? state.signDelay : state.delays[i - 1]

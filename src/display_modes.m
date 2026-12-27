@@ -38,15 +38,15 @@ static NSString *CBCardTitle(NSArray *chapters,NSUInteger i,BOOL fallback){
     NSString *t=chapters[i][@"title"];if(t.length)return t;
     return fallback?(chapters.count==1?NSLocalizedString(@"Video", nil):[NSString stringWithFormat:NSLocalizedString(@"Chapter %lu", nil),(unsigned long)i+1]):@"";
 }
-static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL center,BOOL fade,CGFloat natural,double offset){
+static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL center,NSSize size,double offset){
     if(!title.length||NSWidth(r)<=0||NSHeight(r)<=0)return;
-    NSSize size=[title sizeWithAttributes:attr];
+    double natural=ceil(size.width);
     // Draw the original string at its original font size. The clip and
     // destination-in gradient hide overflow without an ellipsis.
     BOOL overflow=natural>NSWidth(r)+.5;
     [NSGraphicsContext saveGraphicsState];NSRectClip(r);
     CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
-    BOOL mask=fade&&overflow&&ctx;
+    BOOL mask=overflow&&ctx;
     if(mask)CGContextBeginTransparencyLayer(ctx,NULL);
     double left=NSMinX(r)+(center&&!overflow?fmax(0,(NSWidth(r)-size.width)*.5):0)-(overflow?offset:0);
     [title drawAtPoint:NSMakePoint(left,NSMidY(r)-size.height*.5) withAttributes:attr];
@@ -66,6 +66,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     [NSGraphicsContext restoreGraphicsState];
 }
 @implementation Timeline (DisplayModes)
+- (BOOL)reduceScrollMotion {return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;}
 - (void)resetModeLayout {
     [self cancelCarouselInput];
     self.wideMotion=(CBModeMotion){0};self.carouselMotion=(CBModeMotion){0};
@@ -81,7 +82,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;
     self.modeClockTotal=nil;self.modeClockWidth=0;self.modeClockDuration=0;
     self.modeNextFrameTime=0;
-    [self.modeTitleWidths removeAllObjects];[self.modeMarquees removeAllObjects];[self.modeMarqueeVisible removeAllObjects];self.modeMarqueeAnimating=NO;
+    [self.modeTitleSizes removeAllObjects];[self.modeMarquees removeAllObjects];[self.modeMarqueeVisible removeAllObjects];self.modeMarqueeAnimating=NO;
 }
 - (double)marqueeOffsetFor:(NSArray *)key natural:(double)natural width:(double)width now:(double)now {
     if(width<=0||natural-width<=.5){[self.modeMarquees removeObjectForKey:key];return 0;}
@@ -94,13 +95,16 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.modeMarquees[key]=[NSValue valueWithBytes:&m objCType:@encode(CBMarquee)];
     return offset;
 }
-- (CGFloat)modeTitleWidth:(NSString *)text {
-    if(!text.length)return 0;
-    if(!self.modeTitleWidths){self.modeTitleWidths=[NSCache new];self.modeTitleWidths.countLimit=512;}
-    NSNumber *cached=[self.modeTitleWidths objectForKey:text];if(cached)return cached.doubleValue;
-    double w=ceil([text sizeWithAttributes:CBModeText(NSColor.whiteColor)].width);
-    [self.modeTitleWidths setObject:@(w) forKey:text];return w;
+- (NSSize)modeTitleSize:(NSString *)text {
+    if(!text.length)return NSZeroSize;
+    if(!self.modeTitleSizes){self.modeTitleSizes=[NSCache new];self.modeTitleSizes.countLimit=512;}
+    NSValue *cached=[self.modeTitleSizes objectForKey:text];if(cached)return cached.sizeValue;
+    // Both color passes use the same font. Keep fractional metrics for
+    // centering and only round up when allocating space in the strip.
+    NSSize size=[text sizeWithAttributes:CBModeText(NSColor.whiteColor)];
+    [self.modeTitleSizes setObject:[NSValue valueWithSize:size] forKey:text];return size;
 }
+- (CGFloat)modeTitleWidth:(NSString *)text {return ceil([self modeTitleSize:text].width);}
 - (NSString *)wideTitleAt:(double)t {
     NSArray *cs=CBModeChapters(self.state);NSUInteger i=CBActive(cs,t);
     NSString *title=CBCardTitle(cs,i,NO);
@@ -142,7 +146,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
             return;
         }
         double desired=cb_wide_title_target(w,clock,[self modeTitleWidth:self.wideShownTitleKey.lastObject]);
-        CBModeMotion m=self.wideMotion;cb_motion_target(&m,desired,now,CB_WIDE_RESIZE_SECONDS,false);self.wideMotion=m;
+        CBModeMotion m=self.wideMotion;cb_motion_target(&m,desired,now,CB_WIDE_RESIZE_SECONDS,self.reduceScrollMotion);self.wideMotion=m;
         CBWideLayout layout=cb_wide_layout(w,clock,cb_motion_value(m,now));self.wideRenderedLayout=layout;
         // Interpolate both edges, then rebuild segments at the live width.
         double f=self.resizingTrack?self.wideFraction:1;
@@ -155,6 +159,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     NSArray *cs=CBModeChapters(self.state);
     BOOL rebuilt=!self.carouselGeometry||![self.carouselChapters isEqualToArray:cs]||fabs(self.carouselCachedWidth-viewport)>.001;
     if(rebuilt){
+        self.carouselWheel=(CBScrollWheel){0};
         if(self.carouselPan.running){
             self.carouselPan=(CBCarouselPan){0};
             self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;
@@ -183,6 +188,20 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselFill=fill;
     CBModeMotion m=self.carouselMotion;
     CBCarouselPan pan=self.carouselPan;
+    BOOL reduced=self.reduceScrollMotion;
+    // A cancelled trackpad gesture may not send a final phase when the
+    // sender goes away. Don't leave the strip parked beyond the boundary.
+    if(self.carouselWheel.tracking&&now>=self.carouselBrowseUntil){
+        self.carouselWheel=(CBScrollWheel){0};
+        pan=(CBCarouselPan){0};
+        cb_pan_release(&pan,viewport,self.carouselLength,self.carouselOffset,now);
+        self.carouselPan=pan;
+    }
+    if(reduced&&pan.running){
+        pan=(CBCarouselPan){0};self.carouselPan=pan;
+        cb_motion_target(&m,cb_carousel_offset(viewport,self.carouselLength,self.carouselOffset),now,0,true);
+        self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;
+    }
     if(pan.running){
         double offset=cb_pan_value(&pan,viewport,self.carouselLength,now);
         self.carouselPan=pan;
@@ -192,12 +211,13 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,0,true);
     }else if(!self.carouselTracking&&self.carouselExpandedIndex<0){
         if(now>=self.carouselBrowseUntil){
-            self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,CB_CAROUSEL_SLIDE_SECONDS,rebuilt);
+            self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,CB_CAROUSEL_SLIDE_SECONDS,rebuilt||reduced);
         }
     }
     self.carouselMotion=m;
     double position=cb_motion_value(m,now);
-    self.carouselOffset=(pan.running||self.carouselTracking)?position:cb_carousel_offset(viewport,self.carouselLength,position);
+    BOOL elastic=!reduced&&(pan.running||self.carouselTracking||self.carouselWheel.tracking);
+    self.carouselOffset=elastic?position:cb_carousel_offset(viewport,self.carouselLength,position);
     CBCarouselEdgeState edges=self.carouselEdgeState;
     self.carouselEdges=cb_carousel_edges(&edges,viewport,self.carouselLength,self.carouselOffset,now);
     self.carouselEdgeState=edges;
@@ -208,14 +228,15 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
 - (BOOL)carouselContactMatches {
     return [self.carouselVideoID isEqual:self.state[@"id"]]&&[self.carouselDocumentToken isEqual:self.state[@"documentToken"]];
 }
-- (BOOL)beginCarouselAt:(CGFloat)x {
+- (BOOL)beginCarouselAt:(CGFloat)x time:(double)timestamp {
     double now=CACurrentMediaTime();
     if(self.carouselTracking||self.carouselScrubbing)return NO;
     if(self.carouselExpandedIndex>=0&&cb_motion_active(self.carouselExpandMotion,now))return NO;
     if(NSIsEmptyRect(self.carouselViewport)||self.carouselExpandedIndex>=0)[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
     if(!isfinite(x)||x<NSMinX(self.carouselViewport)||x>=NSMaxX(self.carouselViewport)||NSIsEmptyRect(self.carouselViewport)||!self.carouselGeometry.length||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue])return NO;
-    [self expireTouchLearning];self.inputBeganAt=now;
-    self.carouselPan=(CBCarouselPan){.sampleTime=now,.sampleX=self.carouselOffset,.interrupted=self.carouselPan.running};
+    [self expireTouchLearning];self.inputBeganAt=timestamp;
+    self.carouselWheel=(CBScrollWheel){.absorbed=true};
+    self.carouselPan=(CBCarouselPan){.sampleTime=timestamp,.sampleX=self.carouselOffset,.interrupted=self.carouselPan.running};
     self.moved=NO;self.carouselTracking=YES;self.carouselMoved=NO;self.carouselOriginX=x;self.carouselOriginOffset=self.carouselOffset;
     self.carouselVideoID=self.state[@"id"];self.carouselDocumentToken=self.state[@"documentToken"];
     self.carouselPressedIndex=cb_card_at(self.carouselGeometry.bytes,self.carouselChapters.count,x-self.carouselOffset);
@@ -225,10 +246,12 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(self.carouselPressedIndex>=0&&!self.carouselPan.interrupted){
         TBTouchModel model=self.touchModel;
         double threshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;
-        self.carouselHoldDeadline=now+threshold;
+        self.carouselHoldDeadline=timestamp+threshold;
         if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input carousel hold armed index=%ld threshold=%.1fms",(long)self.carouselPressedIndex,threshold*1000);
         __weak Timeline *weakSelf=self;
-        NSTimer *timer=[NSTimer timerWithTimeInterval:threshold repeats:NO block:^(NSTimer *timer){
+        // Give queued movement a chance to arrive if dispatch was delayed.
+        double wait=fmax(CB_ANIMATION_FRAME_INTERVAL,self.carouselHoldDeadline-now);
+        NSTimer *timer=[NSTimer timerWithTimeInterval:wait repeats:NO block:^(NSTimer *timer){
             Timeline *view=weakSelf;if(!view||view.carouselHoldTimer!=timer)return;
             [view activateCarouselHoldAt:CACurrentMediaTime()];
         }];
@@ -239,7 +262,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
 }
 - (void)activateCarouselHoldAt:(double)now {
     if(!self.carouselTracking||self.carouselMoved||self.carouselScrubbing||self.carouselHoldDeadline<=0||now+1e-6<self.carouselHoldDeadline)return;
-    [self stopCarouselHoldTimer];self.carouselHoldDeadline=0;
+    [self stopCarouselHoldTimer];
     NSInteger index=self.carouselPressedIndex;
     if(index<0||index>=(NSInteger)self.carouselChapters.count||![self carouselContactMatches]||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue])return;
     double d=[self.state[@"duration"] doubleValue];
@@ -251,12 +274,25 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.scrubGesture=nil;self.dragVideoID=self.carouselVideoID;
     self.dragging=YES;self.moved=YES;
     self.dragTime=cb_chapter_seek(self.carouselOriginX,NSWidth(self.carouselViewport),a,b,index+1<(NSInteger)self.carouselChapters.count);
-    CBModeMotion expansion={0};cb_motion_target(&expansion,0,now,0,true);cb_motion_target(&expansion,1,now,CB_CAROUSEL_EXPAND_SECONDS,false);self.carouselExpandMotion=expansion;
+    CBModeMotion expansion={0};cb_motion_target(&expansion,0,now,0,true);cb_motion_target(&expansion,1,now,CB_CAROUSEL_EXPAND_SECONDS,self.reduceScrollMotion);self.carouselExpandMotion=expansion;
     self.needsDisplay=YES;[self updateTimeFadeTimer:YES];[self sendScrubPreview];
 }
-- (void)moveCarouselTo:(CGFloat)x {
+- (void)cancelPrematureCarouselHold {
+    NSString *gesture=self.scrubGesture;
+    self.scrubGesture=nil;self.dragVideoID=nil;self.dragging=NO;self.moved=NO;
+    self.carouselScrubbing=NO;self.carouselExpandedIndex=-1;self.carouselExpandMotion=(CBModeMotion){0};
+    self.carouselHoldDeadline=0;self.needsDisplay=YES;
+    if(gesture&&self.command)self.command(@"scrubCancel",0,gesture);
+}
+- (void)moveCarouselTo:(CGFloat)x time:(double)now {
     if(!self.carouselTracking||!isfinite(x))return;
-    double now=CACurrentMediaTime();
+    // A swipe that happened before the deadline can be delivered after
+    // the timer fired. A queued stationary sample mustn't move the preview.
+    if(self.carouselScrubbing&&now<self.carouselHoldDeadline){
+        if(fabs(x-self.carouselOriginX)<5)return;
+        [self cancelPrematureCarouselHold];
+        if(!self.carouselTracking)return;
+    }
     if(!self.carouselMoved&&!self.carouselScrubbing)[self activateCarouselHoldAt:now];
     if(self.carouselScrubbing){
         if(fabs(x-self.carouselOriginX)>=5)self.carouselMoved=YES;
@@ -269,7 +305,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     double v=NSWidth(self.carouselViewport);
     if(self.carouselLength<=v)return;
     double dx=x-self.carouselOriginX;
-    self.carouselOffset=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion?
+    self.carouselOffset=self.reduceScrollMotion?
         cb_carousel_offset(v,self.carouselLength,self.carouselOriginOffset+dx):
         cb_pan_drag(v,self.carouselLength,self.carouselOriginOffset,dx);
     CBCarouselPan pan=self.carouselPan;
@@ -277,34 +313,38 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     CBModeMotion m=self.carouselMotion;cb_motion_target(&m,self.carouselOffset,now,0,true);self.carouselMotion=m;
     self.needsDisplay=YES;
 }
-- (void)endCarouselAt:(CGFloat)x {
+- (void)endCarouselAt:(CGFloat)x time:(double)now {
     if(!self.carouselTracking)return;
     if(!isfinite(x)){[self cancelInput];return;}
-    [self moveCarouselTo:x];
+    if(self.carouselScrubbing&&now<self.carouselHoldDeadline)[self cancelPrematureCarouselHold];
+    [self moveCarouselTo:x time:now];
     if(!self.carouselTracking)return; // preview can synchronously invalidate the target
+    // Classify and estimate velocity in event time. Start visible motion
+    // at delivery, so a busy main thread can't skip the entire coast.
+    double displayedAt=fmax(now,CACurrentMediaTime());
     [self stopCarouselHoldTimer];self.carouselHoldDeadline=0;
     BOOL moved=self.carouselMoved||self.carouselPan.interrupted,precise=self.carouselScrubbing;
     BOOL same=[self carouselContactMatches]&&![self.state[@"scrubbing"] boolValue]&&![self.state[@"scrubSettling"] boolValue];
     NSInteger pressed=self.carouselPressedIndex;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselPressedIndex=-1;
     self.carouselVideoID=nil;self.carouselDocumentToken=nil;
-    double now=CACurrentMediaTime();
     // Learn from real stationary contact durations, not the classifier's
     // tap/hold decision. Do not train on scrolling or scrub movement.
     if(self.touchIdentity&&same&&pressed>=0&&!moved){BOOL prior=self.moved;self.moved=NO;[self observeTouch:now-self.inputBeganAt];self.moved=prior;}
     if(precise){
         double target=self.dragTime;NSString *gesture=self.scrubGesture?:NSUUID.UUID.UUIDString;
         self.carouselScrubbing=NO;self.dragging=NO;self.moved=NO;self.scrubGesture=nil;self.dragVideoID=nil;
-        CBModeMotion expansion=self.carouselExpandMotion;cb_motion_target(&expansion,0,now,CB_CAROUSEL_EXPAND_SECONDS,false);self.carouselExpandMotion=expansion;
+        CBModeMotion expansion=self.carouselExpandMotion;cb_motion_target(&expansion,0,displayedAt,CB_CAROUSEL_EXPAND_SECONDS,self.reduceScrollMotion);self.carouselExpandMotion=expansion;
         self.carouselBrowseUntil=0;
         if(self.command&&same)self.command(@"scrubEnd",target,gesture);
         else if(self.command)self.command(@"scrubCancel",0,gesture);
     }else if(moved&&same&&self.carouselLength>NSWidth(self.carouselViewport)){
         CBCarouselPan pan=self.carouselPan;
-        if(!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+        if(!self.reduceScrollMotion)
             cb_pan_release(&pan,NSWidth(self.carouselViewport),self.carouselLength,self.carouselOffset,now);
+        if(pan.running)pan.released=displayedAt;
         self.carouselPan=pan;
-        self.carouselBrowseUntil=pan.running?0:now+CB_CAROUSEL_BROWSE_SECONDS;
+        self.carouselBrowseUntil=pan.running?0:displayedAt+CB_CAROUSEL_BROWSE_SECONDS;
     }
     else {
         self.carouselBrowseUntil=0;
@@ -316,30 +356,38 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
 }
 - (void)cancelCarouselInput {
     self.carouselPan=(CBCarouselPan){0};
+    self.carouselWheel=(CBScrollWheel){0};
     [self stopCarouselHoldTimer];self.carouselHoldDeadline=0;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;self.carouselBrowseUntil=0;
     self.carouselScrubbing=NO;self.carouselPressedIndex=-1;self.carouselExpandedIndex=-1;self.carouselExpandMotion=(CBModeMotion){0};
 }
-- (BOOL)beginTitleAt:(CGFloat)x {
+- (BOOL)beginTitleAt:(CGFloat)x time:(double)now {
     CBWideLayout l=self.wideRenderedLayout;
     CBTitleScroll s=self.titleScroll;
     double length=[self modeTitleWidth:self.wideShownTitleKey.lastObject];
-    if(!cb_title_begin(&s,l.titleWidth,length,x-l.titleX,CACurrentMediaTime(),
-                       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion))return NO;
+    if(!cb_title_begin(&s,l.titleWidth,length,x-l.titleX,now,
+                       self.reduceScrollMotion))return NO;
     self.titleScroll=s;
     self.needsDisplay=YES;
     return YES;
 }
-- (void)moveTitleTo:(CGFloat)x release:(BOOL)release {
+- (void)moveTitleTo:(CGFloat)x release:(BOOL)release time:(double)now {
     CBTitleScroll s=self.titleScroll;
-    double now=CACurrentMediaTime();
+    if(self.reduceScrollMotion)cb_title_reduce_motion(&s,now);
     cb_title_move(&s,x-self.wideRenderedLayout.titleX,now);
-    if(release)cb_title_end(&s,now);
+    if(release){
+        cb_title_end(&s,now);
+        double displayedAt=fmax(now,CACurrentMediaTime());
+        if(s.pan.running)s.pan.released=displayedAt;
+        else s.returnAt=displayedAt+CB_CAROUSEL_BROWSE_SECONDS;
+    }
     self.titleScroll=s;
     self.needsDisplay=YES;
 }
 - (double)wideOffsetForWidth:(double)width natural:(double)natural now:(double)now {
     CBTitleScroll s=self.titleScroll;
+    BOOL reduced=self.reduceScrollMotion;
+    if(reduced)cb_title_reduce_motion(&s,now);
     if(s.manual&&fabs(width-s.view)>.001){
         // Keep the visible text position if the title column is still resizing.
         if(natural<=width+.5||width<=0)s=(CBTitleScroll){0};
@@ -352,7 +400,9 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
         }
     }
     cb_title_step(&s,now);
-    if(!s.manual){
+    if(!s.manual&&reduced){
+        s=(CBTitleScroll){0};
+    }else if(!s.manual){
         s.x=-cb_marquee_step(&s.saved,natural,width,now);
         if(s.saved.valid){
             if(s.saved.holdUntil>now)self.modeWakeAt=s.saved.holdUntil;
@@ -368,12 +418,13 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
 - (void)drawWideAt:(double)time duration:(double)d now:(double)now {
     CBWideLayout l=self.wideRenderedLayout;
     NSString *title=self.wideShownTitleKey.lastObject;
-    double natural=[self modeTitleWidth:title];
+    NSSize size=[self modeTitleSize:title];
+    double natural=ceil(size.width);
     double offset=[self wideOffsetForWidth:l.titleWidth natural:natural now:now];
     double labelAlpha=self.modeLabelAlpha;
     if(self.wideTitleFade.alpha>0&&labelAlpha>0){
         NSColor *color=[NSColor.whiteColor colorWithAlphaComponent:self.wideTitleFade.alpha*labelAlpha];
-        CBModeDrawText(title,CBModeRect(l.titleX,0,l.titleWidth,NSHeight(self.bounds)),CBModeText(color),NO,YES,natural,offset);
+        CBModeDrawText(title,CBModeRect(l.titleX,0,l.titleWidth,NSHeight(self.bounds)),CBModeText(color),NO,size,offset);
     }
     NSRect track=self.modeTrackRect;
     if(NSWidth(track)<8)return;
@@ -448,28 +499,34 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
 - (void)drawCarouselAt:(double)time duration:(double)d now:(double)now {
     NSRect viewport=self.carouselViewport;
     if(NSIsEmptyRect(viewport)||!self.carouselGeometry.length)return;
+    BOOL reduced=self.reduceScrollMotion;
     const CBCardGeometry *cards=self.carouselGeometry.bytes;NSArray *cs=self.carouselChapters;
     [NSGraphicsContext saveGraphicsState];NSRectClip(viewport);
     double expansion=self.carouselExpandedIndex>=0?cb_motion_value(self.carouselExpandMotion,now):0;
     double h=fmin(24,NSHeight(viewport)),y=(NSHeight(viewport)-h)*.5;
     NSDictionary *light=CBModeText(NSColor.whiteColor),*dark=CBModeText([NSColor colorWithWhite:.08 alpha:1]);
-    for(NSUInteger i=0;i<cs.count;i++){
+    NSUInteger first=cb_first_card_after(cards,cs.count,NSMinX(viewport)-self.carouselOffset);
+    for(NSUInteger i=first;i<cs.count;i++){
         double x=cards[i].left+self.carouselOffset,w=cards[i].width;
+        if(x>=NSMaxX(viewport))break;
         if((NSInteger)i==self.carouselExpandedIndex&&expansion>0)continue;
-        if(w<=0||x+w<=NSMinX(viewport)||x>=NSMaxX(viewport))continue;
+        if(w<=0)continue;
         [NSGraphicsContext saveGraphicsState];CGContextSetAlpha(NSGraphicsContext.currentContext.CGContext,1-expansion);
         NSRect r=CBModeRect(x,y,w,h);
         NSBezierPath *shape=[NSBezierPath bezierPathWithRoundedRect:r xRadius:5 yRadius:5];
         [[NSColor colorWithWhite:.22 alpha:1] setFill];[shape fill];
         NSString *title=CBCardTitle(cs,i,YES);
-        NSRect label=NSInsetRect(r,fmin(8,w*.25),0);double natural=[self modeTitleWidth:title];
-        double offset=[self marqueeOffsetFor:@[@(i),title] natural:natural width:NSWidth(label) now:now];
-        CBModeDrawText(title,label,light,YES,YES,natural,offset);
+        NSRect label=NSInsetRect(r,fmin(8,w*.25),0);
+        NSSize size=[self modeTitleSize:title];
+        double natural=ceil(size.width);
+        double offset=reduced?0:[self marqueeOffsetFor:@[@(i),title] natural:natural width:NSWidth(label) now:now];
         double progress=cb_carousel_fill_progress(cards[i],self.carouselFillEdge);
+        // An opaque, completed card completely covers the light text.
+        if(progress<1||expansion>0)CBModeDrawText(title,label,light,YES,size,offset);
         if(progress>0){
             [NSGraphicsContext saveGraphicsState];[shape addClip];NSRectClip(CBModeRect(x,y,w*progress,h));
             [[NSColor colorWithWhite:.94 alpha:1] setFill];NSRectFill(r);
-            CBModeDrawText(title,label,dark,YES,YES,natural,offset);
+            CBModeDrawText(title,label,dark,YES,size,offset);
             [NSGraphicsContext restoreGraphicsState];
         }
         [NSGraphicsContext restoreGraphicsState];
@@ -487,12 +544,13 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
         NSBezierPath *shape=[NSBezierPath bezierPathWithRoundedRect:r xRadius:5 yRadius:5];
         [[NSColor colorWithWhite:.22 alpha:1] setFill];[shape fill];
         NSString *title=CBCardTitle(cs,i,YES);NSRect label=NSInsetRect(r,fmin(8,w*.25),0);
-        double natural=[self modeTitleWidth:title],progress=cb_card_progress(time,self.carouselScrubStart,self.carouselScrubEnd);
-        double offset=[self marqueeOffsetFor:@[@(i),title] natural:natural width:NSWidth(label) now:now];
-        CBModeDrawText(title,label,light,YES,YES,natural,offset);
+        NSSize size=[self modeTitleSize:title];
+        double natural=ceil(size.width),progress=cb_card_progress(time,self.carouselScrubStart,self.carouselScrubEnd);
+        double offset=reduced?0:[self marqueeOffsetFor:@[@(i),title] natural:natural width:NSWidth(label) now:now];
+        if(progress<1)CBModeDrawText(title,label,light,YES,size,offset);
         if(progress>0){
             [NSGraphicsContext saveGraphicsState];[shape addClip];NSRectClip(CBModeRect(x,y,w*progress,h));
-            [[NSColor colorWithWhite:.94 alpha:1] setFill];NSRectFill(r);CBModeDrawText(title,label,dark,YES,YES,natural,offset);
+            [[NSColor colorWithWhite:.94 alpha:1] setFill];NSRectFill(r);CBModeDrawText(title,label,dark,YES,size,offset);
             [NSGraphicsContext restoreGraphicsState];
         }
         [NSGraphicsContext saveGraphicsState];[shape addClip];

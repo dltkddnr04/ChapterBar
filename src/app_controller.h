@@ -4,6 +4,7 @@
 #import "timeline.h"
 #import "setup_wizard.h"
 #import "request_state.h"
+@class CBStatusMenu;
 @interface Delegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property(strong) Timeline *timeline;
 @property(strong) NSTouchBar *bar;
@@ -14,7 +15,7 @@
 @property NSUInteger commandEpoch, presentationEpoch;
 @property(strong) NSCustomTouchBarItem *tray;
 @property(strong) NSStatusItem *status;
-@property(strong) NSMenu *displayModeMenu,*clockMenu;
+@property(strong) CBStatusMenu *displayModeMenu,*clockMenu;
 @property(strong) NSMenuItem *clockLockItem;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
 @property BOOL updating,autoUpdateEnabled,updateMenuTracking,autoUpdateDrainingPoll;

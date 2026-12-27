@@ -42,6 +42,8 @@ if [[ $(uname -s) == Darwin ]]; then
   "$tmp/payload"
   xcrun clang -fobjc-arc -framework Cocoa tests/time-format-layout.test.m -o "$tmp/time-format-layout"
   "$tmp/time-format-layout"
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa tests/status-menu.test.m src/status_menu.m -o "$tmp/status-menu"
+  "$tmp/status-menu"
   xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m src/timeline_input.m src/display_modes.m -o "$tmp/platform"
   "$tmp/platform"
   # Exercise runtime Objective-C selector lookup with the real Swift view linked.

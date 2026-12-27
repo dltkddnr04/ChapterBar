@@ -14,8 +14,11 @@ import QuartzCore
         precondition(remaining.delays == [4:0,3:0.04,1:0.08] && remaining.signDelay == 0.08)
         let back = remaining.next("12:59", seconds: 780, remaining: false, animate: true)
         precondition(back.delays == remaining.delays && back.signDelay == 0.08)
+        precondition(next.screenTravel == ClockWave.height && back.screenTravel == next.screenTravel)
+        precondition(remaining.screenTravel == -next.screenTravel)
         let midpoint = base.next("−12:59", seconds: 779, remaining: true, animate: true)
         precondition(midpoint.delays.isEmpty && midpoint.signDelay == 0)
+        precondition(midpoint.screenTravel == remaining.screenTravel)
         let direct = base.next("−10:00", seconds: 779, remaining: true, animate: false)
         precondition(direct.signDelay == nil && direct.delays.isEmpty)
         let stop = remaining.next("−10:00", seconds: 780, remaining: true, animate: false)
@@ -124,8 +127,10 @@ import QuartzCore
                 var prior = base
                 strip.display(prior, size: size, scale: scale, animate: false)
                 let toggled = next.next("−10:00", seconds: 780, remaining: true, animate: true)
-                let restored = toggled.next("12:59", seconds: 779, remaining: false, animate: true)
-                var cases = [next, toggled, restored]
+                let countdown = toggled.next("−09:59", seconds: 781, remaining: true, animate: true)
+                let restored = countdown.next("12:59", seconds: 779, remaining: false, animate: true)
+                let signOut = midpoint.next("12:59", seconds: 779, remaining: false, animate: true)
+                var cases = [next, toggled, countdown, restored, midpoint, signOut]
                 var tick = restored
                 for n in 780...790 {
                     tick = tick.next(String(format: "13:%02d", n-780), seconds: n, remaining: false, animate: true)
@@ -151,7 +156,12 @@ import QuartzCore
                                     let p = sample.doubleValue * scale
                                     precondition(p == p.rounded())
                                 }
-                                precondition(samples.first!.doubleValue != item.position.y)
+                                // Core Animation's unflipped +Y is screen up.
+                                let travel = -target.screenTravel
+                                precondition(item.position.y - samples.first!.doubleValue == travel)
+                                for (a, b) in zip(samples, samples.dropFirst()) {
+                                    precondition((b.doubleValue - a.doubleValue) * travel >= 0)
+                                }
                                 precondition(samples.suffix(2).allSatisfy { $0.doubleValue == item.position.y })
                             }
                         }

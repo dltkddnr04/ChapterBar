@@ -23,8 +23,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>113</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>114</string>
+<key>CFBundleShortVersionString</key><string>0.4.1</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>ChapterBar needs to control Safari to display and control YouTube playback on the Touch Bar.</string>
 </dict></plist>
@@ -37,7 +37,7 @@ test -s "$app/Contents/Resources/ChapterBar.icns"
 for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do
   # Compile each Objective-C unit with ARC. Let the Swift driver link its runtime.
   objects=()
-  for source in src/main.m src/setup_wizard.m src/safari_transport.m src/timeline.m src/timeline_input.m src/display_modes.m src/platform.m src/update_task.m src/app_update.m src/session_controller.m; do
+  for source in src/main.m src/status_menu.m src/setup_wizard.m src/safari_transport.m src/timeline.m src/timeline_input.m src/display_modes.m src/platform.m src/update_task.m src/app_update.m src/session_controller.m; do
     object="$tmp/$target-${source##*/}.o"
     xcrun clang -target "$target" -fobjc-arc -fblocks -c "$source" -o "$object"
     objects+=("$object")

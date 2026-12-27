@@ -44,7 +44,8 @@
     double w=NSWidth(self.bounds);
     return isfinite(x)&&x>=fmax(0,w-self.modeClockWidth)&&x<w;
 }
-- (void)beginX:(CGFloat)x {
+- (void)beginX:(CGFloat)x {[self beginX:x at:CACurrentMediaTime()];}
+- (void)beginX:(CGFloat)x at:(double)timestamp {
     if(self.modeTransitionTimer||self.titleScroll.tracking)return;
     if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input began mode=%ld x=%.1f width=%.1f browser=%d settling=%d",(long)self.displayMode,x,self.bounds.size.width,[self.state[@"scrubbing"] boolValue],[self.state[@"scrubSettling"] boolValue]);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
@@ -59,18 +60,18 @@
             return;
         }
     }
-    if(self.displayMode==CB_MODE_CAROUSEL){[self beginCarouselAt:x];return;}
+    if(self.displayMode==CB_MODE_CAROUSEL){[self beginCarouselAt:x time:timestamp];return;}
     if(self.displayMode==CB_MODE_WIDE){
         double now=CACurrentMediaTime();
         if(NSIsEmptyRect(self.modeTrackRect))[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
-        if([self beginTitleAt:x])return;
+        if([self beginTitleAt:x time:timestamp])return;
         NSRect r=self.modeTrackRect;if(r.size.width<8||x<NSMinX(r)||x>NSMaxX(r))return;
         self.modeInputRect=r;
         CBModeMotion motion=self.wideMotion;cb_motion_target(&motion,self.wideRenderedLayout.titleWidth,now,0,true);self.wideMotion=motion;
     }
     self.scrubGesture=nil;
     [self expireTouchLearning];
-    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();TBTouchModel model=self.touchModel;self.inputThreshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];self.needsDisplay=YES;
+    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=timestamp;TBTouchModel model=self.touchModel;self.inputThreshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];self.needsDisplay=YES;
 }
 - (void)endX:(CGFloat)x at:(double)timestamp {
     if(self.clockTracking){
@@ -79,8 +80,8 @@
             [self selectRemainingTime:!self.remainingTime];
         return;
     }
-    if(self.titleScroll.tracking){[self moveTitleTo:x release:YES];return;}
-    if(self.displayMode==CB_MODE_CAROUSEL){[self endCarouselAt:x];return;}
+    if(self.titleScroll.tracking){[self moveTitleTo:x release:YES time:timestamp];return;}
+    if(self.displayMode==CB_MODE_CAROUSEL){[self endCarouselAt:x time:timestamp];return;}
     if(!self.dragging)return;
     if(!isfinite(x)||self.bounds.size.width<8){[self cancelInput];return;}
     [self updateDragX:x];self.dragging=NO;
@@ -110,19 +111,20 @@
     if(self.touchIdentity)return;
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseBegan inView:self]){
         if(t.type!=NSTouchTypeDirect)continue;
-        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x];self.inputBeganAt=event.timestamp;break;
+        self.touchIdentity=t.identity;[self beginX:[t locationInView:self].x at:event.timestamp];break;
     }
 }
-- (void)moveInputToX:(CGFloat)x {
+- (void)moveInputToX:(CGFloat)x {[self moveInputToX:x at:CACurrentMediaTime()];}
+- (void)moveInputToX:(CGFloat)x at:(double)timestamp {
     if(self.clockTracking){
         if(![self clockContainsX:x]||tb_dragged(self.originX,x,NO))self.clockTracking=NO;
-    }else if(self.titleScroll.tracking)[self moveTitleTo:x release:NO];
-    else if(self.carouselTracking)[self moveCarouselTo:x];
+    }else if(self.titleScroll.tracking)[self moveTitleTo:x release:NO time:timestamp];
+    else if(self.carouselTracking)[self moveCarouselTo:x time:timestamp];
     else if(self.dragging){[self updateDragX:x];[self sendScrubPreview];}
 }
 - (void)touchesMovedWithEvent:(NSEvent *)event {
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseMoved inView:self])
-        if([t.identity isEqual:self.touchIdentity])[self moveInputToX:[t locationInView:self].x];
+        if([t.identity isEqual:self.touchIdentity])[self moveInputToX:[t locationInView:self].x at:event.timestamp];
 }
 - (void)touchesEndedWithEvent:(NSEvent *)event {
     for(NSTouch *t in [event touchesMatchingPhase:NSTouchPhaseEnded inView:self])if([t.identity isEqual:self.touchIdentity]){[self endX:[t locationInView:self].x at:event.timestamp];self.touchIdentity=nil;break;}
@@ -133,23 +135,35 @@
         if([t.identity isEqual:self.touchIdentity]){NSLog(@"input cancel: direct touch cancelled");[self cancelInput];break;}
     }
 }
-- (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x];}
+- (void)mouseDown:(NSEvent *)e {if(!self.touchIdentity)[self beginX:[self convertPoint:e.locationInWindow fromView:nil].x at:e.timestamp];}
 - (void)mouseDragged:(NSEvent *)e {
-    if(!self.touchIdentity)[self moveInputToX:[self convertPoint:e.locationInWindow fromView:nil].x];
+    if(!self.touchIdentity)[self moveInputToX:[self convertPoint:e.locationInWindow fromView:nil].x at:e.timestamp];
 }
 - (void)scrollWheel:(NSEvent *)event {
     if(self.modeTransitionTimer)return;
     if(self.displayMode!=CB_MODE_CAROUSEL){[super scrollWheel:event];return;}
-    if(self.carouselTracking||self.carouselExpandedIndex>=0)return;
+    if(self.carouselTracking||self.carouselExpandedIndex>=0||[self.state[@"scrubbing"] boolValue])return;
+    BOOL momentum=event.momentumPhase!=NSEventPhaseNone;
+    if(momentum&&self.carouselWheel.absorbed)return;
+    BOOL contact=!momentum&&(event.phase&(NSEventPhaseBegan|NSEventPhaseChanged|NSEventPhaseStationary));
+    CBScrollWheel wheel=self.carouselWheel;
+    BOOL begin=!momentum&&(!wheel.tracking||(event.phase&NSEventPhaseBegan));
+    double delta=cb_wheel_delta(&wheel,event.scrollingDeltaX,event.scrollingDeltaY,begin);
+    if(delta==0&&!wheel.tracking)return;
+    // Conventional wheels report lines. Precise devices already report points.
+    if(!event.hasPreciseScrollingDeltas)delta*=16;
     double now=CACurrentMediaTime();[self updateAlternateLayoutAt:now time:[self displayTimeAt:now]];
-    if(self.carouselLength<=NSWidth(self.carouselViewport))return;
-    // Wheel events already include system momentum.
-    self.carouselPan=(CBCarouselPan){0};
-    double delta=fabs(event.scrollingDeltaX)>fabs(event.scrollingDeltaY)?event.scrollingDeltaX:event.scrollingDeltaY;
-    self.carouselOffset=cb_carousel_offset(NSWidth(self.carouselViewport),self.carouselLength,self.carouselOffset+delta);
+    double width=NSWidth(self.carouselViewport);
+    if(self.carouselLength<=width||width<=0)return;
+    CBCarouselPan pan=self.carouselPan;
+    self.carouselOffset=cb_wheel_step(&wheel,&pan,width,self.carouselLength,self.carouselOffset,
+        delta,event.timestamp,contact,momentum,self.reduceScrollMotion);
+    if(pan.running)pan.released=now;
+    self.carouselWheel=wheel;self.carouselPan=pan;
     CBModeMotion motion=self.carouselMotion;cb_motion_target(&motion,self.carouselOffset,now,0,true);self.carouselMotion=motion;
-    self.carouselBrowseUntil=now+CB_CAROUSEL_BROWSE_SECONDS;self.needsDisplay=YES;[self updateTimeFadeTimer:YES];
+    self.carouselBrowseUntil=pan.running?0:now+CB_CAROUSEL_BROWSE_SECONDS;
+    self.needsDisplay=YES;[self updateTimeFadeTimer:YES];
 }
-- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:CACurrentMediaTime()];}
+- (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:e.timestamp];}
 
 @end

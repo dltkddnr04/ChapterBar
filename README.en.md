@@ -144,6 +144,8 @@ Run `bash tools/profile-clock.sh wide 12` to profile the clock without Safari. T
 
 In v0.4.0, YouTube and Touch Bar scrubbing follow the latest position at display cadence. See [measurements on YouTube (Korean)](docs/scrub-performance.md) for the test setup and limitations.
 
+In v0.4.1, oversized menu rows return to 24 pt. Opening a submenu with the keyboard highlights the first available item. The [interaction report (Korean)](docs/interaction-motion.md) covers menu navigation, clock direction, scrolling inertia and edge recovery.
+
 </details>
 
 <details>

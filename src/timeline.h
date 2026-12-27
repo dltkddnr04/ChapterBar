@@ -21,6 +21,7 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(nonatomic,strong) NSTimer *modeTransitionTimer;
 @property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
 @property CBCarouselPan carouselPan;
+@property CBScrollWheel carouselWheel;
 @property CBTitleScroll titleScroll;
 @property CBCarouselFill carouselFill;
 @property CBCarouselEdgeState carouselEdgeState;
@@ -42,7 +43,7 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property NSInteger carouselActive;
 @property BOOL carouselTracking,carouselMoved;
 @property(copy) NSString *carouselVideoID,*carouselDocumentToken;
-@property(strong) NSCache<NSString *,NSNumber *> *modeTitleWidths;
+@property(strong) NSCache<NSString *,NSValue *> *modeTitleSizes;
 @property(strong) NSMutableDictionary<NSArray *,NSValue *> *modeMarquees;
 @property(strong) NSMutableSet<NSArray *> *modeMarqueeVisible;
 @property BOOL modeMarqueeAnimating;
@@ -99,19 +100,22 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(strong) NSView *staticView,*dynamicView;
 @end
 @interface Timeline (DisplayModes)
+@property(readonly) BOOL reduceScrollMotion;
 - (void)resetModeLayout;
 - (void)drawAlternateMode;
 - (void)updateAlternateLayoutAt:(double)now time:(double)time;
-- (BOOL)beginTitleAt:(CGFloat)x;
-- (void)moveTitleTo:(CGFloat)x release:(BOOL)release;
-- (BOOL)beginCarouselAt:(CGFloat)x;
-- (void)moveCarouselTo:(CGFloat)x;
+- (BOOL)beginTitleAt:(CGFloat)x time:(double)timestamp;
+- (void)moveTitleTo:(CGFloat)x release:(BOOL)release time:(double)timestamp;
+- (BOOL)beginCarouselAt:(CGFloat)x time:(double)timestamp;
+- (void)moveCarouselTo:(CGFloat)x time:(double)timestamp;
 - (void)activateCarouselHoldAt:(double)now;
-- (void)endCarouselAt:(CGFloat)x;
+- (void)endCarouselAt:(CGFloat)x time:(double)timestamp;
 - (void)cancelCarouselInput;
 @end
 @interface Timeline (Input)
 - (void)beginX:(CGFloat)x;
+- (void)beginX:(CGFloat)x at:(double)timestamp;
+- (void)moveInputToX:(CGFloat)x at:(double)timestamp;
 - (void)updateDragX:(CGFloat)x;
 - (void)endX:(CGFloat)x at:(double)timestamp;
 - (void)sendScrubPreview;

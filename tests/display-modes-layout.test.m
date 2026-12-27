@@ -10,8 +10,10 @@ static NSDictionary *state(NSArray *chapters,double t){
 static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title":title};}
 @interface PlaybackProbe : Timeline
 @property NSUInteger repaints;
+@property BOOL reduced;
 @end
 @implementation PlaybackProbe
+- (BOOL)reduceScrollMotion {return self.reduced;}
 - (double)displayTimeAt:(double)now { return [self.state[@"time"] doubleValue]; }
 - (void)setNeedsDisplay:(BOOL)flag {
     if(flag)self.repaints++;
@@ -164,6 +166,119 @@ static void test_playback_delivery(void){
     [NSGraphicsContext restoreGraphicsState];
     puts("PASS: live playback timer, time-only samples and immediate input/metadata changes");
 }
+static void test_scroll_scheduler(void){
+    PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    NSWindow *host=[[NSWindow alloc] initWithContentRect:v.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+    host.contentView=v;
+    [v updateTimeFadeTimer:YES];
+    NSTimer *previous=v.timeFadeTimer;
+    assert(previous.valid);
+    v.carouselPan=(CBCarouselPan){.running=true};
+    [v updateTimeFadeTimer:YES];
+    if(@available(macOS 14.0,*)){
+        CADisplayLink *link=[v valueForKey:@"scrollLink"];
+        // Headless or slow displays fall back to the normal frame timer.
+        assert((link!=nil)!=v.timeFadeTimer.valid);
+        if(link)assert(!previous.valid&&link.preferredFrameRateRange.maximum==60);
+        [v updateTimeFadeTimer:YES];
+        assert(link==[v valueForKey:@"scrollLink"]);
+    }else assert(v.timeFadeTimer.valid);
+    v.carouselPan=(CBCarouselPan){0};
+    [v updateTimeFadeTimer:YES];
+    assert(v.timeFadeTimer.valid&&![v valueForKey:@"scrollLink"]);
+    v.titleScroll=(CBTitleScroll){.manual=true,.pan={.running=true}};
+    [v updateTimeFadeTimer:YES];
+    assert(([v valueForKey:@"scrollLink"]!=nil)!=v.timeFadeTimer.valid);
+    [v updateTimeFadeTimer:NO];
+    assert(!v.timeFadeTimer&&![v valueForKey:@"scrollLink"]);
+    [v updateTimeFadeTimer:YES];
+    host.contentView=nil;
+    assert(!v.timeFadeTimer&&![v valueForKey:@"scrollLink"]);
+    puts("PASS: one frame source while coasting, with timer fallback and teardown on detach");
+}
+static void test_reduced_scrolling(void){
+    PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    NSString *longTitle=[@"" stringByPaddingToLength:150 withString:@"Long title " startingAtIndex:0];
+    NSArray *chapters=@[ch(0,longTitle),ch(100,longTitle),ch(200,longTitle)];
+    v.displayMode=CB_MODE_CAROUSEL;
+    [v acceptState:state(chapters,1)];
+    double t=CACurrentMediaTime();
+    [v updateAlternateLayoutAt:t time:1];
+    [v beginX:100 at:t];[v endX:50 at:t+.05];
+    assert(v.carouselPan.running);
+    v.reduced=YES;
+    [v updateAlternateLayoutAt:t+.1 time:1];
+    assert(!v.carouselPan.running&&v.carouselOffset==-50);
+    [v updateAlternateLayoutAt:t+2 time:1];
+    assert(v.carouselOffset==0&&!cb_motion_active(v.carouselMotion,t+2));
+    [v beginX:100 at:t+2];[v endX:170 at:t+2.05];
+    assert(!v.carouselPan.running&&v.carouselOffset==0);
+    (void)bottomRow(v,2);
+    assert(!v.modeMarqueeAnimating&&!v.modeMarquees.count);
+    v.displayMode=CB_MODE_WIDE;
+    [v updateAlternateLayoutAt:t+3 time:1];
+    (void)bottomRow(v,2);
+    assert(!v.titleScroll.saved.valid&&!v.modeMarqueeAnimating);
+    [v beginX:80 at:t+3];[v endX:20 at:t+3.05];
+    assert(v.titleScroll.manual&&v.titleScroll.x==-60&&!v.titleScroll.pan.running);
+    [v cancelInput];
+    puts("PASS: reduced motion stops coasting, spring, automatic scrolling and animated return");
+}
+static void test_queued_scroll_input(void){
+    PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    v.displayMode=CB_MODE_CAROUSEL;
+    NSMutableArray *chapters=[NSMutableArray array];
+    for(int i=0;i<20;i++)[chapters addObject:ch(10*i,@"A reasonably long title")];
+    [v acceptState:state(chapters,1)];
+    __block int previews=0,cancels=0,ends=0,seeks=0;
+    v.command=^(NSString *op,double t,NSString *gesture){
+        if([op isEqual:@"scrubPreview"])previews++;
+        if([op isEqual:@"scrubCancel"])cancels++;
+        if([op isEqual:@"scrubEnd"])ends++;
+        if([op isEqual:@"seek"])seeks++;
+    };
+    // Process the entire gesture a second late. Movement and lift both
+    // preceded the hold deadline, even if the timer won the run-loop race.
+    for(int timerFirst=0;timerFirst<2;timerFirst++){
+        double t=CACurrentMediaTime()-1;
+        [v resetModeLayout];[v updateAlternateLayoutAt:t time:1];
+        [v beginX:80 at:t];
+        assert(v.carouselTracking&&v.carouselHoldTimer);
+        if(timerFirst)[v activateCarouselHoldAt:v.carouselHoldDeadline+.01];
+        [v moveInputToX:40 at:t+.05];
+        [v endX:40 at:t+.06];
+        assert(!v.carouselTracking&&!v.carouselScrubbing&&!v.dragging&&!v.carouselHoldTimer);
+        assert(!seeks&&!ends&&previews==timerFirst&&cancels==timerFirst);
+        assert(v.carouselPan.running&&fabs(v.carouselPan.speed+800)<.001);
+        // A backlog must not consume the animation before it is drawn.
+        assert(v.carouselPan.released>=t+1);
+        [v updateAlternateLayoutAt:v.carouselPan.released+1./60 time:1];
+        assert(v.carouselPan.running&&v.carouselOffset< -40&&v.carouselOffset> -54);
+    }
+    // A coalesced touch can deliver its only motion in the final event.
+    double t=CACurrentMediaTime()-1;
+    [v resetModeLayout];[v updateAlternateLayoutAt:t time:1];
+    [v beginX:80 at:t];
+    [v endX:20 at:t+.06];
+    assert(v.carouselOffset==-60&&!seeks&&!ends&&previews==1);
+    [v resetModeLayout];[v updateAlternateLayoutAt:t time:1];
+    [v beginX:80 at:t];
+    [v activateCarouselHoldAt:v.carouselHoldDeadline+.01];
+    [v endX:80 at:t+.04];
+    assert(seeks==1&&!ends&&cancels==2&&!v.dragging);
+    [v cancelInput];
+    v.displayMode=CB_MODE_WIDE;
+    NSString *longTitle=[@"" stringByPaddingToLength:150 withString:@"Long title " startingAtIndex:0];
+    [v acceptState:state(@[ch(0,longTitle)],1)];
+    [v updateAlternateLayoutAt:t time:1];
+    [v beginX:60 at:t];[v endX:30 at:t+.05];
+    CBTitleScroll title=v.titleScroll;
+    assert(title.pan.running&&title.pan.released>=t+1);
+    cb_title_step(&title,title.pan.released+1./60);
+    assert(title.x< -30&&title.x> -40);
+    [v cancelInput];
+    puts("PASS: delayed scroll input, visible coast, hold race, coalesced release and tap recovery");
+}
 static void test_carousel_pan(void){
     const double view=320,length=1500;
     assert(cb_pan_drag(320,200,60,90)==60);
@@ -299,6 +414,9 @@ int main(void){@autoreleasepool{
         assert([CBFitTitle(title,[title sizeWithAttributes:labelFont].width,labelFont) isEqualToString:title]);
     }
     test_carousel_pan();
+    test_scroll_scheduler();
+    test_reduced_scrolling();
+    test_queued_scroll_input();
     for(int i=0;i<=100;i++){
         double w=49.9+i*.002;
         double dots=cb_dots_alpha(w,50,49.9,50.1);
@@ -388,7 +506,7 @@ int main(void){@autoreleasepool{
     [reader acceptState:state(chapters,11)];reader.displayMode=CB_MODE_WIDE;
     [reader updateAlternateLayoutAt:1 time:11];reader.command=v.command;
     [reader beginX:40];assert(reader.titleScroll.tracking&&!reader.dragging);
-    [reader moveTitleTo:10 release:NO];assert(reader.titleScroll.x==-30);
+    [reader moveTitleTo:10 release:NO time:reader.titleScroll.pan.sampleTime+.03];assert(reader.titleScroll.x==-30);
     [reader endX:10 at:2];assert(!reader.titleScroll.tracking&&reader.titleScroll.manual&&seeks==0);
     [reader updateAlternateLayoutAt:2 time:101];
     [reader updateAlternateLayoutAt:2+CB_FADE_OUT_SECONDS time:101];
@@ -426,8 +544,8 @@ int main(void){@autoreleasepool{
     double off=v.carouselOffset;[v updateAlternateLayoutAt:6 time:101];assert(v.carouselOffset==off);
     const CBCardGeometry *cards=v.carouselGeometry.bytes;
     double cx=off+cards[1].left+cards[1].width*.5;
-    assert([v beginCarouselAt:cx]);[v endCarouselAt:cx];assert(seeks==2&&target==10);
-    assert([v beginCarouselAt:cx]);[v moveCarouselTo:cx+20];[v endCarouselAt:cx+20];assert(seeks==2&&v.carouselOffset==off);
+    assert([v beginCarouselAt:cx time:CACurrentMediaTime()]);[v endCarouselAt:cx time:CACurrentMediaTime()];assert(seeks==2&&target==10);
+    assert([v beginCarouselAt:cx time:CACurrentMediaTime()]);[v moveCarouselTo:cx+20 time:CACurrentMediaTime()];[v endCarouselAt:cx+20 time:CACurrentMediaTime()];assert(seeks==2&&v.carouselOffset==off);
     // A stationary long touch expands the pressed card, including when
     // the entire strip fits. The viewport maps only to its chapter.
     __block int previews=0,ends=0,cancels=0;__block NSString *gesture=nil;
@@ -437,7 +555,7 @@ int main(void){@autoreleasepool{
         if([op isEqual:@"scrubEnd"]){ends++;target=t;assert([gesture isEqual:g]);}
         if([op isEqual:@"scrubCancel"]){cancels++;assert([gesture isEqual:g]);}
     };
-    assert([v beginCarouselAt:cx]);
+    assert([v beginCarouselAt:cx time:CACurrentMediaTime()]);
     [v activateCarouselHoldAt:v.carouselHoldDeadline-.01];assert(!v.carouselScrubbing);
     [v acceptState:state(@[],1)];assert(v.carouselTracking&&v.carouselHoldTimer&&[v.state[@"chapters"] count]==3);
     [v acceptState:state(@[ch(0,@"Changed"),ch(10,@"Two"),ch(100,@"Three")],1)];assert(v.carouselTracking&&[v.state[@"chapters"] isEqual:few]);
@@ -445,18 +563,18 @@ int main(void){@autoreleasepool{
     assert(v.carouselScrubbing&&v.dragging&&v.carouselExpandedIndex==1&&previews==1);
     assert(v.carouselScrubStart==10&&v.carouselScrubEnd==100);
     double vx=NSWidth(v.carouselViewport);
-    [v moveCarouselTo:vx*.5];assert(fabs(v.dragTime-55)<.001);
+    [v moveCarouselTo:vx*.5 time:CACurrentMediaTime()];assert(fabs(v.dragTime-55)<.001);
     [v acceptState:state(@[],1)];assert(v.carouselScrubbing&&v.dragging&&v.carouselExpandedIndex==1);
-    [v moveCarouselTo:vx+20];assert(v.dragTime==99.95&&target<100);
-    [v moveCarouselTo:-20];assert(v.dragTime==10&&target==10);
-    [v moveCarouselTo:vx+20];assert(v.dragTime==99.95);
+    [v moveCarouselTo:vx+20 time:CACurrentMediaTime()];assert(v.dragTime==99.95&&target<100);
+    [v moveCarouselTo:-20 time:CACurrentMediaTime()];assert(v.dragTime==10&&target==10);
+    [v moveCarouselTo:vx+20 time:CACurrentMediaTime()];assert(v.dragTime==99.95);
     [v updateAlternateLayoutAt:CACurrentMediaTime() time:v.dragTime];assert(v.carouselActive==1);
-    [v endCarouselAt:vx+20];assert(ends==1&&target==99.95&&!v.dragging&&!v.carouselTracking&&!v.carouselScrubbing&&seeks==2);
+    [v endCarouselAt:vx+20 time:CACurrentMediaTime()];assert(ends==1&&target==99.95&&!v.dragging&&!v.carouselTracking&&!v.carouselScrubbing&&seeks==2);
     [v resetModeLayout];[v updateAlternateLayoutAt:6.5 time:1];
-    assert([v beginCarouselAt:cx]);v.carouselHoldDeadline=CACurrentMediaTime()-.01;[v activateCarouselHoldAt:CACurrentMediaTime()];
+    assert([v beginCarouselAt:cx time:CACurrentMediaTime()]);v.carouselHoldDeadline=CACurrentMediaTime()-.01;[v activateCarouselHoldAt:CACurrentMediaTime()];
     [v cancelInput];assert(cancels==1&&ends==1&&!v.carouselScrubbing&&v.carouselExpandedIndex==-1&&!v.carouselHoldTimer);
-    assert([v beginCarouselAt:cx]);[v moveCarouselTo:cx+20];assert(!v.carouselHoldTimer&&!v.carouselScrubbing);
-    [v endCarouselAt:cx+20];assert(ends==1&&seeks==2);
+    assert([v beginCarouselAt:cx time:CACurrentMediaTime()]);[v moveCarouselTo:cx+20 time:CACurrentMediaTime()];assert(!v.carouselHoldTimer&&!v.carouselScrubbing);
+    [v endCarouselAt:cx+20 time:CACurrentMediaTime()];assert(ends==1&&seeks==2);
     NSMutableArray *many=[NSMutableArray array];for(int i=0;i<20;i++)[many addObject:ch(i*10,[NSString stringWithFormat:@"Chapter %d with title",i])];
     NSArray *longCards=@[ch(0,@"Previous"),ch(10,[@"" stringByPaddingToLength:300 withString:@"Long title " startingAtIndex:0]),ch(100,@"Next")];
     [v acceptState:state(longCards,11)];[v updateAlternateLayoutAt:6.8 time:11];
@@ -494,9 +612,9 @@ int main(void){@autoreleasepool{
     [v updateAlternateLayoutAt:11.05 time:195];
     assert(v.carouselOffset < -100&&v.carouselPan.running);
     int beforeCatch=seeks;
-    assert([v beginCarouselAt:20]);
+    assert([v beginCarouselAt:20 time:CACurrentMediaTime()]);
     assert(!v.carouselPan.running&&!v.carouselHoldTimer);
-    [v endCarouselAt:20];assert(seeks==beforeCatch);
+    [v endCarouselAt:20 time:CACurrentMediaTime()];assert(seeks==beforeCatch);
     v.carouselPan=fling;v.carouselBrowseUntil=0;
     [v updateAlternateLayoutAt:13 time:195];
     assert(!v.carouselPan.running&&fabs(v.carouselBrowseUntil-13-CB_CAROUSEL_BROWSE_SECONDS)<.001);

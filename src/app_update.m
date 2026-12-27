@@ -49,6 +49,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     self.updateMenuItem.title=title?:NSLocalizedString(@"Check for Updates…", nil);
     self.updateMenuItem.action=busy?NULL:@selector(checkUpdate:);
     self.updateMenuItem.enabled=!busy;
+    self.updateMenuItem.view.needsDisplay=YES;
 }
 - (void)updateFailed:(NSString *)title detail:(NSString *)detail automatic:(BOOL)automatic {
     [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;
