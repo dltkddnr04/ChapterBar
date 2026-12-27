@@ -8,12 +8,18 @@ static NSDictionary *state(NSArray *chapters,double t){
     return @{@"id":@"video",@"documentToken":@"doc",@"duration":@300,@"time":@(t),@"paused":@YES,@"rate":@1,@"seeking":@NO,@"chapters":chapters,@"diagnostics":@{}};
 }
 static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title":title};}
-@interface PlaybackProbe : Timeline
-@property NSUInteger repaints;
+// The host may have Reduce Motion enabled (including headless Macs).
+// Control scrolling independently of the real playback clock and input.
+@interface ScrollProbe : Timeline
 @property BOOL reduced;
 @end
-@implementation PlaybackProbe
+@implementation ScrollProbe
 - (BOOL)reduceScrollMotion {return self.reduced;}
+@end
+@interface PlaybackProbe : ScrollProbe
+@property NSUInteger repaints;
+@end
+@implementation PlaybackProbe
 - (double)displayTimeAt:(double)now { return [self.state[@"time"] doubleValue]; }
 - (void)setNeedsDisplay:(BOOL)flag {
     if(flag)self.repaints++;
@@ -215,6 +221,17 @@ static void test_reduced_scrolling(void){
     assert(!v.carouselPan.running&&v.carouselOffset==0);
     (void)bottomRow(v,2);
     assert(!v.modeMarqueeAnimating&&!v.modeMarquees.count);
+    // With no slide, the edge fade starts on the first layout at the
+    // destination rather than on a later animation frame.
+    [v resetModeLayout];
+    [v updateAlternateLayoutAt:1 time:1];
+    assert(v.carouselEdges.leftAlpha==0&&v.carouselEdges.rightAlpha==1);
+    [v updateAlternateLayoutAt:2 time:201];
+    assert(v.carouselOffset==NSWidth(v.carouselViewport)-v.carouselLength);
+    assert(!cb_motion_active(v.carouselMotion,2)&&cb_carousel_edges_active(v.carouselEdgeState));
+    [v updateAlternateLayoutAt:2+CB_FADE_OUT_SECONDS time:201];
+    assert(v.carouselEdges.leftAlpha==1&&v.carouselEdges.rightAlpha==0);
+    assert(!cb_carousel_edges_active(v.carouselEdgeState));
     v.displayMode=CB_MODE_WIDE;
     [v updateAlternateLayoutAt:t+3 time:1];
     (void)bottomRow(v,2);
@@ -469,7 +486,8 @@ int main(void){@autoreleasepool{
     assert(!clockView.remainingTime&&changes==2);
     [clockView selectRemainingTime:YES];
     assert(clockView.remainingTime&&changes==3);
-    Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    ScrollProbe *v=[[ScrollProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    v.reduced=NO;
     assert(v.displayMode==CB_MODE_TIMELINE);
     NSArray *chapters=@[ch(0,@"Intro"),ch(10,@"A much longer chapter title that must fade at the right edge"),ch(100,@"End")];
     [v acceptState:state(chapters,1)];v.displayMode=CB_MODE_WIDE;
@@ -588,6 +606,7 @@ int main(void){@autoreleasepool{
     double initialFill=v.carouselFillEdge;
     [v updateAlternateLayoutAt:8 time:195];assert(fabs(v.carouselFillEdge-initialFill)<.01);
     [v updateAlternateLayoutAt:8.21 time:195];double middleFill=v.carouselFillEdge;
+    assert(cb_motion_active(v.carouselMotion,8.21)&&v.carouselOffset<0);
     assert(middleFill>initialFill&&cb_carousel_fill_active(v.carouselFill,8.21));
     [v updateAlternateLayoutAt:9 time:195];assert(v.carouselFillEdge>middleFill&&!cb_carousel_fill_active(v.carouselFill,9));
     assert(fabs(v.carouselOffset-(NSWidth(v.carouselViewport)-v.carouselLength))<.01);
