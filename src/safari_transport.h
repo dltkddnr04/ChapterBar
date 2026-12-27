@@ -7,7 +7,8 @@ extern NSString *const fullscreenPredicate;
 extern NSString *const cbRouteMiss;
 // Calls must be serialized on the Safari queue.
 typedef NSString * (^CBBootstrap)(void);
-NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS);
+// Only successive previews of an existing local drag supply a gesture.
+NSString *CBRunSafariCommand(CBBootstrap bootstrap,BOOL *failed,NSString *document,BOOL fullscreen,NSString *fastJS,NSString *continuingGesture);
 // Safari queue only. Reset timestamps, never skip target validation.
 void CBResetSafariDiscoveryThrottle(void);
 // Strict read-only absence proof for update handoff, never a cached route.

@@ -24,6 +24,33 @@ assert.equal(evalGuard(direct(),{token:'other'}),miss);
 assert.equal(evalGuard(direct(),{fullscreen:true,focused:true}),miss);
 assert.equal(evalGuard(direct(true),{fullscreen:true}),miss);
 assert.equal(evalGuard(direct(true),{fullscreen:true,focused:true}),42);
+// Only an existing drag on the focused, selected watch page can skip
+// discovery. Test the actual nested guards with a counting side effect.
+{
+    const bar={},video={},player={contains:item=>item===bar};
+    const session={down:true,gesture:'drag',video,player,bar};
+    const move=format('move','["drag"]',miss,'dispatch()');
+    const guarded=format('guard','fsFlag','false','false','["doc"]','false',miss,move);
+    function run(changes={}){
+        let calls=0;
+        const result=vm.runInNewContext(guarded,{
+            fsFlag:!!changes.fullscreen,
+            document:{hidden:!!changes.hidden,visibilityState:'visible',hasFocus:()=>!changes.unfocused,
+                querySelector:q=>q==='video.html5-main-video'?video:q==='#movie_player'?player:null},
+            window:{__chapterBarDocumentToken:changes.token??'doc',
+                __chapterBarNativeScrubV1:changes.missing?undefined:{...session,...changes.drag},
+                __chapterBarBrowserScrubV1:{active:!!changes.browser}},
+            dispatch(){calls++;return 'sent';}
+        });
+        return [result,calls];
+    }
+    assert.deepEqual(run(),['sent',1]);
+    for(const change of [{unfocused:true},{hidden:true},{fullscreen:true},{token:'other'},
+        {browser:true},{missing:true},{drag:{down:false}},{drag:{gesture:'old'}},
+        {drag:{video:{}}},{drag:{player:{}}},{drag:{bar:{}}}])
+        assert.deepEqual(run(change),[miss,0]);
+    console.log('PASS: only a focused, visible and matching held scrub can continue directly');
+}
 // Reproduction: fullscreen -> another selected Safari tab -> same fullscreen,
 // visible again but no DOM keyboard focus. The native witness enables recovery.
 assert.equal(evalGuard(direct(true,true),{fullscreen:true}),42);

@@ -18,8 +18,13 @@ int main(void){
     assert(tb_rearm_presentation(true,true,true,false,false));
     assert(tb_rearm_presentation(true,false,true,true,false));
     assert(tb_rearm_presentation(true,true,true,true,true));
+    assert(tb_route_audit_due(0,.1)); // New presentation, even at low uptime.
+    assert(!tb_route_audit_due(1,1.79));
+    assert(tb_route_audit_due(1,1.8));
+    assert(tb_route_audit_due(2,1));
     assert(tb_rediscover_route(false,false,true));
     assert(!tb_rediscover_route(true,false,true));
+    assert(!tb_rediscover_route(true,true,true)); // Never repeat an ambiguous command.
     assert(tb_rediscover_route(true,true,false));
     assert(!tb_rediscover_route(false,false,false));
     assert(tb_session_phase(false,true,false,false,false,true,false)==TB_SESSION_DISABLED);

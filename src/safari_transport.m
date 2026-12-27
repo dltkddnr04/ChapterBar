@@ -234,8 +234,29 @@ static NSString *evalDirectJS(NSString *js,BOOL *failed,NSString *expectedDocume
     if(err)NSLog(@"Safari direct bridge: %@",err);
     return d.stringValue;
 }
-NSString *evalJS(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS){
-    return evalJSWithDiscoveryPriority(bootstrap,failed,expectedDocument,routeDocument,fullscreen,fastJS,NO);
+NSString *CBRunSafariCommand(CBBootstrap bootstrap,BOOL *failed,NSString *document,BOOL fullscreen,NSString *fastJS,NSString *continuingGesture){
+    // A screen-sized Safari window can trigger a scan of every tab for
+    // every sample. Only an already held drag in the focused, selected
+    // document can continue without rediscovery. The normal direct guard
+    // still checks visibility, presentation mode, document and protocol.
+    // Bound reuse even while held: another display can enter fullscreen
+    // without taking focus from this page. Space changes reset discovery.
+    if(!fullscreen&&document.length&&fastJS.length&&continuingGesture.length&&
+       !tb_route_audit_due(cbLastFullscreenAudit,NSProcessInfo.processInfo.systemUptime)){
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@[continuingGesture] options:0 error:nil];
+        NSString *gesture=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if(gesture&&CBCurrentSafariContext()==TB_SAFARI_FOREGROUND){
+            NSString *move=[NSString stringWithFormat:@"(()=>{const s=window.__chapterBarNativeScrubV1;if(!document.hasFocus()||!s?.down||s.gesture!==%@ [0]||s.video!==document.querySelector('video.html5-main-video')||s.player!==document.querySelector('#movie_player')||!s.player?.contains(s.bar)||window.__chapterBarBrowserScrubV1?.active)return '%@';return (%@);})()",gesture,cbRouteMiss,fastJS];
+            BOOL error=NO;
+            NSString *reply=evalDirectJS(move,&error,document,document,NO,YES);
+            // A timeout could follow a delivered event. Never replay it.
+            if(!tb_rediscover_route(true,[reply isEqualToString:cbRouteMiss],error)){
+                if(failed)*failed=error;
+                return reply;
+            }
+        }
+    }
+    return evalJSWithDiscoveryPriority(bootstrap,failed,document,document,fullscreen,fastJS,NO);
 }
 NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSString *expectedDocument,NSString *routeDocument,BOOL fullscreen,NSString *fastJS,BOOL transitioning) {
     double started=NSProcessInfo.processInfo.systemUptime;
@@ -248,7 +269,7 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
     // is not now active. Re-audit periodically on reads and before a command
     // if the native window server reports a fullscreen Safari surface.
     BOOL audit=NO;
-    if(routeDocument.length&&!fullscreen&&(expectedDocument||started-cbLastFullscreenAudit>=.8)){
+    if(routeDocument.length&&!fullscreen&&(expectedDocument||tb_route_audit_due(cbLastFullscreenAudit,started))){
         cbLastFullscreenAudit=started;audit=CBOnscreenSafariFullscreen();
     }
     if(routeDocument.length&&!audit&&(!fullscreenOnly||(fullscreen&&!expectedDocument))){
@@ -263,7 +284,11 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
         cbFullscreenWindow=0;cbFullscreenTab=0;cbFullscreenUnfocused=NO;
         if(directFailed&&NSProcessInfo.processInfo.systemUptime-started>=.9){if(failed)*failed=YES;return nil;}
     }
-    NSString *js=bootstrap();
+    // A native fullscreen witness requires the full target search, but
+    // doesn't imply that the verified page lost its resident scripts.
+    // Avoid embedding three copies of the whole bridge in that search.
+    BOOL residentAudit=audit&&expectedDocument.length&&fastJS.length;
+    NSString *js=residentAudit?[NSString stringWithFormat:@"(()=>{if(typeof window.__chapterBarStateReaderV5!=='function')return '%@';return (%@);})()",cbRouteMiss,fastJS]:bootstrap();
     if(!js.length){if(failed)*failed=YES;return nil;}
     // The Finder-only context already includes the native witness from
     // this invocation. A separate fresh context check still precedes the AE.
@@ -364,6 +389,10 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
         NSInteger window=[d descriptorAtIndex:1].int32Value,tab=[d descriptorAtIndex:2].int32Value;
         NSString *result=[d descriptorAtIndex:3].stringValue;
         BOOL unfocused=[d descriptorAtIndex:4].booleanValue;
+        if(residentAudit&&!err&&[result isEqualToString:cbRouteMiss]){
+            // Only the pre-execution sentinel authorizes installation.
+            return evalJSWithDiscoveryPriority(bootstrap,failed,expectedDocument,nil,fullscreen,nil,transitioning);
+        }
         cbFullscreenWindow=window;cbFullscreenTab=tab;cbFullscreenUnfocused=unfocused;
         if(window&&result.length){
             cbLastEmptyDiscovery=0;

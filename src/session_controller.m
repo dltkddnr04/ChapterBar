@@ -315,6 +315,7 @@ static id CBDecodeReply(NSString *text){
     if(seek||preview)t=tb_clamp(t,0,[self.timeline.state[@"duration"] doubleValue]);
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
     if(!tb_safari_target_allowed(CBCurrentSafariContext(),routeFullscreen))return;
+    NSString *continuingGesture=preview&&[gesture isEqual:self.lastPreviewGesture]?gesture:nil;
     if(preview){
         self.lastPreviewAt=CACurrentMediaTime();self.lastPreviewTarget=t;self.lastPreviewGesture=gesture;
     }
@@ -364,7 +365,7 @@ static id CBDecodeReply(NSString *text){
                     CACurrentMediaTime()>=self.bridgeRetryAt);
             });
             double commandStarted=CACurrentMediaTime();
-            BOOL failed=NO;NSString *result=allowed?evalJS(bootstrap,&failed,documentToken,documentToken,routeFullscreen,direct):nil;
+            BOOL failed=NO;NSString *result=allowed?CBRunSafariCommand(bootstrap,&failed,documentToken,routeFullscreen,direct,continuingGesture):nil;
             double elapsedMS=(CACurrentMediaTime()-commandStarted)*1000;
             id decoded=CBDecodeReply(result);
             NSDictionary *reply=[decoded isKindOfClass:NSDictionary.class]?decoded:nil;
@@ -373,7 +374,7 @@ static id CBDecodeReply(NSString *text){
             if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"]){
                 NSDictionary *e=[evidence isKindOfClass:NSDictionary.class]?evidence:@{};
                 NSDictionary *s=[reply[@"state"] isKindOfClass:NSDictionary.class]?reply[@"state"]:@{};
-                os_log(OS_LOG_DEFAULT,"scrub trace op=%{public}@ gesture=%{public}@ epoch=%lu allowed=%d transportFailed=%d result=%{public}@ ms=%.1f requested=%.3f reportedTarget=%.3f actual=%.3f seeking=%d browser=%d settling=%d delivered=%d observed=%d confirmed=%d fallback=%d state=%d fullscreen=%d",op,gesture?:@"-",(unsigned long)epoch,allowed,failed,commandResult?:@"nil",elapsedMS,t,[e[@"target"] doubleValue],[s[@"time"] doubleValue],[s[@"seeking"] boolValue],[s[@"scrubbing"] boolValue],[s[@"scrubSettling"] boolValue],[e[@"delivered"] boolValue],observed,[e[@"confirmed"] boolValue],[e[@"fallback"] boolValue],s.count>0,routeFullscreen);
+                os_log(OS_LOG_DEFAULT,"scrub trace op=%{public}@ gesture=%{public}@ epoch=%lu allowed=%d transportFailed=%d result=%{public}@ ms=%.1f requested=%.3f reportedTarget=%.3f actual=%.3f seeking=%d browser=%d settling=%d queued=%d delivered=%d observed=%d confirmed=%d fallback=%d state=%d fullscreen=%d",op,gesture?:@"-",(unsigned long)epoch,allowed,failed,commandResult?:@"nil",elapsedMS,t,[e[@"target"] doubleValue],[s[@"time"] doubleValue],[s[@"seeking"] boolValue],[s[@"scrubbing"] boolValue],[s[@"scrubSettling"] boolValue],[e[@"queued"] boolValue],[e[@"delivered"] boolValue],observed,[e[@"confirmed"] boolValue],[e[@"fallback"] boolValue],s.count>0,routeFullscreen);
             }
             dispatch_async(dispatch_get_main_queue(),^{
                 if(allowed&&presentation==self.presentationEpoch)[self recordBridgeResult:failed||!reply];

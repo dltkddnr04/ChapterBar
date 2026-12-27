@@ -23,8 +23,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>114</string>
-<key>CFBundleShortVersionString</key><string>0.4.1</string>
+<key>CFBundleVersion</key><string>115</string>
+<key>CFBundleShortVersionString</key><string>0.4.2</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>ChapterBar needs to control Safari to display and control YouTube playback on the Touch Bar.</string>
 </dict></plist>

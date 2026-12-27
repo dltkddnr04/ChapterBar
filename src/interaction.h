@@ -24,9 +24,14 @@ static inline double tb_scrub_follow_interval(bool held,double stationary){
 static inline bool tb_preview_due(bool sameGesture,double elapsed,bool moved){
     return !sameGesture||(moved?tb_frame_due(elapsed,CB_ANIMATION_FRAME_INTERVAL):elapsed>=.40);
 }
- // Only read-only requests may rediscover after an ambiguous transport error.
+// Bound reuse of an ordinary route during reads and focused drag previews.
+// Space changes reset the timestamp. A clock discontinuity also expires it.
+static inline bool tb_route_audit_due(double last,double now){
+    return !(last>0&&now>=last&&now-last<.8);
+}
+// Only read-only requests may rediscover after an ambiguous transport error.
 static inline bool tb_rediscover_route(bool command,bool explicitMiss,bool failed){
-    return explicitMiss||(!command&&failed);
+    return failed?!command:explicitMiss;
 }
 // A successful sample from a changed presentation context must re-arm the
 // modal even if the private API's last request was marked as presented.

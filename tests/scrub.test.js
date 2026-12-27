@@ -21,7 +21,7 @@ function setup(paused=false,ignoreEvents=false){
   const document=eventTarget({visibilityState:'visible',elementFromPoint:()=>bar,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:null});
   const location={hostname:'www.youtube.com',pathname:'/watch',href:'https://www.youtube.com/watch?v=abc'};
   class MouseEvent{constructor(type,init){Object.assign(this,init,{type,isTrusted:false});}}
-  const ctx=vm.createContext({URL,window,document,location,MouseEvent,Date:{now:()=>now},setTimeout:fn=>{timers.set(++n,fn);return n;},clearTimeout:i=>timers.delete(i)});
+  const ctx=vm.createContext({URL,window,document,location,MouseEvent,Date:{now:()=>now},performance:{now:()=>now},setTimeout:fn=>{timers.set(++n,fn);return n;},clearTimeout:i=>timers.delete(i)});
   const execute=vm.runInContext(cmd,ctx);
   const poll=(fast=false)=>JSON.parse(vm.runInContext(state.replace('/*CHAPTERBAR_FAST*/ false',String(fast)),ctx));
   const send=(op,t=0,g='g',bounds=null)=>execute(op,'abc',t,g,bounds);
@@ -301,3 +301,191 @@ assert.equal(a.v.currentTime,42);
 assert.equal(a.send('scrubEnd',63.25),'ok');
 assert.equal(a.v.currentTime,63.25);
 console.log('PASS: reverse native previews, identity checks and exact release');
+
+function frameSetup(paused=false){
+  const r=setup(paused),frames=new Map();
+  let id=0;
+  r.window.requestAnimationFrame=fn=>{frames.set(id,fn);return id++;};
+  r.window.cancelAnimationFrame=key=>frames.delete(key);
+  r.frames=frames;
+  r.paint=()=>{const pending=[...frames.values()];frames.clear();for(const fn of pending)fn();};
+  r.claim('instance');r.window.__chapterBarDocumentToken='doc';r.poll();
+  return r;
+}
+{
+  const r=frameSetup();
+  r.send('scrubPreview',100);
+  assert.deepEqual(r.events.map(e=>e.type),['mouseover','mousemove','mousedown','mousemove']);
+  assert.equal(r.frames.size,0);
+  const reads=r.layoutReads();
+  for(let t=101;t<=280;t++)r.send('scrubPreview',t);
+  r.send('scrubPreview',120);
+  assert.equal(r.frames.size,1);
+  assert.equal(r.events.length,4);
+  assert.equal(r.layoutReads(),reads);
+  assert.equal(r.window.__chapterBarCommandEvidence.queued,true);
+  assert.equal(r.window.__chapterBarCommandEvidence.delivered,false);
+  r.paint();
+  assert.equal(r.events.length,5);
+  assert.equal(r.events.at(-1).clientX,340);
+  assert.equal(r.layoutReads(),reads+1);
+  r.send('scrubPreview',120);
+  assert.equal(r.frames.size,0,'a stationary hold does not start a frame loop');
+  r.send('scrubPreview',165);r.send('scrubPreview',120);r.paint();
+  assert.equal(r.events.length,5,'a reversal to the previous point costs no layout or move');
+  assert.equal(r.layoutReads(),reads+1);
+  assert.equal(r.v.currentTime,42);assert.deepEqual(r.seeks,[]);
+  r.send('scrubEnd',120);
+}
+for(const target of [65.25,100,135]){
+  const r=frameSetup(true);
+  r.send('scrubPreview',100);r.send('scrubPreview',65.25);
+  const stale=r.frames.get(0);
+  assert.equal(r.send('scrubEnd',target),'ok');
+  assert.equal(r.frames.size,0);assert.equal(r.timers.size,0);
+  assert.equal(r.v.currentTime,target);assert.equal(r.v.paused,true);
+  const moves=r.events.filter(e=>e.type==='mousemove'&&e.buttons===1);
+  assert.equal(moves.length,target===100?1:2);
+  assert.equal(moves.at(-1).clientX,100+2*target);
+  assert.equal(r.events.filter(e=>e.type==='mouseup').length,1);
+  const count=r.events.length;stale();assert.equal(r.events.length,count);
+}
+{
+  const r=frameSetup(),bounds=[50,99.75];
+  r.send('scrubPreview',65,'carousel',bounds);r.send('scrubPreview',110,'carousel',bounds);
+  r.send('scrubEnd',110,'carousel',bounds);
+  assert.equal(r.v.currentTime,99.75);assert.equal(r.v.paused,false);
+  assert.equal(r.frames.size,0);assert.equal(r.events.at(-2).clientX,299.5);
+}
+console.log('PASS: one latest native move per ordinary-window frame, immediate exact release and bounded seek');
+{
+  const r=frameSetup();
+  const move=(t,dt=16)=>{r.advance(dt);r.send('scrubPreview',t);};
+  const paint=()=>{r.paint();return (r.events.at(-1).clientX-100)/2;};
+  move(100);move(110);assert.equal(paint(),110);
+  move(120);assert.equal(paint(),115);
+  assert.equal(r.frames.size,1);
+  r.advance(16);assert.equal(paint(),120,'an empty frame drains the last real position');
+  assert.equal(r.frames.size,0);
+  move(130,80);assert.equal(paint(),130,'do not smooth the first sample after a pause');
+  move(140);r.advance(8);
+  const part=paint();assert.ok(part>135&&part<140);
+  move(105,8);assert.equal(paint(),105,'reverse immediately even with a pending frame');
+  assert.equal(r.frames.size,0);
+  move(90);r.advance(17);assert.equal(paint(),90,'late samples catch up immediately');
+  move(80);assert.equal(paint(),85);
+  assert.equal(r.v.currentTime,42);
+  r.send('scrubEnd',80);assert.equal(r.v.currentTime,80);
+  assert.equal(r.frames.size,0);assert.equal(r.timers.size,0);
+  assert.equal(r.events.filter(e=>e.type==='mouseup').length,1);
+}
+console.log('PASS: bounded native preview smoothing, empty frame, pause, reversal and exact release');
+// Replay the same steady drag with uneven message delivery on both sides
+// of a paint boundary. The player must advance without passing the finger.
+for(const hz of [30,60]){
+  for(const phase of [0,4,8,12,16]){
+    const r=frameSetup(),actions=[],jitter=[1,2,0,5,3,12,1,1,0,4,7,1];
+    for(let i=0;i<=72;i++)actions.push([phase+i*1000/60+jitter[i%jitter.length],100+i]);
+    for(let i=0;i<=hz;i++)actions.push([i*1000/hz,null]);
+    let now=0,target=0,last=0;
+    for(const [at,position] of actions.sort((a,b)=>a[0]-b[0])){
+      r.advance(at-now);now=at;
+      if(position!==null){target=position;r.send('scrubPreview',position);continue;}
+      const count=r.events.length;r.paint();
+      assert.ok(r.events.length<=count+1);
+      if(now<150)continue;
+      const point=(r.events.at(-1).clientX-100)/2;
+      assert.ok(point>last&&point<=target,`${hz}Hz phase ${phase} at ${now}`);
+      last=point;
+    }
+    r.send('scrubEnd',target);assert.equal(r.v.currentTime,target);assert.equal(r.frames.size,0);
+  }
+}
+console.log('PASS: no frozen or overshooting frames across jittered 30/60 Hz preview phases');
+for(const stop of [
+  r=>r.send('scrubCancel'),r=>r.expire(),r=>r.window.emit('blur'),r=>r.window.emit('pagehide'),
+  r=>r.claim('next'),r=>r.window.emit('pointerdown',r.event(400)),
+  r=>{r.document.visibilityState='hidden';r.document.emit('visibilitychange');}
+]){
+  const r=frameSetup();
+  r.send('scrubPreview',80);r.send('scrubPreview',130);
+  const stale=r.frames.get(0);stop(r);
+  assert.equal(r.frames.size,0);assert.equal(r.timers.size,0);
+  const count=r.events.length;stale();assert.equal(r.events.length,count);
+  assert.equal(r.v.currentTime,42);assert.equal(r.v.paused,false);
+}
+for(const change of [
+  r=>r.replacePlayer(),r=>{r.location.href='https://www.youtube.com/watch?v=other';},
+  r=>{r.p.classList.contains=k=>k==='ad-showing';},r=>{r.window.__chapterBarDocumentToken='new';},
+  r=>{r.window.__chapterBarOwner='new';},r=>{r.window.__chapterBarBrowserScrubV1.active=true;}
+]){
+  const r=frameSetup(true);
+  r.send('scrubPreview',80);r.send('scrubPreview',130);
+  const count=r.events.length;change(r);r.paint();
+  assert.equal(r.events.length,count,'never dispatch into a replacement or genuine browser drag');
+  assert.equal(r.v.currentTime,42);assert.equal(r.window.__chapterBarNativeScrubV1,undefined);
+  assert.equal(r.frames.size,0);assert.equal(r.timers.size,0);
+}
+for(const change of [
+  r=>r.document.emit('fullscreenchange'),r=>{r.document.hidden=true;},r=>{r.v.webkitDisplayingFullscreen=true;},
+  r=>{r.document.hasFocus=()=>false;}
+]){
+  const r=frameSetup();
+  r.send('scrubPreview',80);r.send('scrubPreview',130);
+  change(r);r.paint();
+  assert.equal(r.window.__chapterBarNativeScrubV1,undefined);
+  assert.equal(r.v.currentTime,42);assert.equal(r.v.paused,false);
+  assert.equal(r.events.some(e=>e.clientX===360),false);
+}
+for(const change of [
+  r=>{r.document.fullscreenElement=r.p;},r=>{r.document.webkitFullscreenElement=r.p;},
+  r=>{r.document.webkitIsFullScreen=true;},r=>{r.v.webkitDisplayingFullscreen=true;},
+  r=>{delete r.window.cancelAnimationFrame;}
+]){
+  const r=frameSetup();change(r);
+  r.send('scrubPreview',80);r.send('scrubPreview',130);
+  assert.equal(r.events.at(-1).clientX,360);assert.equal(r.frames.size,0);
+  r.send('scrubEnd',130);assert.equal(r.v.currentTime,130);
+}
+console.log('PASS: native frame cancellation, page/owner/user takeover, presentation changes and synchronous fullscreen');
+
+// A small chapter occupies a few dozen CSS pixels. Moving under one pixel
+// should advance the preview while retaining the player's mouse listeners.
+for(const mode of ['precise','rounded','unsupported','fullscreen']){
+  const r=frameSetup(true);
+  r.window.PointerEvent=class {
+    constructor(type,init){
+      if(mode==='unsupported')throw Error('constructor unavailable');
+      Object.assign(this,init,{type,isTrusted:false});
+      if(mode==='rounded')this.clientX=Math.trunc(this.clientX);
+    }
+  };
+  if(mode==='fullscreen')r.document.fullscreenElement=r.p;
+  r.window.__chapterBarStateSnapshot={id:'abc',duration:300,chapters:[{start:0},{start:100}]};
+  const bar=r.p.querySelector('.ytp-progress-bar');
+  const nodes=[{getBoundingClientRect:()=>({left:100,width:40})},
+               {getBoundingClientRect:()=>({left:144.5,width:555.5})}];
+  bar.querySelectorAll=()=>nodes;
+  bar.contains=node=>node===bar||nodes.includes(node);
+  const preview=position=>{
+    assert.equal(r.send('scrubPreview',position),'ok');r.paint();
+    const e=r.events.at(-1);
+    assert.equal(e.type,'mousemove');assert.equal(e.isTrusted,false);
+    return e.clientX;
+  };
+  assert.equal(preview(10),104);
+  if(mode==='precise'){
+    assert.equal(preview(10.25),104.1);
+    assert.equal(preview(10.5),104.2);
+    const justBefore=preview(99.999),atBoundary=preview(100);
+    assert.ok(139.9<justBefore&&justBefore<140);
+    assert.ok(144.5<atBoundary&&atBoundary<144.6);
+  }else{
+    assert.equal(preview(10.25),104);
+    assert.equal(preview(99.999),139);
+    assert.equal(preview(100),145);
+  }
+  assert.equal(r.v.currentTime,42);
+  r.send('scrubEnd',101.25);assert.equal(r.v.currentTime,101.25);
+}
+console.log('PASS: fractional chapter positions, gap avoidance and integer-only input compatibility');

@@ -146,6 +146,8 @@ v0.4.0은 YouTube 진행 막대와 Touch Bar 양쪽에서 탐색할 때 화면 �
 
 v0.4.1에서는 상태 메뉴가 넓게 표시될 때 행 높이를 24pt로 맞춥니다. 키보드로 하위 메뉴를 열면 처음 선택할 수 있는 항목이 강조됩니다. [상태 메뉴와 시간 전환, 스크롤 검증](docs/interaction-motion.md)에 메뉴 동작과 숫자 이동 방향, 관성과 끝단 복귀 측정 결과를 정리했습니다.
 
+v0.4.2에서는 Safari 일반 창에서 Touch Bar로 탐색할 때 YouTube 재생바와 미리보기가 더 부드럽게 움직입니다. 좁은 챕터에서도 소수 픽셀 단위로 위치를 전달하고 손을 떼면 마지막 위치를 바로 확정합니다. [실물 Touch Bar와 Safari 측정](docs/player-scrub-performance.md)에서 모드별 결과와 초기 로딩 중의 한계를 확인하세요.
+
 </details>
 
 <details>

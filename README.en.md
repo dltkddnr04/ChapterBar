@@ -146,6 +146,8 @@ In v0.4.0, YouTube and Touch Bar scrubbing follow the latest position at display
 
 In v0.4.1, oversized menu rows return to 24 pt. Opening a submenu with the keyboard highlights the first available item. The [interaction report (Korean)](docs/interaction-motion.md) covers menu navigation, clock direction, scrolling inertia and edge recovery.
 
+In v0.4.2, the YouTube progress bar and preview move more smoothly when you scrub from the Touch Bar in a regular Safari window. Short chapters use fractional pixel positions where supported. Releasing your finger commits the final position immediately. See the [Touch Bar and Safari measurements (Korean)](docs/player-scrub-performance.md) for results and initial page load limitations.
+
 </details>
 
 <details>

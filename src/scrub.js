@@ -44,8 +44,17 @@
     if(!s){
       const bar=p.querySelector('.ytp-progress-bar');
       if(!bar||!p.contains(bar)||typeof MouseEvent!=='function')return unavailable();
-      s={version:2,id,video:v,player:p,bar,gesture,initialTime:v.currentTime,wasPlaying:!v.paused&&!v.ended,timer:null,lastTarget:null,point:null,down:false};
+      s={version:2,id,video:v,player:p,bar,gesture,initialTime:v.currentTime,wasPlaying:!v.paused&&!v.ended,timer:null,frame:null,lastTarget:null,point:null,down:false};
       const session=s;
+      const fullscreen=()=>document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen;
+      const focused=()=>typeof document.hasFocus!=='function'||document.hasFocus();
+      // WebKit truncates MouseEvent coordinates to whole CSS pixels. A
+      // PointerEvent can carry fractional coordinates to the same mouse
+      // listeners, so slow movement on a narrow track stays continuous.
+      let MouseInput=MouseEvent;
+      if(!fullscreen()&&typeof window.PointerEvent==='function'){
+        try{if(new window.PointerEvent('mousemove',{clientX:.5}).clientX===.5)MouseInput=window.PointerEvent;}catch{}
+      }
       // YouTube gives each chapter its own pixel range, with fixed gaps
       // between ranges. A single linear projection can miss by many seconds.
       // Discover the nodes once per gesture, then read only the target rect
@@ -61,9 +70,13 @@
         if(!(a<=position&&position<=b&&b>a)||!bar.contains(node))return null;
         const c=node.getBoundingClientRect();
         if(!(c.width>0&&c.left>=r.left-1&&c.left+c.width<=r.left+r.width+1))return null;
-        // WebKit exposes integer MouseEvent coordinates. Choose the closest
-        // representable pixel rather than truncating toward the previous one.
-        const pixel=Math.round(c.left+(position-a)/(b-a)*c.width);
+        const x=c.left+(position-a)/(b-a)*c.width;
+        if(MouseInput!==MouseEvent){
+          const inset=Math.min(.01,c.width/2);
+          return Math.max(c.left+(lo?inset:0),Math.min(c.left+c.width-(lo+1<chapters.length?inset:0),x));
+        }
+        // Integer-only events need the closest representable pixel.
+        const pixel=Math.round(x);
         // Stay out of inter-chapter gaps on both sides, including when
         // fractional layout coordinates round to an adjacent segment.
         const left=lo?Math.floor(c.left)+1:Math.ceil(c.left);
@@ -71,17 +84,57 @@
         return left<=right?Math.max(left,Math.min(right,pixel)):null;
       };
       s.emit=(type,position,buttons,over=false)=>{
-        if(!same()||!p.contains(session.bar))return false;
+        if(!same()||!p.contains(session.bar)||!Number.isFinite(v.duration)||v.duration<=0)return false;
         const r=session.bar.getBoundingClientRect();
         if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.top)||!Number.isFinite(r.width)||!Number.isFinite(r.height)||r.width<=0||r.height<=0)return false;
         const x=chapterX(position,r)??(r.left+Math.max(0,Math.min(1,position/v.duration))*r.width),y=r.top+r.height/2;
         const target=document.elementFromPoint?.(Math.max(r.left+.01,Math.min(r.left+r.width-.01,x)),y);
         const receiver=target&&session.bar.contains?.(target)?target:session.bar;
-        receiver.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons,relatedTarget:over?null:undefined}));
+        receiver.dispatchEvent(new MouseInput(type,{pointerType:'mouse',pointerId:1,isPrimary:true,bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons,relatedTarget:over?null:undefined}));
         session.point=position;return true;
       };
+      // In an ordinary window several replies can fit between paints. Keep
+      // only the last two positions and do YouTube's drag work once per paint.
+      // The initial down/held move and the final release stay synchronous.
+      if(!fullscreen()&&focused()&&typeof window.requestAnimationFrame==='function'&&typeof window.cancelAnimationFrame==='function'){
+        const owner=window.__chapterBarOwner,token=window.__chapterBarDocumentToken;
+        const revision=window.__chapterBarPresentationV1?.value;
+        const sampleMs=1000/60;
+        let previous=t,received=performance.now(),direction=0,blend=false;
+        const schedule=()=>{
+          if(session.frame===null)session.frame=window.requestAnimationFrame(flush);
+        };
+        s.enqueue=position=>{
+          const now=performance.now(),elapsed=now-received;
+          previous=session.lastTarget;
+          const dir=Math.sign(position-previous);
+          blend=dir===direction&&elapsed>0&&elapsed<4*sampleMs;
+          direction=dir;received=now;session.lastTarget=position;
+          schedule();
+        };
+        const flush=()=>{
+          session.frame=null;
+          if(window.__chapterBarNativeScrubV1!==session)return;
+          if(window.__chapterBarOwner!==owner||window.__chapterBarDocumentToken!==token||window.__chapterBarBrowserScrubV1?.active){
+            session.release(false);return;
+          }
+          if(document.hidden||document.visibilityState==='hidden'||!focused()||fullscreen()||window.__chapterBarPresentationV1?.value!==revision){
+            session.release('cancel');return;
+          }
+          // A sample just before paint can be followed by an empty frame.
+          // Spread at most half a step over that frame, never extrapolating.
+          // A reversal, pause or older sample uses the exact target.
+          const target=session.lastTarget;
+          const weight=blend ? .5*Math.max(0,1-(performance.now()-received)/sampleMs) : 0;
+          const next=target+(previous-target)*weight;
+          blend=false;
+          if(next!==session.point&&!session.emit('mousemove',next,1)){session.release('cancel');return;}
+          if(next!==target&&window.__chapterBarNativeScrubV1===session)schedule();
+        };
+      }
       s.release=(mode)=>{
         clearTimeout(session.timer);
+        if(session.frame!==null){window.cancelAnimationFrame(session.frame);session.frame=null;}
         window.removeEventListener('pagehide',session.lost,true);
         window.removeEventListener('blur',session.lost,true);
         document.removeEventListener('visibilitychange',session.visibility,true);
@@ -126,12 +179,21 @@
     s.timer=setTimeout(()=>session.release('cancel'),2000);
     // No seekTo/currentTime writes during preview. Only YouTube's gesture handlers
     // may update its preview, thumbnail, progress bar, or media position.
-    if(s.lastTarget!==t){
+    if(!ending&&s.enqueue&&s.lastTarget!==t){
+      s.enqueue(t);
+    }else if(ending?s.point!==t:s.lastTarget!==t){
+      // The final target may already be queued but not yet dispatched.
       if(!s.emit('mousemove',t,1)){s.release('cancel');return unavailable();}
       s.lastTarget=t;
     }else if(ending===false&&s.down&&s.point===t){
       // The first held move lets handlers enter drag mode even without displacement.
       if(!s.sentHeldMove){s.emit('mousemove',t,1);s.sentHeldMove=true;}
+    }
+    if(!ending&&s.point!==t){
+      // The player still reflects the previous frame. Don't read its
+      // slider as evidence for a move that hasn't been dispatched yet.
+      window.__chapterBarCommandEvidence={op,gesture,target:t,queued:true,delivered:false,observed:false,confirmed:false};
+      return 'ok';
     }
     const evidence=()=>{
       const bar=s.bar,raw=bar?.getAttribute?.('aria-valuenow'),max=bar?.getAttribute?.('aria-valuemax');

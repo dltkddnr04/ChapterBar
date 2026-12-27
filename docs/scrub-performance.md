@@ -1,5 +1,7 @@
 # v0.4.0 YouTube 스크러빙 성능
 
+Safari 일반 창에서 Touch Bar로 조작할 때 유튜브 화면에 보이는 움직임은 [v0.4.1 기준 재생바 측정](player-scrub-performance.md)에서 따로 비교했다.
+
 2026년 12월 27일, Apple M1 MacBookPro17,1과 macOS 27.3.1에서 [26분 9초짜리 YouTube 영상](https://www.youtube.com/watch?v=eMlx5fFNoYc)의 진행 막대, 챕터 12개, 재생 히트맵을 사용했다. [시계만 따로 측정한 실물 Touch Bar 결과](clock-performance.md)와 이 실험은 측정 범위가 다르다.
 
 ## 확인한 문제
