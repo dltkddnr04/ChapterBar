@@ -13,6 +13,7 @@ node tests/combined.test.js
 node tests/safari-focus.test.js
 node tests/release-selection.test.js
 bash -n build.sh
+bash -n tools/profile-clock.sh
 bash -n install.sh
 bash tests/install.test.sh
 bash -n src/update.sh
@@ -25,6 +26,8 @@ done
 if [[ $(uname -s) == Darwin ]]; then
   xcrun swiftc src/ClockWave.swift src/ClockView.swift tests/ClockWaveTests.swift -o "$tmp/clock-wave"
   "$tmp/clock-wave"
+  "$tmp/clock-wave" --custom-clock
+  "$tmp/clock-wave" --bitmap-clock
   probe="$tmp/ChapterBar.app/Contents"
   mkdir -p "$probe/MacOS" "$probe/Resources"
   sed -n '/^<?xml/,/^<\/dict><\/plist>/p' build.sh > "$probe/Info.plist"
@@ -41,8 +44,17 @@ if [[ $(uname -s) == Darwin ]]; then
   "$tmp/time-format-layout"
   xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m src/timeline_input.m src/display_modes.m -o "$tmp/platform"
   "$tmp/platform"
-  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/display-modes-layout.test.m src/timeline.m src/timeline_input.m src/display_modes.m -o "$tmp/display-modes-layout"
+  # Exercise runtime Objective-C selector lookup with the real Swift view linked.
+  layout_objects=()
+  for source in tests/display-modes-layout.test.m src/timeline.m src/timeline_input.m src/display_modes.m; do
+    object="$tmp/${source##*/}.o"
+    xcrun clang -fobjc-arc -fblocks -c "$source" -o "$object"
+    layout_objects+=("$object")
+  done
+  xcrun swiftc -parse-as-library src/ClockWave.swift src/ClockView.swift "${layout_objects[@]}" \
+      -framework Cocoa -framework QuartzCore -framework ImageIO -o "$tmp/display-modes-layout"
   "$tmp/display-modes-layout"
+  "$tmp/display-modes-layout" --legacy-clock
   xcrun clang -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap"
   mkdir "$tmp/a" "$tmp/b"
   echo old > "$tmp/a/version"; echo new > "$tmp/b/version"

@@ -5,13 +5,24 @@
 #include <stddef.h>
 #include "animation.h"
 static inline double tb_clamp(double x,double low,double high){return fmax(low,fmin(high,x));}
-// Discover browser-side activity by polling, then follow completions at the
-// sustainable rate. Native input uses the latest coordinate and a lease.
+// Follow a moving preview at display cadence. A fast WebKit reply is not
+// itself a reason to issue another read.
 static inline double tb_poll_interval(bool hasVideo,bool uncertain,bool interactive,bool paused){
     if(uncertain)return .05;
     if(!hasVideo)return .20;
-    if(interactive)return 0;
+    if(interactive)return CB_ANIMATION_FRAME_INTERVAL;
     return paused?.10:.05;
+}
+// Allow a little timer jitter. A tick arriving just before the deadline
+// should not turn a 60 Hz stream into a sequence of 33 ms frames.
+static inline bool tb_frame_due(double elapsed,double interval){
+    return elapsed>=interval-.0015;
+}
+static inline double tb_scrub_follow_interval(bool held,double stationary){
+    return held&&stationary<.20?CB_ANIMATION_FRAME_INTERVAL:2*CB_ANIMATION_FRAME_INTERVAL;
+}
+static inline bool tb_preview_due(bool sameGesture,double elapsed,bool moved){
+    return !sameGesture||(moved?tb_frame_due(elapsed,CB_ANIMATION_FRAME_INTERVAL):elapsed>=.40);
 }
  // Only read-only requests may rediscover after an ambiguous transport error.
 static inline bool tb_rediscover_route(bool command,bool explicitMiss,bool failed){
@@ -159,7 +170,12 @@ static inline void tb_scrub_blend_sample(TBScrubBlend *b,double target,double no
     // stationary hold, restart promptly instead of blending across the pause.
     double changed=now-b->at;
     double interval=changed>CB_SCRUB_BLEND_MAX_SECONDS&&poll<changed?poll:changed;
-    if(tb_scrub_blend_active(*b,now)&&(target-b->to)*(b->to-b->from)<0)interval=CB_SCRUB_BLEND_MIN_SECONDS;
+    double direction=(target-b->to)*(b->to-b->from);
+    // Leave one frame of headroom for an uneven bridge during sustained
+    // movement. A first move, reversal or restart should respond immediately.
+    if(direction>0&&changed<=CB_SCRUB_BLEND_MAX_SECONDS)
+        interval=fmax(interval,2*CB_ANIMATION_FRAME_INTERVAL);
+    if(direction<0&&tb_scrub_blend_active(*b,now))interval=CB_SCRUB_BLEND_MIN_SECONDS;
     double rendered=tb_scrub_blend_value(*b,now);
     *b=(TBScrubBlend){.from=rendered,.to=target,.at=now,
         .duration=tb_clamp(interval,CB_SCRUB_BLEND_MIN_SECONDS,CB_SCRUB_BLEND_MAX_SECONDS),

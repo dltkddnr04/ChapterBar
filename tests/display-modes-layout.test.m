@@ -8,6 +8,162 @@ static NSDictionary *state(NSArray *chapters,double t){
     return @{@"id":@"video",@"documentToken":@"doc",@"duration":@300,@"time":@(t),@"paused":@YES,@"rate":@1,@"seeking":@NO,@"chapters":chapters,@"diagnostics":@{}};
 }
 static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title":title};}
+@interface PlaybackProbe : Timeline
+@property NSUInteger repaints;
+@end
+@implementation PlaybackProbe
+- (double)displayTimeAt:(double)now { return [self.state[@"time"] doubleValue]; }
+- (void)setNeedsDisplay:(BOOL)flag {
+    if(flag)self.repaints++;
+    [super setNeedsDisplay:flag];
+}
+@end
+@interface DirectLabels : PlaybackProbe
+@end
+@implementation DirectLabels
+- (BOOL)drawLabelStrip:(NSArray *)chapters geometry:(NSData *)geometry excluding:(long)first and:(long)second {
+    return NO;
+}
+@end
+static NSData *bottomRow(Timeline *view,int scale){
+    NSInteger w=NSWidth(view.bounds)*scale,h=NSHeight(view.bounds)*scale;
+    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    bitmap.size=view.bounds.size;
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    [view drawDynamic];
+    [NSGraphicsContext restoreGraphicsState];
+    NSInteger rows=10*scale;
+    return [NSData dataWithBytes:bitmap.bitmapData+(h-rows)*bitmap.bytesPerRow length:rows*bitmap.bytesPerRow];
+}
+static void test_label_strip(void){
+    NSArray *chapters=@[ch(0,@"시작"),ch(48,@"Hello World"),ch(90,@"Double and single precision"),
+                         ch(196,@"한글과 Latin 🇰🇷"),ch(260,@"결론")];
+    for(int mode=CB_MODE_TIMELINE;mode<=CB_MODE_WIDE;mode++){
+        NSRect frame=NSMakeRect(0,0,555,30);
+        PlaybackProbe *cached=[[PlaybackProbe alloc] initWithFrame:frame];
+        DirectLabels *direct=[[DirectLabels alloc] initWithFrame:frame];
+        for(Timeline *v in @[cached,direct]){
+            v.displayMode=mode;[v acceptState:state(chapters,22)];
+        }
+        for(int scale=1;scale<=3;scale++){
+            NSData *reference=bottomRow(direct,scale);
+            assert([bottomRow(cached,scale) isEqual:reference]);
+            NSBitmapImageRep *strip=[cached valueForKey:@"labelStrip"];
+            assert(strip.pixelsWide==555*scale && strip.pixelsHigh==10*scale);
+            assert([bottomRow(cached,scale) isEqual:reference]);
+            assert([cached valueForKey:@"labelStrip"]==strip);
+        }
+        NSBitmapImageRep *before=[cached valueForKey:@"labelStrip"];
+        NSMutableArray *changed=[chapters mutableCopy];changed[2]=ch(90,@"New label");
+        for(Timeline *v in @[cached,direct])[v acceptState:state(changed,22)];
+        assert([bottomRow(cached,3) isEqual:bottomRow(direct,3)]);
+        assert([cached valueForKey:@"labelStrip"]!=before);
+        [cached clearState];assert(![cached valueForKey:@"labelStrip"]);
+    }
+    puts("PASS: cached and direct chapter labels match at 1x, 2x and 3x, including title changes");
+}
+static void test_playback_delivery(void){
+    [NSApplication sharedApplication];
+    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:555 pixelsHigh:30 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    PlaybackProbe *track=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    NSWindow *host=[[NSWindow alloc] initWithContentRect:track.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+    host.contentView=track;
+    NSMutableDictionary *playing=[state(@[ch(0,@"A"),ch(120.06,@"B")],120) mutableCopy];
+    playing[@"paused"]=@NO;playing[@"advancing"]=@YES;
+    [track acceptState:playing.copy];[track drawDynamic];
+    assert(!track.timeFadeTimer && track.modeWakeTimer.valid && track.modeNextFrameTime==120.06);
+    track.repaints=0;playing[@"time"]=@120.04;[track acceptState:playing.copy];assert(!track.repaints);
+    playing[@"time"]=@120.06;[track acceptState:playing.copy];assert(track.repaints>0);
+    [track drawDynamic];assert(track.timeFadeTimer.valid && !track.modeWakeTimer);
+    [track stopTimeFadeTimer];host.contentView=nil;
+    for(int mode=CB_MODE_WIDE;mode<=CB_MODE_CAROUSEL;mode++){
+        PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+        v.displayMode=(CBDisplayMode)mode;
+        NSWindow *window=[[NSWindow alloc] initWithContentRect:v.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        window.contentView=v;
+        NSMutableDictionary *sample=[state(@[ch(0,@"A"),ch(120.1,@"B")],120) mutableCopy];
+        sample[@"duration"]=@863;
+        sample[@"paused"]=@NO;sample[@"advancing"]=@YES;
+        [v acceptState:sample.copy];
+        [v drawAlternateMode];
+        NSView *clock=[v valueForKey:@"readingSurface"];
+        if(@available(macOS 14.0,*)){
+            if([NSProcessInfo.processInfo.arguments containsObject:@"--legacy-clock"])assert(!clock);
+            else{
+                assert([clock isKindOfClass:NSClassFromString(@"CBClockView")] && !clock.hidden);
+                assert(NSWidth(clock.frame)>=48 && NSMaxX(clock.frame)<=NSWidth(v.bounds));
+                assert(![clock hitTest:NSMakePoint(1,1)]);
+            }
+        }else assert(!clock);
+        NSTimer *wake=v.modeWakeTimer;
+        assert(wake.valid && !v.timeFadeTimer && v.modeFrameTime==120 && v.modeNextFrameTime==120.1);
+        v.repaints=0;
+        for(int i=1;i<=9;i++){
+            sample[@"time"]=@(120+i*.01);
+            [v acceptState:sample.copy];
+            assert([v.state[@"time"] isEqual:sample[@"time"]]);
+        }
+        assert(v.repaints==0 && v.modeWakeTimer==wake);
+        sample[@"time"]=@120.1;
+        [v acceptState:sample.copy];
+        assert(v.repaints>0); // chapter boundary
+        v.repaints=0;sample[@"time"]=@119.99;
+        [v acceptState:sample.copy];assert(v.repaints>0); // backward jump
+        sample[@"time"]=@120.05;
+        for(NSString *key in @[@"paused",@"seeking",@"scrubbing",@"scrubSettling"]){
+            id original=sample[key];
+            v.repaints=0;sample[key]=@YES;
+            [v acceptState:sample.copy];assert(v.repaints>0);
+            sample[key]=original;[v acceptState:sample.copy];
+        }
+        v.repaints=0;sample[@"rate"]=@2;
+        [v acceptState:sample.copy];assert(v.repaints>0);
+        sample[@"time"]=@119.9;[v acceptState:sample.copy];[v drawAlternateMode];
+        assert(v.modeNextFrameTime==120 && v.modeWakeTimer.isValid); // whole second
+        v.repaints=0;[v.modeWakeTimer fire];
+        assert(v.repaints>0 && !v.modeWakeTimer);
+        v.repaints=0;sample[@"time"]=@119.92;
+        [v acceptState:sample.copy];assert(v.repaints>0); // no future wake
+        [v drawAlternateMode];
+        // Touch movement drives local display updates. Neither a stationary
+        // finger nor a repeated bridge reply should drive a 60 Hz redraw.
+        v.dragging=YES;v.dragVideoID=sample[@"id"];[v drawAlternateMode];
+        assert(!v.timeFadeTimer && !v.modeWakeTimer && v.modeNextFrameTime==0);
+        v.repaints=0;[v acceptState:sample.copy];
+        sample[@"time"]=@119.95;[v acceptState:sample.copy];
+        assert(v.repaints==0);
+        v.modeInputRect=NSMakeRect(0,0,350,30);
+        [v updateDragX:70];assert(v.repaints>0);
+        v.repaints=0;[v updateDragX:70];assert(v.repaints==0);
+        [v updateDragX:90];assert(v.repaints>0);
+        v.dragging=NO;v.dragVideoID=nil;
+        v.pendingVideoID=sample[@"id"];v.pendingTime=130;v.pendingDeadline=CACurrentMediaTime()+2;
+        v.seekState=CB_SEEK_DELIVERED;[v drawAlternateMode];
+        v.repaints=0;[v acceptState:sample.copy];assert(!v.repaints && v.pendingSeek);
+        [v finishSeek:CB_SEEK_CONFIRMED];assert(v.repaints>0);
+        v.repaints=0;sample[@"chapters"]=@[ch(0,@"Changed"),ch(120.1,@"B")];
+        [v acceptState:sample.copy];assert(v.repaints>0);
+        v.dragging=YES;[v selectRemainingTime:YES];[v drawAlternateMode];
+        assert(!v.modeWakeTimer && v.modeNextFrameTime==0);
+        if(v.clockFading)assert(v.timeFadeTimer.isValid);
+        if(clock){
+            assert(clock.subviews.firstObject.hidden && !clock.hidden);
+            assert([[v valueForKey:@"sentReading"] isEqual:@"−12:24"]);
+            v.dragging=NO;[v drawAlternateMode];
+            if(!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+                assert(!clock.subviews.firstObject.hidden);
+        }
+        [v stopTimeFadeTimer];
+        window.contentView=nil;
+        assert(!clock || clock.hidden);
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    puts("PASS: live playback timer, time-only samples and immediate input/metadata changes");
+}
 static void test_carousel_pan(void){
     const double view=320,length=1500;
     assert(cb_pan_drag(320,200,60,90)==60);
@@ -84,6 +240,7 @@ static void test_wide_title_scroll(void){
 @property(copy) NSString *reading;
 @end
 @implementation ClockProbe
+- (CGFloat)readingWidthForTotal:(NSString *)total { return 58; }
 - (void)resetReading { self.reading=nil; }
 - (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate {
     self.updates++;self.reading=text;
@@ -98,11 +255,14 @@ static void test_clock_delivery(void){
     assert(duration);
     [v setValue:duration forKey:@"durationView"];
     NSDictionary *font=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:15 weight:NSFontWeightRegular]};
+    CGFloat clockWidth=[v clockWidthForTotal:@"5:00" attributes:font];
     void (^draw)(double,CGFloat)=^(double t,CGFloat alpha){
         NSString *s=[v clockAt:t duration:300 total:@"5:00"];
-        [v drawClockLabel:s rect:NSMakeRect(420,0,135,30) attributes:font alpha:alpha upper:NO];
+        [v drawClockLabel:s rect:NSMakeRect(555-clockWidth,0,clockWidth,30) attributes:font alpha:alpha upper:NO];
     };
     for(int i=0;i<600;i++)draw(12+i/60.,1);
+    assert(NSWidth(probe.frame)>=58 && NSMaxX(probe.frame)==NSMinX(duration.frame));
+    assert(floor(NSMinX(duration.frame))==NSMinX(duration.frame) && NSMaxX(duration.frame)<=555);
     assert(probe.updates==10);assert([probe.reading isEqual:@"0:21"]);
     assert([[duration valueForKey:@"text"] isEqual:@" / 5:00"]);
     v.remainingTime=YES;
@@ -116,6 +276,8 @@ static void test_clock_delivery(void){
     assert(probe.updates==13 && !probe.hidden && !duration.hidden);
 }
 int main(void){@autoreleasepool{
+    test_playback_delivery();
+    test_label_strip();
     test_clock_delivery();
     assert(cb_clock_phase(-1,1,0)==-1);
     assert(cb_clock_phase(-1,1,.12)==0);
@@ -205,6 +367,19 @@ int main(void){@autoreleasepool{
     [v updateAlternateLayoutAt:3.1 time:1];
     [v updateAlternateLayoutAt:3.2 time:101];
     [v updateAlternateLayoutAt:3.31 time:101];assert(v.wideTitleFade.alpha==0&&[v.wideShownTitleKey.lastObject isEqual:@"End"]);
+    // Chapter text changes while a website drag is held, but the axis stays
+    // fixed even if the initial layout was in the middle of a resize.
+    [v updateAlternateLayoutAt:3.42 time:101];
+    NSRect heldTrack=v.modeTrackRect;
+    NSMutableDictionary *web=[state(chapters,101) mutableCopy];
+    web[@"scrubbing"]=@YES;web[@"scrubTime"]=@11;
+    [v acceptState:web.copy];
+    for(int i=0;i<80;i++)[v updateAlternateLayoutAt:4+i/60. time:11];
+    assert(NSEqualRects(heldTrack,v.modeTrackRect)&&[v.wideShownTitleKey.lastObject isEqual:chapters[1][@"title"]]);
+    web[@"scrubbing"]=@NO;web[@"scrubSettling"]=@YES;[v acceptState:web.copy];
+    [v updateAlternateLayoutAt:6 time:11];assert(NSEqualRects(heldTrack,v.modeTrackRect));
+    [v acceptState:state(chapters,11)];[v updateAlternateLayoutAt:7 time:11];[v updateAlternateLayoutAt:8 time:11];
+    assert(NSWidth(v.modeTrackRect)<NSWidth(heldTrack));
     // Restore the long-title geometry before the existing input checks.
     [v resetModeLayout];[v updateAlternateLayoutAt:3.5 time:11];
     __block int seeks=0;__block double target=-1;v.command=^(NSString *op,double t,NSString *g){(void)g;if([op isEqual:@"seek"]){seeks++;target=t;}};

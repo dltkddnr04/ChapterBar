@@ -140,6 +140,10 @@ open build/ChapterBar.app
 
 Uses private macOS APIs. Compatibility may vary by macOS version.
 
+Run `bash tools/profile-clock.sh wide 12` to profile the clock without Safari. The [clock performance report (Korean)](docs/clock-performance.md) covers the v0.3.47 baseline, native numeric transitions and alternative renderers.
+
+In v0.4.0, YouTube and Touch Bar scrubbing follow the latest position at display cadence. See [measurements on YouTube (Korean)](docs/scrub-performance.md) for the test setup and limitations.
+
 </details>
 
 <details>

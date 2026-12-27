@@ -17,6 +17,17 @@ int main(void){
     tb_scrub_blend_sample(&b,5,3.0);
     tb_scrub_blend_sample(&b,45,3.01);
     assert(b.duration<=CB_ANIMATION_FRAME_INTERVAL+1e-8);
+    // Two consecutive forward updates leave a display sample available
+    // even when the next Safari response misses a frame.
+    double frame=CB_ANIMATION_FRAME_INTERVAL;
+    tb_scrub_blend_sample(&b,55,3.01+frame);
+    double middle=tb_scrub_blend_value(b,3.01+2*frame);
+    assert(middle>45&&middle<55);
+    tb_scrub_blend_sample(&b,55,3.01+2*frame);
+    assert(tb_scrub_blend_value(b,3.01+3.1*frame)==55);
+    tb_scrub_blend_sample(&b,65,3.01+3.2*frame);
+    tb_scrub_blend_sample(&b,35,3.01+4*frame);
+    assert(b.duration==frame&&tb_scrub_blend_value(b,3.01+5.1*frame)==35);
     for(int i=0;i<2000;i++){
         double now=4+i*.011,target=100+50*sin(i*.22);
         double start=tb_scrub_blend_value(b,now);

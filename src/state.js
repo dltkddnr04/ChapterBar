@@ -5,12 +5,17 @@
   const urlID=watch?new URL(location.href).searchParams.get('v'):null;
   if(native&&(native.id!==urlID||native.video!==v||native.player!==p||p?.classList.contains('ad-showing')))native.release(false);
   else if(native&&!p?.contains(native.bar))native.release('cancel');
-  if(!watch)return JSON.stringify({active:false});
-  if(!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return JSON.stringify({active:false});
-  const id=urlID; if(!id)return JSON.stringify({active:false});
+  const inactive=()=>{
+    // An ad or an SPA navigation can swallow pointer-up, then restore the
+    // same player nodes. Never resume an old gesture on the next video.
+    window.__chapterBarBrowserScrubV1?.bind?.(null);
+    return JSON.stringify({active:false});
+  };
+  if(!watch||!urlID||!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return inactive();
+  const id=urlID;
   const flexy=document.querySelector('ytd-watch-flexy');
-  const flexID=flexy?.getAttribute('video-id'); if(flexID&&flexID!==id)return JSON.stringify({active:false});
-  const playerID=p.getVideoData?.()?.video_id; if(playerID&&playerID!==id)return JSON.stringify({active:false});
+  const flexID=flexy?.getAttribute('video-id'); if(flexID&&flexID!==id)return inactive();
+  const playerID=p.getVideoData?.()?.video_id; if(playerID&&playerID!==id)return inactive();
   // Keep a document-scoped presentation revision, including transitions that
   // happen entirely between two native polls (leave tab, then return).
   if(!window.__chapterBarPresentationV1){
@@ -45,9 +50,9 @@
   // Install both pointer and mouse capture: Safari fullscreen can deliver a
   // compatibility mouse sequence even when PointerEvent is available.
   let browser=window.__chapterBarBrowserScrubV1;
-  if(browser&&browser.version!==8){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
+  if(browser&&browser.version!==9){browser.dispose();delete window.__chapterBarBrowserScrubV1;browser=null;}
   if(!browser&&typeof document.addEventListener==='function'&&typeof window.addEventListener==='function'){
-    browser={version:8,id:null,player:null,video:null,active:false,time:0,pendingX:null,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
+    browser={version:9,id:null,player:null,video:null,active:false,time:0,pendingX:null,pointer:null,kind:null,bar:null,settle:null,preview:null,initialMedia:null,initialSlider:null,fullscreenAt:(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen)?Date.now():-Infinity};
     const b=browser;
     const clock=()=>Date.now();
     const stop=()=>{b.active=false;b.pendingX=null;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
@@ -62,7 +67,7 @@
     const bind=target=>{
       if(!target){stop();return false;}
       if(b.id!==target.id||b.video!==target.video)stop();
-      if(b.player!==target.player&&b.active){b.bar=null;b.pendingX=null;}
+      if(b.player!==target.player&&b.active)b.bar=null;
       Object.assign(b,target);return true;
     };
     const validBar=bar=>bar&&b.player?.contains(bar);
@@ -100,11 +105,14 @@
       return Math.max(0,Math.min(b.video.duration,t));
     };
     const tooltip=()=>{
-      const el=b.player?.querySelector?.('.ytp-tooltip.ytp-preview .ytp-tooltip-text, .ytp-tooltip.ytp-preview .ytp-tooltip-progress-bar-pill-time-stamp');
-      if(!el||!el.getClientRects?.().length)return null;
+      // Current YouTube markup can put an empty .ytp-tooltip-text before
+      // the actual timestamp. Avoid a layout read for empty/non-clock text.
+      const el=b.player?.querySelector?.('.ytp-tooltip.ytp-preview .ytp-tooltip-progress-bar-pill-time-stamp')||
+        b.player?.querySelector?.('.ytp-tooltip.ytp-preview .ytp-tooltip-text');
+      if(!el)return null;
       // Only parse a standalone clock, never a title, count, or localized prose.
       const str=String(el.textContent||'').trim();
-      if(!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(str))return null;
+      if(!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(str)||!el.getClientRects?.().length)return null;
       const parts=str.split(':').map(Number);if(parts.slice(1).some(x=>x>=60))return null;
       const t=parts.reduce((a,x)=>a*60+x,0);
       return t>=0&&t<=b.video.duration+.5?Math.min(t,b.video.duration):null;
@@ -112,6 +120,7 @@
     const preview=()=>{
       // Coalesce high-rate trusted pointer events. Read the bar geometry
       // once per preview sample rather than forcing layout on each move.
+      if(!validBar(b.bar))b.bar=b.player.querySelector?.('.ytp-progress-bar');
       if(b.pendingX!==null){sampleX(b.pendingX);b.pendingX=null;}
       const actual=b.video.currentTime,value=slider(),tip=tooltip();
       // Preserve YouTube's semantic preview when its mapping differs from
@@ -141,18 +150,18 @@
       b.kind=kind(e);b.pointer=b.kind==='pointer'?e.pointerId:0;b.active=true;
     };
     const down=e=>{
-      if(e.isTrusted!==true||e.button!==0||e.isPrimary===false||!bind(current())||b.active)return;
+      if(e.isTrusted!==true||e.button!==0||e.isPrimary===false||b.active||!bind(current()))return;
       const bar=barAt(e);if(bar)begin(e,bar);
     };
     const move=e=>{
       if(e.isTrusted!==true||e.isPrimary===false)return;
       // Reject compatibility mouse duplicates and idle hover before DOM discovery.
       if(b.active?!matches(e):!(e.buttons&1))return;
-      if(!bind(current()))return;
       if(b.active){
         if(e.buttons===0&&e.pointerType!=='touch'){stop();return;}
-        if(validBar(b.bar)&&Number.isFinite(e.clientX))b.pendingX=e.clientX;
-        else sample(e);
+        // The reader and pointer-up both revalidate the player before
+        // consuming the latest move. No DOM or player API calls per move.
+        if(Number.isFinite(e.clientX))b.pendingX=e.clientX;
         return;
       }
       // A fullscreen transition can swallow the first down. Recover only from
@@ -160,7 +169,7 @@
       if(!(e.buttons&1))return;
       // Synthetic native scrubbing can set ytp-scrubbing itself. Only a
       // genuine browser down may preempt that active native gesture.
-      if(window.__chapterBarNativeScrubV1)return;
+      if(window.__chapterBarNativeScrubV1||!bind(current()))return;
       const bar=barAt(e);
       const playerScrubbing=b.player.classList.contains('ytp-scrubbing');
       if(playerScrubbing||(bar&&clock()-b.fullscreenAt<2000)){
@@ -171,6 +180,7 @@
     const up=e=>{
       if(e.isTrusted!==true||!matches(e))return;
       if(e.type==='pointercancel'){stop();return;}
+      if(!bind(current())||!matches(e))return;
       // Do not resample mouse-up: the player may already have changed its
       // geometry or switched out of fine scrubbing. Never pin that estimate.
       // Consume the last held move even if release beats the next bridge read.
@@ -206,9 +216,9 @@
       return {scrubbing:false,scrubSettling:false,scrubTime:null,scrubSource:'media-clock'};
     };
     const fullscreen=()=>{b.fullscreenAt=clock();bind(current());if(b.active){b.bar=null;b.pendingX=null;}};
-    // Blur can interrupt the down/up sequence during fullscreen transition.
-    // Clear ownership and let the next held move recover it.
-    const blur=()=>{stop();};
+    // The capture listener also sees ytd-app lose focus to the slider
+    // immediately after pointer-down. Only a window blur ends the gesture.
+    const blur=e=>{if(!e.target||e.target===window)stop();};
     const visibility=()=>{if(document.visibilityState==='hidden')stop();else b.fullscreenAt=clock();};
     const handlers=[['pointerdown',down],['pointermove',move],['pointerup',up],['pointercancel',up],['mousedown',down],['mousemove',move],['mouseup',up],['blur',blur],['pagehide',stop]];
     for(const [name,fn] of handlers)window.addEventListener(name,fn,true);

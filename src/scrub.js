@@ -46,11 +46,35 @@
       if(!bar||!p.contains(bar)||typeof MouseEvent!=='function')return unavailable();
       s={version:2,id,video:v,player:p,bar,gesture,initialTime:v.currentTime,wasPlaying:!v.paused&&!v.ended,timer:null,lastTarget:null,point:null,down:false};
       const session=s;
+      // YouTube gives each chapter its own pixel range, with fixed gaps
+      // between ranges. A single linear projection can miss by many seconds.
+      // Discover the nodes once per gesture, then read only the target rect
+      // alongside the bar rect so a resize does not invalidate the mapping.
+      const snapshot=window.__chapterBarStateSnapshot;
+      const chapters=snapshot?.id===id&&snapshot.duration===v.duration?snapshot.chapters:null;
+      const nodes=chapters?.length>1?bar.querySelectorAll?.('.ytp-chapter-hover-container'):null;
+      const chapterX=(position,r)=>{
+        if(!nodes||nodes.length!==chapters.length||snapshot.duration!==v.duration)return null;
+        let lo=0,hi=chapters.length;
+        while(lo+1<hi){const mid=(lo+hi)>>1;if(chapters[mid].start<=position)lo=mid;else hi=mid;}
+        const a=chapters[lo].start,b=chapters[lo+1]?.start??v.duration,node=nodes[lo];
+        if(!(a<=position&&position<=b&&b>a)||!bar.contains(node))return null;
+        const c=node.getBoundingClientRect();
+        if(!(c.width>0&&c.left>=r.left-1&&c.left+c.width<=r.left+r.width+1))return null;
+        // WebKit exposes integer MouseEvent coordinates. Choose the closest
+        // representable pixel rather than truncating toward the previous one.
+        const pixel=Math.round(c.left+(position-a)/(b-a)*c.width);
+        // Stay out of inter-chapter gaps on both sides, including when
+        // fractional layout coordinates round to an adjacent segment.
+        const left=lo?Math.floor(c.left)+1:Math.ceil(c.left);
+        const right=lo+1<chapters.length?Math.ceil(c.left+c.width)-1:Math.floor(c.left+c.width);
+        return left<=right?Math.max(left,Math.min(right,pixel)):null;
+      };
       s.emit=(type,position,buttons,over=false)=>{
         if(!same()||!p.contains(session.bar))return false;
         const r=session.bar.getBoundingClientRect();
         if(!r||!Number.isFinite(r.left)||!Number.isFinite(r.top)||!Number.isFinite(r.width)||!Number.isFinite(r.height)||r.width<=0||r.height<=0)return false;
-        const x=r.left+Math.max(0,Math.min(1,position/v.duration))*r.width,y=r.top+r.height/2;
+        const x=chapterX(position,r)??(r.left+Math.max(0,Math.min(1,position/v.duration))*r.width),y=r.top+r.height/2;
         const target=document.elementFromPoint?.(Math.max(r.left+.01,Math.min(r.left+r.width-.01,x)),y);
         const receiver=target&&session.bar.contains?.(target)?target:session.bar;
         receiver.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons,relatedTarget:over?null:undefined}));
@@ -85,7 +109,8 @@
         }
         return released;
       };
-      s.lost=()=>session.release('cancel');
+      // Focus can move between descendants of the player during mouse-down.
+      s.lost=e=>{if(e.type!=='blur'||!e.target||e.target===window)session.release('cancel');};
       s.visibility=()=>{if(document.visibilityState==='hidden')session.release('cancel');};
       window.__chapterBarNativeScrubV1=s;
       window.addEventListener('pagehide',s.lost,true);
@@ -115,21 +140,16 @@
       const near=x=>Number.isFinite(x)&&Math.abs(x-target)<=.75;
       return {media:near(v.currentTime),slider:near(slider),seeking:!!v.seeking,playerScrubbing:!!p.classList.contains('ytp-scrubbing')};
     };
-    const before=evidence();
     if(ending){
       const delivered=s.release('commit');
-      // The synthetic pointer is quantized to the full YouTube progress bar.
-      // A chapter-local commit must preserve its exact bounded target even
-      // when that pointer rounds into an adjacent chapter. Only the final
-      // commit uses the media clock; previews remain native UI gestures.
       const after=evidence();
-      // Dispatch success is not proof of a seek: synthetic mouse-up can be
-      // ignored or the progress UI can disappear during a native gesture.
-      // A pending real media seek is allowed to settle for unbounded scrubs.
-      if(bounded||!delivered||(!after.media&&!after.seeking))return commitDirect();
+      // A pending seek can itself be for the wrong pixel. Correct it only
+      // on release, allowing small media-clock rounding errors.
+      if(bounded||!delivered||!Number.isFinite(v.currentTime)||Math.abs(v.currentTime-t)>.01)return commitDirect();
       window.__chapterBarCommandEvidence={op,gesture,target:t,delivered,observed:after.media||after.slider||after.seeking,confirmed:delivered&&after.media&&!v.seeking};
       return delivered?'ok':'scrub-ui-unavailable';
     }
+    const before=evidence();
     window.__chapterBarCommandEvidence={op,gesture,target:t,delivered:true,observed:before.media||before.slider||before.seeking||before.playerScrubbing,confirmed:false};
     return 'ok';
   }

@@ -46,9 +46,63 @@ assert.equal(a.v.currentTime,99.75);assert.equal(a.v.paused,true);
 assert.equal(a.send('scrubEnd',20,'bad',[100,10]),'invalid');
 a=setup();a.send('scrubPreview',50,'bounded',[10,99.75]);a.send('scrubEnd',-1,'bounded',[10,99.75]);assert.equal(a.v.currentTime,10);assert.equal(a.v.paused,false);
 console.log('PASS: bounded carousel scrub commit stays inside chapter despite rounded player mouse-up');
+{
+  // YouTube gives individual chapters a different scale. Test with a
+  // conspicuous gap, then resize and detach the target during the gesture.
+  const r=setup(true);r.poll();
+  r.window.__chapterBarStateSnapshot={id:'abc',duration:300,chapters:[{start:0},{start:100}]};
+  const bar=r.p.querySelector('.ytp-progress-bar');
+  let width=360,attached=true,scans=0;
+  const nodes=[{getBoundingClientRect:()=>({left:100,width:200})},
+               {getBoundingClientRect:()=>({left:340,width})}];
+  bar.querySelectorAll=()=>{scans++;return nodes;};
+  bar.contains=node=>node===bar||(attached&&nodes.includes(node));
+  assert.equal(r.send('scrubPreview',200),'ok');assert.equal(r.events.at(-1).clientX,520);
+  r.send('scrubPreview',100);assert.equal(r.events.at(-1).clientX,341);
+  r.send('scrubPreview',99.99);assert.equal(r.events.at(-1).clientX,299);
+  nodes[0].getBoundingClientRect=()=>({left:100.25,width:199.5});
+  r.send('scrubPreview',99.98);assert.equal(r.events.at(-1).clientX,299);
+  nodes[0].getBoundingClientRect=()=>({left:100,width:200});
+  width=320;r.send('scrubPreview',200);assert.equal(r.events.at(-1).clientX,500);
+  r.send('scrubPreview',50);assert.equal(r.events.at(-1).clientX,200);
+  attached=false;r.send('scrubPreview',150);assert.equal(r.events.at(-1).clientX,400);
+  assert.equal(scans,1);assert.equal(r.v.currentTime,42);assert.deepEqual(r.seeks,[]);
+  // A dispatched mouse-up can report seeking=true for a wrong rounded
+  // position. Only a verified release may correct the final media time.
+  attached=true;width=360;r.v.seeking=true;
+  assert.equal(r.send('scrubEnd',200.123),'ok');
+  assert.equal(r.window.__chapterBarCommandEvidence.fallback,true);
+  assert.equal(r.v.currentTime,200.123);assert.equal(r.v.paused,true);
+}
+console.log('PASS: chapter gaps, resize, detached segment, and a wrong in-flight seek on release');
 a=setup();a.send('scrubPreview',20);a.expire();assert.equal(a.v.paused,false);assert.equal(a.timers.size,0);assert.equal(a.v.currentTime,42);
 a=setup();a.send('scrubPreview',20);a.send('scrubCancel');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,42);
 a=setup();a.send('scrubPreview',20);a.window.emit('blur');assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,42);
+// In WebKit a captured blur from ytd-app follows pointerdown and mousedown
+// when YouTube transfers focus to the progress bar.
+a=setup();a.poll();a.window.emit('pointerdown',a.event(200));a.window.emit('mousedown',a.event(200));
+a.window.emit('blur',{target:{tagName:'YTD-APP'}});a.window.emit('pointermove',a.event(500));
+assert.equal(a.poll(true).scrubTime,200);
+a.window.emit('blur',{target:a.window});assert.equal(a.poll(true).scrubbing,false);
+a.send('scrubPreview',65);a.window.emit('blur',{target:a.p});
+assert.ok(a.window.__chapterBarNativeScrubV1);assert.equal(a.v.paused,true);
+a.window.emit('blur',{target:a.window});assert.equal(a.window.__chapterBarNativeScrubV1,undefined);
+assert.equal(a.v.paused,false);assert.equal(a.v.currentTime,42);
+console.log('PASS: player focus transfer preserves both gestures and window blur cancels them');
+for(const state of ['ad','route','metadata']){
+  a=setup();a.poll();a.window.emit('pointerdown',a.event(200));a.window.emit('pointermove',a.event(550));
+  const oldURL=a.location.href;
+  if(state==='ad')a.p.classList.contains=name=>name==='ad-showing';
+  if(state==='route')a.location.href='https://www.youtube.com/watch?v=xyz';
+  if(state==='metadata')a.v.duration=NaN;
+  assert.equal(a.poll(true).active,false);
+  a.location.href=oldURL;a.v.duration=300;a.p.classList.contains=()=>false;
+  assert.equal(a.poll(true).scrubbing,false);
+}
+a=setup();a.poll();a.window.emit('pointerdown',a.event(200));
+a.window.emit('pointermove',a.event(450));a.replacePlayer();
+assert.equal(a.poll(true).scrubTime,150,'rebind to the same video using the new bar geometry');
+console.log('PASS: inactive reads clear lost releases and same-video replacement retains pending movement');
 a=setup();a.send('scrubPreview',20);a.location.href='https://www.youtube.com/watch?v=other';a.expire();assert.equal(a.v.paused,true);
 a=setup();assert.equal(a.poll().scrubbing,false);a.window.emit('pointermove',a.event(400));assert.equal(a.poll().scrubbing,false);
 a.window.emit('pointerdown',a.event(400,{isTrusted:false}));assert.equal(a.poll().scrubbing,false);
@@ -211,9 +265,15 @@ console.log('PASS: fractional bidirectional scrub and metadata deferral for both
 
 a=setup();a.poll();a.window.emit('pointerdown',a.event(200));a.poll(true);
 const reads=a.layoutReads();
+let moveLookups=0;
+const findElement=a.document.querySelector;
+a.document.querySelector=s=>{moveLookups++;return findElement(s);};
+a.p.getVideoData=()=>{moveLookups++;return {video_id:'abc'};};
 for(let x=201;x<=400;x++)a.window.emit('pointermove',a.event(x));
 assert.equal(a.layoutReads(),reads);
+assert.equal(moveLookups,0,'no DOM discovery or player API calls during a held pointer burst');
 assert.equal(a.poll(true).scrubTime,150);
+assert.ok(moveLookups>0,'the consumer revalidates the player');
 assert.equal(a.layoutReads(),reads+1);
 console.log('PASS: coalesced trusted pointer events require one layout sample per read');
 

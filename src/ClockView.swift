@@ -50,8 +50,10 @@ private struct DigitCell: View {
                 }
             }
             .clipped()
-            .animation(delay.map { Animation.easeOut(duration: ClockWave.duration).delay($0) },
-                       value: character)
+            .animation(delay.map {
+                Animation.easeOut(duration: ClockWave.duration)
+                    .speed(native ? ClockWave.numericSpeed : 1).delay($0)
+            }, value: character)
     }
 }
 
@@ -59,22 +61,23 @@ private struct DigitCell: View {
 struct ClockDigits: View {
     @ObservedObject var model: ClockModel
     let native: Bool
-    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .regular)
-    private static let digitWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
 
     var body: some View {
         let snapshot = model.frame
         let characters = Array(snapshot.digits)
         HStack(spacing: 0) {
             DigitCell(character: snapshot.remaining ? "−" : " ", remaining: snapshot.remaining,
-                      delay: snapshot.signDelay, width: ("−" as NSString).size(withAttributes: [.font: Self.font]).width)
+                      delay: snapshot.signDelay, width: ClockWave.signWidth)
             ForEach(characters.indices, id: \.self) { index in
                 let character = characters[index]
                 if character.isNumber {
                     DigitCell(character: character, remaining: snapshot.remaining,
-                              delay: snapshot.delays[index], width: Self.digitWidth, native: native)
+                              delay: snapshot.delays[index], width: ClockWave.digitWidth, native: native)
                 } else {
                     Text(verbatim: String(character))
+                        .fixedSize()
+                        .frame(width: ClockWave.separatorWidth)
                 }
             }
         }
@@ -84,6 +87,8 @@ struct ClockDigits: View {
         .id(snapshot.generation)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .clipped()
+        // Composite just the changing reading, never the track or duration.
+        .drawingGroup()
         .allowsHitTesting(false)
     }
 }
@@ -102,10 +107,23 @@ struct ClockDigits: View {
 
     init() { root.masksToBounds = true }
 
+    private func line(for character: Character) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: String(character),
+            attributes: [.font: font, .foregroundColor: NSColor.white]))
+    }
+
+    func readingWidth(for total: String, scale: CGFloat) -> CGFloat {
+        // Each glyph has its own pixel-rounded backing, including the sign.
+        func width(_ c: Character) -> CGFloat {
+            ceil(CTLineGetTypographicBounds(line(for: c), nil, nil, nil) * scale) / scale
+        }
+        let digit = width("0"), separator = width(":")
+        return total.reduce(width("−")) { $0 + ($1 == ":" ? separator : digit) }
+    }
+
     private func bitmap(_ c: Character) -> CGImage {
         if let image = images[c] { return image }
-        let text = NSAttributedString(string: String(c), attributes: [.font: font, .foregroundColor: NSColor.white])
-        let line = CTLineCreateWithAttributedString(text)
+        let line = line(for: c)
         let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
         let width = Int(ceil(advance * scale))
         let height = Int(ClockWave.height * scale)
@@ -207,10 +225,70 @@ struct ClockDigits: View {
     }
 }
 
+// During a scrub, draw the same resting glyphs without publishing each
+// intermediate position to SwiftUI. Cache one small strip per backing scale.
+@available(macOS 14.0, *)
+@MainActor struct ClockAtlas {
+    let scale: CGFloat
+    private let pixels: [Character: CGImage]
+
+    init?(scale: CGFloat) {
+        let glyphs = "−:0123456789"
+        let model = ClockModel()
+        model.frame = ClockWave.Frame(text: glyphs, seconds: 0, remaining: true)
+        let content = ClockDigits(model: model, native: true)
+            .frame(width: ClockWave.readingWidth(for: model.frame.digits), height: ClockWave.height)
+            .environment(\.displayScale, scale)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = scale
+        // NSHostingView rasterizes with a flipped transform. Using the default
+        // cgImage and flipping only the finished pixels shifts the baseline.
+        var bitmap: CGImage?
+        renderer.render(rasterizationScale: scale) { size, draw in
+            let w = Int(size.width * scale), h = Int(size.height * scale)
+            guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            context.translateBy(x: 0, y: CGFloat(h))
+            context.scaleBy(x: scale, y: -scale)
+            draw(context)
+            bitmap = context.makeImage()
+        }
+        guard let image = bitmap else { return nil }
+        var x: CGFloat = 0
+        var cells = [Character: CGImage]()
+        for ch in glyphs {
+            let width = CGFloat(ClockWave.width(of: ch)) * scale
+            let rect = CGRect(x: x, y: 0, width: width, height: CGFloat(image.height))
+            guard let cell = image.cropping(to: rect) else { return nil }
+            cells[ch] = cell
+            x += width
+        }
+        self.scale = scale
+        pixels = cells
+    }
+
+    func draw(_ text: String, in bounds: CGRect, context: CGContext) {
+        var x = bounds.maxX
+        let y = ClockWave.offset(bounds.midY - ClockWave.height / 2, scale: scale)
+        for ch in text.reversed() {
+            guard let image = pixels[ch] else { continue }
+            let width = CGFloat(image.width) / scale
+            x -= width
+            context.draw(image, in: CGRect(x: x, y: y, width: width, height: ClockWave.height))
+        }
+    }
+}
+
 // The host is display-only. AppKit retains gesture ownership and clock layout.
 @available(macOS 14.0, *)
 @objc(CBClockView) final class ClockView: NSView {
+    // Match NSHostingView's coordinate system at the composition boundary.
+    override var isFlipped: Bool { true }
     private let model = ClockModel()
+    private var live: NSHostingView<ClockDigits>?
+    private var atlas: ClockAtlas?
+    private var preview: ClockWave.Frame?
     private var rolling = false
     private var strip: ClockStrip?
     private var backing: CGFloat { window?.backingScaleFactor ?? 2 }
@@ -218,9 +296,13 @@ struct ClockDigits: View {
         super.init(frame: frame)
         let args = ProcessInfo.processInfo.arguments
         let host: NSView
-        if args.contains("--native-clock") || args.contains("--custom-clock") {
+        if !args.contains("--bitmap-clock") {
             let swiftHost = NSHostingView(rootView: ClockDigits(model: model, native: !args.contains("--custom-clock")))
             swiftHost.sizingOptions = []
+            // The Touch Bar appearance substitutes different system font
+            // metrics at rest than numericText uses during the transition.
+            swiftHost.appearance = NSAppearance(named: .darkAqua)
+            live = swiftHost
             host = swiftHost
         } else {
             let pixels = ClockStrip()
@@ -241,23 +323,59 @@ struct ClockDigits: View {
     }
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        if let preview, atlas?.scale != backing {
+            model.frame = preview
+            clearPreview()
+        }
         needsLayout = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.clear(dirtyRect)
+        guard let preview else { return }
+        atlas?.draw(preview.text, in: bounds, context: context)
+    }
+    private func clearPreview() {
+        guard preview != nil else { return }
+        preview = nil
+        live?.isHidden = false
+        needsDisplay = true
     }
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    @objc(readingWidthForTotal:)
+    func readingWidth(for total: String) -> CGFloat {
+        strip?.readingWidth(for: total, scale: backing) ?? CGFloat(ClockWave.readingWidth(for: total))
+    }
+
     @objc(updateReading:elapsed:remaining:animate:)
     func update(_ text: String, elapsed: Int, remaining: Bool, animate: Bool) {
-        let old = model.frame
+        let old = preview ?? model.frame
         let stop = rolling && !animate
         rolling = animate
-        guard stop || old.text != text || old.remaining != remaining || old.seconds != elapsed else { return }
-        model.frame = old.next(text, seconds: elapsed, remaining: remaining, animate: animate)
+        guard stop || (animate && preview != nil) || old.text != text ||
+              old.remaining != remaining || old.seconds != elapsed else { return }
+        // On release, seed the native view with the final seek position.
+        // Only the next ordinary tick should animate.
+        let frame = old.next(text, seconds: elapsed, remaining: remaining, animate: animate && preview == nil)
+        if let live, !animate, old.seconds >= 0 {
+            if atlas?.scale != backing { atlas = ClockAtlas(scale: backing) }
+            if atlas != nil {
+                preview = frame
+                if !live.isHidden { live.isHidden = true }
+                needsDisplay = true
+                return
+            }
+        }
+        model.frame = frame
+        clearPreview()
         strip?.display(model.frame, size: bounds.size, scale: backing, animate: animate)
     }
 
     @objc func resetReading() {
         rolling = false
+        clearPreview()
         strip?.clear()
         if model.frame.seconds >= 0 { model.frame = ClockWave.Frame(generation: model.frame.generation + 1) }
     }

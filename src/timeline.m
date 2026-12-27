@@ -65,6 +65,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 @end
 // Only a small, display-only interface crosses the Swift/AppKit boundary.
 @protocol CBReadingSurface
+- (CGFloat)readingWidthForTotal:(NSString *)total;
 - (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate;
 - (void)resetReading;
 @end
@@ -82,6 +83,9 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
 }
 @end
 @interface Timeline ()
+@property(strong) NSBitmapImageRep *labelStrip;
+@property(strong) NSData *labelGeometry;
+@property long labelFirst,labelSecond;
 @property(strong) CBDurationView *durationView;
 @property(copy) NSString *cachedClock,*cachedTotal,*cachedReading;
 @property uint64_t cachedElapsed,cachedDuration;
@@ -143,6 +147,12 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     return _cachedClock;
 }
+- (CGFloat)clockWidthForTotal:(NSString *)total attributes:(NSDictionary *)attributes {
+    NSString *suffix=[@" / " stringByAppendingString:total];
+    CGFloat width=[[@"−" stringByAppendingString:total] sizeWithAttributes:attributes].width;
+    if(_readingSurface)width=fmax(width,[_readingSurface readingWidthForTotal:total]);
+    return ceil(width+[suffix sizeWithAttributes:attributes].width)+2;
+}
 - (void)resetReadingSurface {
     if(self.readingSurface && !self.readingSurface.hidden){
         self.readingSurface.hidden=YES;
@@ -171,7 +181,8 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
             suffix.textSize=[suffix.text sizeWithAttributes:attributes];
             suffix.needsDisplay=YES;
         }
-        CGFloat divider=NSMaxX(rect)-1-suffix.textSize.width;
+        // Keep the SwiftUI host on whole points, including the right edge.
+        CGFloat divider=floor(NSMaxX(rect)-1-suffix.textSize.width);
         NSRect tail=NSMakeRect(divider,NSMinY(rect),suffix.textSize.width+1,NSHeight(rect));
         NSRect frame=NSMakeRect(NSMinX(rect),NSMinY(rect),fmax(0,divider-NSMinX(rect)),NSHeight(rect));
         if(!NSEqualRects(suffix.frame,tail))suffix.frame=tail;
@@ -336,6 +347,36 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }];
     [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
 }
+- (void)scheduleFrameAt:(double)now continuous:(BOOL)continuous time:(double)t pointsPerSecond:(double)speed chapterEnd:(double)end {
+    self.modeNextFrameTime=0;
+    if(!continuous&&speed>0){
+        double rate=[self.state[@"rate"] doubleValue];
+        double delay=cb_playback_delay(t,rate,speed,end);
+        // A moving Timeline title must notice a collision early enough to
+        // finish fading the clock before their bounds meet.
+        if(self.renderedMode==CB_MODE_TIMELINE)
+            delay=fmin(delay,CB_CLOCK_PREFLIGHT_SECONDS-CB_FADE_OUT_SECONDS-CB_ANIMATION_FRAME_INTERVAL);
+        if(delay<=CB_ANIMATION_FRAME_INTERVAL)continuous=YES;
+        else {
+            self.modeFrameTime=t;
+            self.modeNextFrameTime=fmin(t+delay*rate,fmin(floor(t)+1,end));
+            if(self.modeWakeAt<=0||now+delay<self.modeWakeAt)self.modeWakeAt=now+delay;
+        }
+    }
+    [self updateTimeFadeTimer:continuous];
+    BOOL needsWake=!continuous&&self.window&&self.modeWakeAt>now;
+    if(self.modeWakeTimer&&(!needsWake||fabs(self.modeScheduledWakeAt-self.modeWakeAt)>.001)){
+        [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0;
+    }
+    if(needsWake&&!self.modeWakeTimer){
+        self.modeScheduledWakeAt=self.modeWakeAt;
+        __weak Timeline *weakSelf=self;
+        self.modeWakeTimer=[NSTimer timerWithTimeInterval:fmax(.001,self.modeWakeAt-CACurrentMediaTime()) repeats:NO block:^(NSTimer *timer){
+            Timeline *view=weakSelf;if(view.modeWakeTimer!=timer)return;view.modeWakeTimer=nil;view.modeScheduledWakeAt=0;view.needsDisplay=YES;
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:self.modeWakeTimer forMode:NSRunLoopCommonModes];
+    }
+}
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
     [self resetReadingSurface];
@@ -368,8 +409,29 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     [self stopHeatFade];
     [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
+    _labelGeometry=nil;_labelStrip=nil;
     self.clockTotalLabel=nil;self.clockReservedWidth=0;[self.titleWidths removeAllObjects];[self.bottomWidths removeAllObjects];[self.bottomFits removeAllObjects];
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+}
+// Polling and painting have separate cadences. A newer media sample within the
+// current frame still updates the extrapolation anchor, but must not restart
+// the paint timer. Keep all changes other than the media clock observable.
+- (BOOL)canReusePlaybackFrame:(NSDictionary *)sample {
+    if(self.state.count!=sample.count)return NO;
+    // While the local position owns the display, only input, confirmation
+    // and animation can move it. Still observe all non-time state changes.
+    if(!self.dragging&&!self.pendingSeek&&![sample[@"scrubbing"] boolValue]){
+        if(!self.modeWakeTimer.isValid || self.modeNextFrameTime<=0)return NO;
+        double t=[sample[@"time"] doubleValue];
+        if(t<self.modeFrameTime || t>=self.modeNextFrameTime)return NO;
+    }
+    NSDictionary *previous=self.state;
+    for(NSString *key in sample){
+        if([key isEqual:@"time"])continue;
+        id value=sample[key],old=previous[key];
+        if(value!=old && ![value isEqual:old])return NO;
+    }
+    return YES;
 }
 - (void)acceptState:(NSDictionary *)obj {
     double now=CACurrentMediaTime();
@@ -473,7 +535,7 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     }
     NSString *oldSource=self.state[@"scrubSource"],*newSource=obj[@"scrubSource"];
     if(([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue])&&![oldSource isEqual:newSource]&&[NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"scrub source=%@ preview=%@ actual=%@",newSource,obj[@"scrubTime"],obj[@"time"]);
-    BOOL redraw=![self.state isEqualToDictionary:obj]||self.dragging||self.pendingSeek;
+    BOOL redraw=![self.state isEqualToDictionary:obj]&&![self canReusePlaybackFrame:obj];
     self.state=obj;self.received=now;if(oldHeat!=self.heatImage||![oldState[@"chapters"] isEqual:obj[@"chapters"]]||![oldState[@"duration"] isEqual:obj[@"duration"]])self.staticView.needsDisplay=YES;if(redraw)self.needsDisplay=YES;
 }
 - (NSSize)intrinsicContentSize { return NSMakeSize(555,30); }
@@ -546,6 +608,37 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     TBScrubBlend blend=self.browserScrubBlend;
     double externalTime=[self.state[@"scrubbing"] boolValue]&&blend.valid?tb_scrub_blend_value(blend,now):[self.state[@"scrubTime"] isKindOfClass:NSNumber.class]?[self.state[@"scrubTime"] doubleValue]:0;
     return tb_clamp(external?externalTime:self.dragging?self.dragTime:self.pendingSeek?self.pendingTime:tb_display_time([self.state[@"time"] doubleValue],d,[self.state[@"rate"] doubleValue],elapsed,paused,seeking),0,d);
+}
+// Static labels share one 10 pt row at the destination resolution. The
+// geometry is immutable and replaced when titles, bounds or duration change.
+// In Timeline, the two labels exchanging roles still animate independently.
+- (BOOL)drawLabelStrip:(NSArray *)chapters geometry:(NSData *)geometry excluding:(long)first and:(long)second {
+    CGFloat scale=CGContextConvertSizeToDeviceSpace(NSGraphicsContext.currentContext.CGContext,CGSizeMake(1,0)).width;
+    if(!(scale>0&&scale<=4)||chapters.count<2)return NO;
+    NSInteger w=ceil(NSWidth(self.bounds)*scale),h=ceil(10*scale);
+    if(w<=0||w>16384)return NO;
+    NSBitmapImageRep *strip=_labelStrip;
+    if(!strip||_labelGeometry!=geometry||_labelFirst!=first||_labelSecond!=second||
+       strip.pixelsWide!=w||strip.pixelsHigh!=h||strip.size.height!=h/scale){
+        strip=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        if(!strip)return NO;
+        strip.size=NSMakeSize(w/scale,h/scale);
+        NSGraphicsContext *graphics=[NSGraphicsContext graphicsContextWithBitmapImageRep:strip];
+        if(!graphics)return NO;
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext=graphics;
+        CGContextClearRect(graphics.CGContext,(NSRect){NSZeroPoint,strip.size});
+        const TBSegment *segments=geometry.bytes;
+        for(NSUInteger i=0;i<chapters.count;i++){
+            if((long)i==first||(long)i==second)continue;
+            TBSegment seg=segments[i];
+            if(seg.width>0)[self drawBottomLabel:chapters[i][@"title"] inRect:NSMakeRect(seg.left,0,seg.width,10) alpha:1 moving:NO widths:NSZeroSize];
+        }
+        [NSGraphicsContext restoreGraphicsState];
+        _labelGeometry=geometry;_labelFirst=first;_labelSecond=second;_labelStrip=strip;
+    }
+    return [strip drawInRect:(NSRect){NSZeroPoint,strip.size}];
 }
 - (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths {
     if(!title.length||alpha<=0||NSWidth(rect)<=0)return;
@@ -686,7 +779,11 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
     else if(before.phase==TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_IN){
         NSString *old=self.shownChapterTitle;self.shownChapterTitle=self.otherChapterTitle;self.otherChapterTitle=old;
     }else if(before.phase!=TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_OUT){self.otherChapterTitle=activeChapter;}
+    long first=MIN(_chapterFade.shown.index,_chapterFade.other.index);
+    long second=MAX(_chapterFade.shown.index,_chapterFade.other.index);
+    BOOL cachedLabels=[self drawLabelStrip:cs geometry:self.geometrySegments excluding:first and:second];
     for(NSUInteger i=0;i<cs.count;i++){
+        if(cachedLabels&&(long)i!=_chapterFade.other.index)continue;
         TBSegment seg=cachedSegments[i];
         CGFloat left=seg.left,width=seg.width;
         double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
@@ -729,7 +826,11 @@ static void drawUpperLabel(NSString *label,NSRect rect,NSDictionary *attributes,
         if(!tb_time_side_fits(nextOverlay,_timeFade.side,x,span,timeWidth,6))desired=TB_TIME_HIDDEN;
     }
     BOOL animating=tb_time_fade_step(&_timeFade,desired,frameNow);
-    [self updateTimeFadeTimer:self.clockFading||animating||warmup||chapterAnimating||self.dragging||tb_scrub_blend_active(self.browserScrubBlend,frameNow)||(!paused&&!seeking&&rate!=0&&time<d)];
+    BOOL advancing=!self.dragging&&!self.pendingSeek&&!paused&&!seeking&&rate!=0&&time<d;
+    BOOL continuous=self.clockFading||animating||warmup||chapterAnimating||tb_scrub_blend_active(self.browserScrubBlend,frameNow);
+    double end=currentChapter!=NSNotFound&&currentChapter+1<cs.count?[cs[currentChapter+1][@"start"] doubleValue]:d;
+    self.modeWakeAt=0;
+    [self scheduleFrameAt:frameNow continuous:continuous time:time pointsPerSecond:advancing?span/d:0 chapterEnd:end];
     // Never discard nonzero clock alpha because its previous side collides.
     // Draw that side until the fade state reaches zero, then change sides.
     if(tb_time_should_draw(_timeFade)){

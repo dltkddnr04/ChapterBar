@@ -144,7 +144,9 @@ static id CBDecodeReply(NSString *text){
     self.bridgeRetryAt=CACurrentMediaTime()+tb_bridge_backoff(self.bridgeFailures);
 }
 - (TBSessionPhase)sessionPhase {
-    BOOL interactive=self.timeline.dragging||self.timeline.pendingSeek||[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue]||[self.timeline.state[@"seeking"] boolValue];
+    // A network-bound media seek can outlive the gesture by many seconds.
+    // Once settling and local confirmation have ended, use the idle cadence.
+    BOOL interactive=self.timeline.dragging||self.timeline.pendingSeek||[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
     return tb_session_phase(self.enabled,[self safariFront],self.setupWizard.isRunning,CACurrentMediaTime()<self.bridgeRetryAt,self.targetUncertain,self.targetState==CB_TARGET_VERIFIED&&self.timeline.state!=nil,interactive);
 }
 - (void)tick:(id)sender {
@@ -172,10 +174,13 @@ static id CBDecodeReply(NSString *text){
     }
     if(self.autoUpdateDrainingPoll||self.polling||self.busy||!self.stateJS||CACurrentMediaTime()<fmax(self.reopenNotBefore,self.bridgeRetryAt))return;
     double pollNow=CACurrentMediaTime();
-    BOOL browserScrub=[self.timeline.state[@"scrubbing"] boolValue]||[self.timeline.state[@"scrubSettling"] boolValue];
-    BOOL interactive=browserScrub||[self.timeline.state[@"seeking"] boolValue]||self.timeline.pendingSeek||self.timeline.dragging;
+    BOOL held=[self.timeline.state[@"scrubbing"] boolValue];
+    BOOL interactive=phase==TB_SESSION_INTERACTIVE;
     if(self.timeline.dragging&&self.timeline.moved&&pollNow-self.lastPreviewAt<.45)return;
-    if(pollNow-self.lastPollAt<tb_transition_poll_interval(self.timeline.state!=nil,self.targetUncertain,interactive,[self.timeline.state[@"paused"] boolValue],transitioning))return;
+    double pollInterval=tb_transition_poll_interval(self.timeline.state!=nil,self.targetUncertain,interactive,[self.timeline.state[@"paused"] boolValue],transitioning);
+    if(phase==TB_SESSION_INTERACTIVE&&!transitioning)
+        pollInterval=tb_scrub_follow_interval(held,pollNow-self.timeline.browserScrubBlend.at);
+    if(!tb_frame_due(pollNow-self.lastPollAt,pollInterval))return;
     BOOL fast=self.timeline.state&&!self.targetUncertain&&(interactive||pollNow-self.lastFullPollAt<1.0);
     NSString *routeDocument=self.timeline.state&&!self.targetUncertain?self.timeline.state[@"documentToken"]:nil;
     BOOL routeFullscreen=[self.timeline.state[@"fullscreenTarget"] boolValue];
@@ -190,7 +195,7 @@ static id CBDecodeReply(NSString *text){
     };
     // Full metadata refresh uses the cached raw route too. A missing reader
     // falls back to full discovery without executing a side effect.
-    NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"(()=>{if(window.__chapterBarOwner!=='%@')return '%@';return window.__chapterBarStateReaderV5(%@ [0],%@,%@ [1]);})()",self.bridgeOwner,cbRouteMiss,tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false",tokenJSON?:@"[\"\",\"\"]"]:nil;
+    NSString *fastJS=routeDocument.length?[NSString stringWithFormat:@"(()=>{if(window.__chapterBarOwner!=='%@')return '%@';const p=%@;return window.__chapterBarStateReaderV5(p[0],%@,p[1]);})()",self.bridgeOwner,cbRouteMiss,tokenJSON?:@"[\"\",\"\"]",fast?@"true":@"false"]:nil;
     self.requestState=cb_request_transition(self.requestState,CB_BEGIN_POLL);NSUInteger epoch=self.commandEpoch, presentation=self.presentationEpoch;
     BOOL resetDiscovery=self.discoveryResetPending;self.discoveryResetPending=NO;
     NSUInteger sequence=self.transitionSequence;double transitionStart=self.transitionStartedAt;
@@ -247,7 +252,10 @@ static id CBDecodeReply(NSString *text){
             // A touch may have moved several times while Safari was reading.
             // Send the current coordinate only after the reply verified identity.
             if(self.timeline.dragging&&self.timeline.moved)[self.timeline sendScrubPreview];
-            if([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||[obj[@"seeking"] boolValue]||self.timeline.pendingSeek)
+            // Wake immediately on discovery or if Safari took a whole frame.
+            // Otherwise the regular timer is already the next sampling point.
+            if((!interactive||tb_frame_due(bridgeEnd-pollNow,pollInterval))&&
+               ([obj[@"scrubbing"] boolValue]||[obj[@"scrubSettling"] boolValue]||self.timeline.pendingSeek))
                 dispatch_async(dispatch_get_main_queue(),^{if(presentation==self.presentationEpoch)[self tick:nil];});
         });
     }});
@@ -255,7 +263,8 @@ static id CBDecodeReply(NSString *text){
 - (void)togglePlayback:(id)sender {[self send:@"toggle" time:0 gesture:nil];}
 - (void)updatePlaybackButton {
     BOOL active=[self.timeline.state[@"active"] boolValue], paused=[self.timeline.state[@"paused"] boolValue];
-    self.playButton.enabled=active&&self.targetState==CB_TARGET_VERIFIED&&!self.busy&&!self.playbackRequest&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
+    BOOL enabled=active&&self.targetState==CB_TARGET_VERIFIED&&!self.busy&&!self.playbackRequest&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
+    if(self.playButton.enabled!=enabled)self.playButton.enabled=enabled;
     if(!active)return;
     NSImage *image=paused?self.playIcon:self.pauseIcon;
     // Both normal and alternate images agree; the native button's internal
@@ -265,8 +274,8 @@ static id CBDecodeReply(NSString *text){
         if(self.playButton.alternateImage!=image)self.playButton.alternateImage=image;
         if(self.playButton.state!=NSControlStateValueOff)self.playButton.state=NSControlStateValueOff;
     }
-    self.playButton.accessibilityLabel=paused?NSLocalizedString(@"Play", nil):NSLocalizedString(@"Pause", nil);
     if(self.lastPlaybackIcon!=(NSInteger)paused){
+        self.playButton.accessibilityLabel=paused?NSLocalizedString(@"Play", nil):NSLocalizedString(@"Pause", nil);
         self.lastPlaybackIcon=(NSInteger)paused;self.playButton.needsDisplay=YES;
         if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"playback icon: %@ (Safari paused=%d, asset=%@)",paused?@"play":@"pause",paused,image?@"available":@"missing");
     }
@@ -277,8 +286,8 @@ static id CBDecodeReply(NSString *text){
     // queued. Avoid repeated native context checks on every touch event.
     if([op isEqual:@"scrubPreview"]){
         if(self.busy||self.polling||[self.timeline.state[@"scrubbing"] boolValue])return;
-        if([self.lastPreviewGesture isEqualToString:gesture]&&fabs(t-self.lastPreviewTarget)<1e-6&&
-           CACurrentMediaTime()-self.lastPreviewAt<.40)return;
+        if(!tb_preview_due([self.lastPreviewGesture isEqualToString:gesture],CACurrentMediaTime()-self.lastPreviewAt,
+                           fabs(t-self.lastPreviewTarget)>=1e-6))return;
     }
     [self expireDeferredInput];
     TBSessionPhase phase=[self sessionPhase];
@@ -335,7 +344,7 @@ static id CBDecodeReply(NSString *text){
     // refreshes overdue metadata once the gesture has finished.
     BOOL full=!(preview||ending||cancel)&&CACurrentMediaTime()-self.lastFullPollAt>=2.0;
     // Keep steady-state messages short, just as in the measured F4 path.
-    NSString *invoke=[NSString stringWithFormat:@"window.__chapterBarCombinedV3(window.__chapterBarCommandV3,window.__chapterBarStateReaderV5,%@,%@[0],%@,%@[1],%@,%@[2],%@[3],%@[4])",json,params,fullscreenPredicate,params,full?@"false":@"true",params,params,params];
+    NSString *invoke=[NSString stringWithFormat:@"((p)=>window.__chapterBarCombinedV3(window.__chapterBarCommandV3,window.__chapterBarStateReaderV5,%@,p[0],%@,p[1],%@,p[2],p[3],p[4]))(%@)",json,fullscreenPredicate,full?@"false":@"true",params];
     NSString *direct=[NSString stringWithFormat:@"(()=>{if(window.__chapterBarOwner!=='%@'||window.__chapterBarProtocol!==11||typeof window.__chapterBarCommandV3!=='function'||typeof window.__chapterBarCombinedV3!=='function')return '%@';return (%@);})()",self.bridgeOwner,cbRouteMiss,invoke];
     // Only a proven pre-execution route miss reaches this bootstrapping path.
     CBBootstrap bootstrap=^NSString *{

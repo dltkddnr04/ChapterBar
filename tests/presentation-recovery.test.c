@@ -43,7 +43,7 @@ int main(void){
     assert(tb_transition_scheduler_interval(TB_SESSION_BACKOFF,false,false,true)==.10);
     assert(tb_transition_poll_interval(false,false,false,false,true)==.025);
     assert(tb_transition_poll_interval(false,false,false,false,false)==.20);
-    assert(tb_transition_poll_interval(true,false,true,false,true)==0);
+    assert(tb_transition_poll_interval(true,false,true,false,true)==CB_ANIMATION_FRAME_INTERVAL);
     assert(tb_fullscreen_scan_interval(false,false,false)==.80);
     assert(tb_fullscreen_scan_interval(true,true,false)==.20);
     assert(tb_fullscreen_scan_interval(false,true,true)==.10);

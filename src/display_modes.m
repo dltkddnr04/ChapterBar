@@ -80,6 +80,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     self.carouselOffset=0;self.carouselActive=-1;self.carouselBrowseUntil=0;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;
     self.modeClockTotal=nil;self.modeClockWidth=0;self.modeClockDuration=0;
+    self.modeNextFrameTime=0;
     [self.modeTitleWidths removeAllObjects];[self.modeMarquees removeAllObjects];[self.modeMarqueeVisible removeAllObjects];self.modeMarqueeAnimating=NO;
 }
 - (double)marqueeOffsetFor:(NSArray *)key natural:(double)natural width:(double)width now:(double)now {
@@ -115,8 +116,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     uint64_t duration=cb_clock_seconds(d);
     if(!self.modeClockTotal||self.modeClockDuration!=duration){
         self.modeClockDuration=duration;self.modeClockTotal=CBModeFormat(d,d);
-        NSString *max=[NSString stringWithFormat:@"−%@ / %@",self.modeClockTotal,self.modeClockTotal];
-        self.modeClockWidth=ceil([max sizeWithAttributes:CBModeClock()].width)+2;
+        self.modeClockWidth=[self clockWidthForTotal:self.modeClockTotal attributes:CBModeClock()];
     }
     double clock=fmin(w,self.modeClockWidth);
     if(self.renderedMode==CB_MODE_WIDE){
@@ -130,8 +130,17 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
             [self.modeMarquees removeAllObjects];
         }
         self.wideTitleFade=fade;
-        // Freeze the actual displayed mapping for the entire touch gesture.
+        // Keep both ends of the timeline fixed while scrubbing. Retargeting
+        // the width at each passing chapter can move the playhead against
+        // the pointer and needlessly rebuild every label and segment.
         if(self.dragging&&!NSIsEmptyRect(self.modeInputRect))return;
+        if(!self.resizingTrack&&!NSIsEmptyRect(self.modeTrackRect)&&
+           ([self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue])){
+            CBModeMotion frozen=self.wideMotion;
+            cb_motion_target(&frozen,self.wideRenderedLayout.titleWidth,now,0,true);
+            self.wideMotion=frozen;
+            return;
+        }
         double desired=cb_wide_title_target(w,clock,[self modeTitleWidth:self.wideShownTitleKey.lastObject]);
         CBModeMotion m=self.wideMotion;cb_motion_target(&m,desired,now,CB_WIDE_RESIZE_SECONDS,false);self.wideMotion=m;
         CBWideLayout layout=cb_wide_layout(w,clock,cb_motion_value(m,now));self.wideRenderedLayout=layout;
@@ -239,7 +248,7 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(b<=a||NSWidth(self.carouselViewport)<8)return;
     self.carouselScrubStart=a;self.carouselScrubEnd=b;self.carouselExpandedIndex=index;self.carouselScrubbing=YES;
     if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input carousel hold activated index=%ld start=%.3f end=%.3f",(long)index,a,b);
-    self.scrubGesture=nil;self.lastScrubSend=0;self.dragVideoID=self.carouselVideoID;
+    self.scrubGesture=nil;self.dragVideoID=self.carouselVideoID;
     self.dragging=YES;self.moved=YES;
     self.dragTime=cb_chapter_seek(self.carouselOriginX,NSWidth(self.carouselViewport),a,b,index+1<(NSInteger)self.carouselChapters.count);
     CBModeMotion expansion={0};cb_motion_target(&expansion,0,now,0,true);cb_motion_target(&expansion,1,now,CB_CAROUSEL_EXPAND_SECONDS,false);self.carouselExpandMotion=expansion;
@@ -251,8 +260,9 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     if(!self.carouselMoved&&!self.carouselScrubbing)[self activateCarouselHoldAt:now];
     if(self.carouselScrubbing){
         if(fabs(x-self.carouselOriginX)>=5)self.carouselMoved=YES;
-        self.dragTime=cb_chapter_seek(x,NSWidth(self.carouselViewport),self.carouselScrubStart,self.carouselScrubEnd,self.carouselExpandedIndex+1<(NSInteger)self.carouselChapters.count);
-        self.needsDisplay=YES;[self sendScrubPreview];return;
+        double t=cb_chapter_seek(x,NSWidth(self.carouselViewport),self.carouselScrubStart,self.carouselScrubEnd,self.carouselExpandedIndex+1<(NSInteger)self.carouselChapters.count);
+        if(t!=self.dragTime){self.dragTime=t;self.needsDisplay=YES;}
+        [self sendScrubPreview];return;
     }
     if(fabs(x-self.carouselOriginX)>=5){self.carouselMoved=YES;[self stopCarouselHoldTimer];self.carouselHoldDeadline=0;}
     if(!self.carouselMoved)return;
@@ -393,12 +403,14 @@ static void CBModeDrawText(NSString *title,NSRect r,NSDictionary *attr,BOOL cent
     double first=morph?full:cb_wide_layout(full,clockWidth,self.wideMotion.from).trackWidth;
     double last=cb_wide_layout(full,clockWidth,self.wideMotion.to).trackWidth;
     NSUInteger active=self.resizingTrack?CBActive(cs,time):NSNotFound;
+    BOOL cachedLabels=!moving&&!self.resizingTrack&&[self drawLabelStrip:cs geometry:self.wideGeometrySegments excluding:-1 and:-1];
     for(NSUInteger i=0;i<cs.count;i++){
         TBSegment seg=segments[i];
+        if(cachedLabels&&seg.left>playhead)break;
         if(seg.width<=0)continue;
         double filled=tb_segment_fill(seg,playhead);
         if(filled>0)[fill appendBezierPathWithRoundedRect:CBModeRect(seg.left,y,filled,5) xRadius:2 yRadius:2];
-        {
+        if(!cachedLabels){
             double alpha=i==active?self.wideFraction:1;
             NSSize widths=NSZeroSize;
             if(moving){
@@ -518,36 +530,24 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     [self drawClockLabel:clock rect:CBModeRect(w-cw,0,cw,h) attributes:CBModeClock() alpha:self.modeLabelAlpha upper:NO];
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
     BOOL animate=self.renderedMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
-    BOOL continuous=self.clockFading||animate||self.carouselPan.running||self.dragging||self.carouselTracking||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
+    // Contact alone is not motion. Input invalidates the view when it moves,
+    // and the independent hold timer still activates chapter-local scrubbing.
+    BOOL continuous=self.clockFading||animate||self.carouselPan.running||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
+    double speed=0,end=d;
     // A browser preview or pending seek owns the position until playback resumes.
-    if(!continuous && advancing && !self.pendingSeek && !self.carouselScrubbing &&
+    if(!continuous && advancing && !self.dragging && !self.pendingSeek && !self.carouselScrubbing &&
        ![self.state[@"scrubbing"] boolValue] && ![self.state[@"scrubSettling"] boolValue]){
         NSArray *chapters=CBModeChapters(self.state);
         NSUInteger i=CBActive(chapters,t);
-        double end=i+1<chapters.count?[chapters[i+1][@"start"] doubleValue]:d;
-        double speed=tb_axis_span(NSWidth(self.modeTrackRect))/d;
+        end=i+1<chapters.count?[chapters[i+1][@"start"] doubleValue]:d;
+        speed=tb_axis_span(NSWidth(self.modeTrackRect))/d;
         if(self.renderedMode==CB_MODE_CAROUSEL){
             const CBCardGeometry *cards=self.carouselGeometry.bytes;
             double start=[chapters[i][@"start"] doubleValue];
             speed=cards[i].width/fmax(.001,end-start);
         }
-        double delay=cb_playback_delay(t,[self.state[@"rate"] doubleValue],speed,end);
-        if(delay<=CB_ANIMATION_FRAME_INTERVAL)continuous=YES;
-        else if(self.modeWakeAt<=0||now+delay<self.modeWakeAt)self.modeWakeAt=now+delay;
     }
-    [self updateTimeFadeTimer:continuous];
-    BOOL needsWake=!continuous&&self.window&&self.modeWakeAt>now;
-    if(self.modeWakeTimer&&(!needsWake||fabs(self.modeScheduledWakeAt-self.modeWakeAt)>.001)){
-        [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0;
-    }
-    if(needsWake&&!self.modeWakeTimer){
-        self.modeScheduledWakeAt=self.modeWakeAt;
-        __weak Timeline *weakSelf=self;
-        self.modeWakeTimer=[NSTimer timerWithTimeInterval:fmax(.001,self.modeWakeAt-CACurrentMediaTime()) repeats:NO block:^(NSTimer *timer){
-            Timeline *view=weakSelf;if(view.modeWakeTimer!=timer)return;view.modeWakeTimer=nil;view.modeScheduledWakeAt=0;view.needsDisplay=YES;
-        }];
-        [[NSRunLoop mainRunLoop] addTimer:self.modeWakeTimer forMode:NSRunLoopCommonModes];
-    }
+    [self scheduleFrameAt:now continuous:continuous time:t pointsPerSecond:speed chapterEnd:end];
 }
 @end

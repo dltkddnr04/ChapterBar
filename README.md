@@ -140,6 +140,10 @@ open build/ChapterBar.app
 
 비공개 macOS API를 사용합니다. macOS 버전에 따라 호환성이 다를 수 있습니다.
 
+시계 렌더링은 `bash tools/profile-clock.sh wide 12`로 Safari 없이 측정할 수 있습니다. [성능 비교와 재현 방법](docs/clock-performance.md)에서 v0.3.47 기준선, 순정 숫자 전환과 대체 모드의 실행 옵션을 확인하세요.
+
+v0.4.0은 YouTube 진행 막대와 Touch Bar 양쪽에서 탐색할 때 화면 갱신 주기에 맞춰 최신 위치를 반영합니다. [실제 YouTube 스크러빙 측정](docs/scrub-performance.md)에 테스트 조건과 한계를 기록했습니다.
+
 </details>
 
 <details>

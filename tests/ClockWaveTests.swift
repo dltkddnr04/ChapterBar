@@ -18,6 +18,19 @@ import QuartzCore
         precondition(midpoint.delays.isEmpty && midpoint.signDelay == 0)
         let direct = base.next("−10:00", seconds: 779, remaining: true, animate: false)
         precondition(direct.signDelay == nil && direct.delays.isEmpty)
+        let stop = remaining.next("−10:00", seconds: 780, remaining: true, animate: false)
+        precondition(stop.generation != remaining.generation)
+        var scrub = stop
+        for i in 0..<120 {
+            scrub = scrub.next(String(format: "−00:%02d", i % 60), seconds: i, remaining: true, animate: false)
+            precondition(scrub.generation == stop.generation && scrub.delays.isEmpty && scrub.signDelay == nil)
+        }
+        let resumed = scrub.next("−00:58", seconds: 120, remaining: true, animate: true)
+        precondition(resumed.delays == [4:0] && resumed.generation == scrub.generation)
+        precondition(ClockWave.readingWidth(for: "5:00") == 39)
+        precondition(ClockWave.readingWidth(for: "10:00") == 48)
+        precondition(ClockWave.readingWidth(for: "1:00:00") == 61)
+        precondition(ClockWave.readingWidth(for: "99:59:59") == 70)
         precondition(remaining.next("−09:59", seconds: 781, remaining: true, animate: true).delays == [4:0,3:0.04,1:0.08,0:0.12])
         for second in [0, 778, 779, 781, 900] {
             precondition(base.next("13:00", seconds: second, remaining: false, animate: true).delays.isEmpty)
@@ -39,11 +52,36 @@ import QuartzCore
             let view = ClockView(frame: NSRect(x: 0, y: 0, width: 78, height: 30))
             precondition(NSClassFromString("CBClockView") == ClockView.self)
             precondition(view.responds(to: NSSelectorFromString("updateReading:elapsed:remaining:animate:")))
+            precondition(view.responds(to: NSSelectorFromString("readingWidthForTotal:")))
             precondition(view.hitTest(.zero) == nil)
             view.update("12:59", elapsed: 779, remaining: false, animate: false)
             view.layoutSubtreeIfNeeded()
             view.update("13:00", elapsed: 780, remaining: false, animate: true)
             let host = view.subviews.first!
+            if CommandLine.arguments.contains("--bitmap-clock") {
+                precondition(!(host is NSHostingView<ClockDigits>))
+            } else {
+                let swiftHost = host as! NSHostingView<ClockDigits>
+                precondition(swiftHost.rootView.native == !CommandLine.arguments.contains("--custom-clock"))
+                precondition(swiftHost.sizingOptions.isEmpty && swiftHost.appearance?.name == .darkAqua)
+                precondition(view.isFlipped == swiftHost.isFlipped)
+                precondition(view.readingWidth(for: "59:59") == 48)
+                let liveModel = swiftHost.rootView.model
+                for second in 0..<60 {
+                    view.update(String(format: "00:%02d", second), elapsed: second, remaining: false, animate: false)
+                    precondition(swiftHost.isHidden && liveModel.frame.text == "13:00")
+                }
+                // Releasing on the same sample must restore the host without
+                // rolling across the seek. Resume rolling at the next tick.
+                view.update("00:59", elapsed: 59, remaining: false, animate: true)
+                precondition(!swiftHost.isHidden && liveModel.frame.text == "00:59" && liveModel.frame.delays.isEmpty)
+                view.update("01:00", elapsed: 60, remaining: false, animate: true)
+                precondition(liveModel.frame.delays == [4:0, 3:0.04, 1:0.08])
+                view.update("01:00", elapsed: 60, remaining: false, animate: false)
+                precondition(swiftHost.isHidden)
+                view.resetReading()
+                precondition(!swiftHost.isHidden && liveModel.frame.seconds == -1)
+            }
             let bounds = host.frame
             for text in ["13:00", "13:01", "13:02", "−01:11", "−01:10"] {
                 for moving in [false, true, false] {
@@ -54,13 +92,20 @@ import QuartzCore
             }
             view.resetReading()
 
-            // Inspect the actual animation installed by the default renderer.
+            // Inspect the actual animation installed by the bitmap fallback.
             // Sample the final discrete step, then remove it and compare against
             // both the model layer and a freshly rendered static clock.
             for scale: CGFloat in [1, 2] {
                 let size = CGSize(width: 95.25, height: 30)
                 let strip = ClockStrip()
                 let still = ClockStrip()
+                for total in ["5:00", "99:59:59", "277777777:46:40"] {
+                    let width = strip.readingWidth(for: total, scale: scale)
+                    let frame = ClockWave.Frame(text: "−" + total, seconds: 0, remaining: true)
+                    strip.display(frame, size: CGSize(width: width, height: 30), scale: scale, animate: false)
+                    precondition(strip.root.sublayers!.first!.frame.minX == 0)
+                    precondition(strip.root.sublayers!.last!.frame.maxX == width)
+                }
                 strip.root.frame = CGRect(origin: .zero, size: size)
                 still.root.frame = strip.root.frame
                 @MainActor func pixels(_ root: CALayer) -> Data {
@@ -128,34 +173,86 @@ import QuartzCore
 
             // Compare the resting pixels, independently of animation frames.
             let model = ClockModel()
-            @MainActor func raster(_ state: ClockWave.Frame, native: Bool, scale: CGFloat) -> Data {
+            @MainActor func bitmap(scale: CGFloat, flipped: Bool, paint: (CGContext) -> Void) -> Data {
+                let w = Int(96 * scale), h = Int(30 * scale)
+                var bytes = Data(count: w * h * 4)
+                bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+                    let context = CGContext(data: buffer.baseAddress, width: w, height: h,
+                        bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                    if flipped { context.translateBy(x: 0, y: CGFloat(h)) }
+                    context.scaleBy(x: scale, y: flipped ? -scale : scale)
+                    paint(context)
+                }
+                precondition(bytes.contains { $0 != 0 })
+                return bytes
+            }
+            @MainActor func raster(_ state: ClockWave.Frame, native: Bool, scale: CGFloat, flipped: Bool = false) -> Data {
                 model.frame = state
                 let content = ClockDigits(model: model, native: native)
                     .frame(width: 96, height: 30)
                     .environment(\.displayScale, scale)
                 let renderer = ImageRenderer(content: content)
                 renderer.scale = scale
-                let width = Int(96 * scale), height = Int(30 * scale)
-                var bytes = Data(count: width * height * 4)
+                var bytes = Data()
                 renderer.render(rasterizationScale: scale) { size, draw in
                     precondition(size == CGSize(width: 96, height: 30))
-                    bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
-                        let context = CGContext(data: buffer.baseAddress, width: width, height: height,
-                            bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-                        context.scaleBy(x: scale, y: scale)
-                        draw(context)
-                    }
+                    bytes = bitmap(scale: scale, flipped: flipped, paint: draw)
                 }
-                precondition(bytes.contains { $0 != 0 })
+                precondition(!bytes.isEmpty)
                 return bytes
             }
+            view.setFrameSize(CGSize(width: 96, height: 30))
+            view.update("00:00", elapsed: 0, remaining: false, animate: false)
             for scale: CGFloat in [1, 2] {
+                let atlas = ClockAtlas(scale: scale)!
+                for label in ["1:23", "−01:45", "06:07", "−09:58", "−10:00:00", "99:59:59"] {
+                    let state = ClockWave.Frame(text: label, seconds: 0, remaining: label.hasPrefix("−"))
+                    // Reference the same flipped presentation coordinates as NSHostingView.
+                    let expected = raster(state, native: true, scale: scale, flipped: true)
+                    let preview = bitmap(scale: scale, flipped: false) { context in
+                        atlas.draw(label, in: CGRect(x: 0, y: 0, width: 96, height: 30), context: context)
+                    }
+                    precondition(preview == expected)
+                    // A detached ClockView uses its 2x fallback. Exercise NSView.draw
+                    // with AppKit's flipped CTM and compare rows in display order.
+                    if scale == 2 && host is NSHostingView<ClockDigits> {
+                        view.update(label, elapsed: 0, remaining: state.remaining, animate: false)
+                        let actual = bitmap(scale: scale, flipped: view.isFlipped) { context in
+                            NSGraphicsContext.saveGraphicsState()
+                            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: view.isFlipped)
+                            view.draw(view.bounds)
+                            NSGraphicsContext.restoreGraphicsState()
+                        }
+                        let row = Int(96 * scale) * 4
+                        for y in stride(from: 0, to: actual.count, by: row) {
+                            let source = expected.count - y - row
+                            precondition(actual[y..<(y+row)] == expected[source..<(source+row)])
+                        }
+                    }
+                }
                 for state in [next, remaining, back, midpoint] {
                     let still = state.next(state.text, seconds: state.seconds, remaining: state.remaining, animate: false)
                     let expected = raster(still, native: true, scale: scale)
                     precondition(raster(state, native: true, scale: scale) == expected)
                     precondition(raster(still, native: false, scale: scale) == expected)
+                }
+                // Only the reserved sign cell changes for equal readings.
+                for label in ["9:59", "10:00", "9:59:59", "10:00:00"] {
+                    let elapsed = ClockWave.Frame(text: label, seconds: 0)
+                    let negative = ClockWave.Frame(text: "−" + label, seconds: 0, remaining: true)
+                    let digits = raster(elapsed, native: true, scale: scale)
+                    let signed = raster(negative, native: true, scale: scale)
+                    let left = Int((96 - ClockWave.readingWidth(for: label)) * scale)
+                    let right = left + Int(ClockWave.signWidth * scale)
+                    let stride = Int(96 * scale)
+                    var changed = 0
+                    for i in digits.indices where digits[i] != signed[i] {
+                        let x = (i / 4) % stride
+                        precondition(x >= left && x < right)
+                        changed += 1
+                    }
+                    precondition(changed > 0)
                 }
             }
             print("PASS: 1x and 2x clock endpoint pixel parity")

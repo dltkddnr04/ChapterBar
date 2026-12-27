@@ -27,7 +27,13 @@
     BOOL observed=tb_touch_observe(&model,self.moved,held,now);self.touchModel=model;
     if(expired||observed)[self persistTouchModel];
 }
-- (void)updateDragX:(CGFloat)x {if(!isfinite(x))return;double d=[self.state[@"duration"] doubleValue];self.dragTime=self.displayMode==CB_MODE_WIDE?tb_time(x-self.modeInputRect.origin.x,self.modeInputRect.size.width,d):tb_time(x,self.bounds.size.width,d);self.moved=tb_dragged(self.originX,x,self.moved);self.needsDisplay=YES;}
+- (void)updateDragX:(CGFloat)x {
+    if(!isfinite(x))return;
+    double d=[self.state[@"duration"] doubleValue];
+    double t=self.displayMode==CB_MODE_WIDE?tb_time(x-self.modeInputRect.origin.x,self.modeInputRect.size.width,d):tb_time(x,self.bounds.size.width,d);
+    self.moved=tb_dragged(self.originX,x,self.moved);
+    if(t!=self.dragTime){self.dragTime=t;self.needsDisplay=YES;}
+}
 - (void)sendScrubPreview {
     if(!self.dragging||!self.moved||!self.command||![self.dragVideoID isEqualToString:self.state[@"id"]]||[self.state[@"scrubbing"] boolValue])return;
     if(!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;
@@ -62,9 +68,9 @@
         self.modeInputRect=r;
         CBModeMotion motion=self.wideMotion;cb_motion_target(&motion,self.wideRenderedLayout.titleWidth,now,0,true);self.wideMotion=motion;
     }
-    self.scrubGesture=nil;self.lastScrubSend=0;
+    self.scrubGesture=nil;
     [self expireTouchLearning];
-    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();TBTouchModel model=self.touchModel;self.inputThreshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];
+    self.dragVideoID=self.state[@"id"];self.dragging=YES;self.originX=x;self.inputBeganAt=CACurrentMediaTime();TBTouchModel model=self.touchModel;self.inputThreshold=self.touchIdentity?tb_touch_threshold(&model):TB_LONG_PRESS_SECONDS;self.moved=NO;[self updateDragX:x];self.needsDisplay=YES;
 }
 - (void)endX:(CGFloat)x at:(double)timestamp {
     if(self.clockTracking){

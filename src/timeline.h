@@ -13,6 +13,7 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 - (void)drawClockLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha upper:(BOOL)upper;
 - (void)selectRemainingTime:(BOOL)remaining;
 - (NSString *)clockAt:(double)time duration:(double)duration total:(NSString *)label;
+- (CGFloat)clockWidthForTotal:(NSString *)total attributes:(NSDictionary *)attributes;
 @property(nonatomic) CBDisplayMode renderedMode;
 @property(nonatomic) BOOL resizingTrack;
 @property(nonatomic) double wideFraction, resizeProgress, contentFade;
@@ -46,6 +47,8 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(strong) NSMutableSet<NSArray *> *modeMarqueeVisible;
 @property BOOL modeMarqueeAnimating;
 @property double modeWakeAt,modeScheduledWakeAt;
+// Media-time interval covered by the last frame while its one-shot timer is armed.
+@property double modeFrameTime,modeNextFrameTime;
 @property(strong) NSTimer *modeWakeTimer;
 @property(copy) NSArray *wideGeometryChapters;
 @property(copy) NSData *wideGeometrySegments;
@@ -57,7 +60,6 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(copy) NSString *heatImageKey;
 @property(copy) void (^command)(NSString *,double,NSString *);
 @property(copy) NSString *scrubGesture;
-@property double lastScrubSend;
 @property double received;
 @property TBScrubBlend browserScrubBlend;
 @property BOOL dragging;
@@ -88,7 +90,9 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 - (void)drawHeatInRect:(NSRect)rect;
 - (void)drawStatic;
 - (void)drawDynamic;
+- (BOOL)drawLabelStrip:(NSArray *)chapters geometry:(NSData *)geometry excluding:(long)first and:(long)second;
 - (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths;
+- (void)scheduleFrameAt:(double)now continuous:(BOOL)continuous time:(double)t pointsPerSecond:(double)speed chapterEnd:(double)end;
 - (void)updateTimeFadeTimer:(BOOL)needed;
 - (double)displayTimeAt:(double)now;
 - (void)setDisplayMode:(CBDisplayMode)displayMode;
