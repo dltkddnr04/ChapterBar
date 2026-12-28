@@ -86,11 +86,11 @@
     if(!isfinite(x)||self.bounds.size.width<8){[self cancelInput];return;}
     [self updateDragX:x];self.dragging=NO;
     if([self.dragVideoID isEqualToString:self.state[@"id"]]&&self.command){
-        NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;double *starts=n?calloc(n,sizeof(double)):NULL;
-        if(starts)for(NSUInteger i=0;i<n;i++)starts[i]=[chapters[i][@"start"] doubleValue];
+        NSArray *chapters=self.state[@"chapters"];NSUInteger n=chapters.count;
         double held=timestamp-self.inputBeganAt;
         BOOL precise=self.moved||(isfinite(held)&&held>=self.inputThreshold);
-        double target=tb_target(self.dragTime,precise,starts,starts?n:0);free(starts);
+        double target=self.dragTime;
+        if(!precise&&n)target=[chapters[CBChapterIndex(chapters,target)][@"start"] doubleValue];
         if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])NSLog(@"input %@ %.3f -> %.3f (held %.0fms, threshold %.0fms)",self.moved?@"drag":precise?@"long-press":@"tap",self.dragTime,target,held*1000,self.inputThreshold*1000);
         if(self.touchIdentity&&n>0)[self observeTouch:held];
         if(self.moved&&!self.scrubGesture)self.scrubGesture=NSUUID.UUID.UUIDString;

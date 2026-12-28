@@ -23,8 +23,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>ChapterBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>ChapterBar.icns</string>
-<key>CFBundleVersion</key><string>115</string>
-<key>CFBundleShortVersionString</key><string>0.4.2</string>
+<key>CFBundleVersion</key><string>116</string>
+<key>CFBundleShortVersionString</key><string>0.4.3</string>
 <key>LSUIElement</key><true/>
 <key>NSAppleEventsUsageDescription</key><string>ChapterBar needs to control Safari to display and control YouTube playback on the Touch Bar.</string>
 </dict></plist>
@@ -43,7 +43,7 @@ for target in x86_64-apple-macos10.15 arm64-apple-macos11.0; do
     objects+=("$object")
   done
   xcrun swiftc -target "$target" -swift-version 5 -O -parse-as-library \
-    -framework Cocoa -framework QuartzCore -framework AVKit -framework ApplicationServices -framework ImageIO \
+    -framework Cocoa -framework CoreText -framework QuartzCore -framework AVKit -framework ApplicationServices -framework ImageIO \
     src/ClockWave.swift src/ClockView.swift "${objects[@]}" -o "$tmp/$target"
   xcrun clang -target "$target" -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap-$target"
 done

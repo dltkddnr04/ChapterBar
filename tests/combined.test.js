@@ -14,4 +14,12 @@ const before=n;r=JSON.parse(run(command,read,args,'',false,'wrong'));assert.equa
 r=JSON.parse(run(()=>{throw Error('command failed');},read,args,'',true,'doc'));assert.equal(r.result,'error');assert.equal(r.state.fullscreenTarget,true);
 const nBeforeRevision=n;ctx.window.__chapterBarPresentationV1={value:2};r=JSON.parse(run(command,read,args,'',false,'doc',true,1));assert.equal(r.result,'stale');assert.equal(n,nBeforeRevision);
 r=JSON.parse(run(command,read,args,'',false,'doc',true,2,'',true));assert.equal(r.result,'stale');assert.equal(n,nBeforeRevision);
+const objectState=JSON.parse(run(command,(known,fast,metadata,resident)=>{
+  assert.equal(resident,true);assert.equal(metadata,'known');
+  return {active:true,id:'video',time:42,metadataToken:metadata};
+},args,'',false,'doc',true,2,'known',false));
+assert.equal(objectState.state.time,42);
+assert.equal(objectState.state.documentToken,'doc');
+assert.equal(objectState.state.metadataToken,'known');
+assert.equal(objectState.state.fullscreenTarget,false);
 console.log('PASS: combined request, command before state, no replay on read failure, identity validation');

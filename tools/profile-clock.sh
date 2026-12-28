@@ -42,5 +42,5 @@ driver=(clang)
 if [[ -f "$src/ClockView.swift" ]]; then
     driver=(swiftc -swift-version 5 -O -parse-as-library "$src/ClockWave.swift" "$src/ClockView.swift")
 fi
-xcrun "${driver[@]}" -target "$target" "${objects[@]}" -framework Cocoa -framework QuartzCore -framework ImageIO -o "$tmp/ClockProfile"
+xcrun "${driver[@]}" -target "$target" "${objects[@]}" -framework Cocoa -framework CoreText -framework QuartzCore -framework ImageIO -o "$tmp/ClockProfile"
 "$tmp/ClockProfile" "$mode" "$seconds" "$@"

@@ -6,7 +6,8 @@
   window.__chapterBarCommandEvidence=null;
   try {result=command(...args);evidence=window.__chapterBarCommandEvidence||null;} catch {}
   try {
-    const s=JSON.parse(read(known,fast,knownMetadata));
+    const raw=read(known,fast,knownMetadata,true);
+    const s=typeof raw==='string'?JSON.parse(raw):raw;
     if(s.active&&s.id===args[1]&&window.__chapterBarDocumentToken===token){
       s.documentToken=token;s.fullscreenTarget=!!fullscreen;state=s;
     }

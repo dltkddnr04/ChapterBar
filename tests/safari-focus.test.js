@@ -89,8 +89,33 @@ assert.equal(evalGuard(probe(true),{fullscreen:false}),'other');
 assert.ok(source.includes('if visibleCount > 1 then return'));
 assert.ok(source.includes('if visibleCount is 1 then'));
 assert.ok(source.includes('fullscreen&&!expectedDocument&&cbFullscreenUnfocused&&CBOnscreenSafariFullscreen()'));
-assert.ok(source.includes('(fullscreenOnly||(expectedDocument&&fullscreen))?@"true":@"false"'));
-assert.ok(source.includes('if(!expectedDocument&&!fullscreenOnly)'));
+assert.ok(source.includes('BOOL onlyFullscreen=fullscreenOnly||(expectedDocument&&fullscreen)||nonWatchTab'));
+assert.ok(source.includes('descriptorWithBoolean:onlyFullscreen'));
+assert.ok(source.includes('if cbOnlyFullscreen then return'));
+// The native transport test also exercises scan deadlines and transitions.
+const eligibility=source.match(/NSString \*eligible=CBRaw\(@"([^"]+)"/)?.[1];
+assert.ok(eligibility);
+assert.equal(evalGuard(eligibility),'watch');
+assert.equal(evalGuard(eligibility,{host:'example.com'}),'other');
+assert.equal(evalGuard(eligibility,{path:'/shorts'}),'other');
+assert.equal(evalGuard(eligibility,{hidden:true}),'watch'); // the visibility guard still runs
+// A window-sized Safari surface can require a full candidate search while
+// the selected document remains unchanged. Only that exact reader may run.
+{
+    const audit=format('auditGuard','["doc"]',miss,'read()');
+    const run=(changes={})=>{
+        let calls=0;
+        const window={__chapterBarDocumentToken:'doc',__chapterBarProtocol:11,
+            __chapterBarStateReaderV5:()=>{},...changes};
+        const result=vm.runInNewContext(audit,{window,read(){calls++;return 'state';}});
+        return [result,calls];
+    };
+    assert.deepEqual(run(),['state',1]);
+    assert.deepEqual(run({__chapterBarDocumentToken:'other'}),[miss,0]);
+    assert.deepEqual(run({__chapterBarProtocol:10}),[miss,0]);
+    assert.deepEqual(run({__chapterBarStateReaderV5:undefined}),[miss,0]);
+    assert.ok(source.includes('if(residentAudit&&!err&&[result isEqualToString:cbRouteMiss])'));
+}
 assert.ok(source.includes('(!fullscreenOnly||(fullscreen&&!expectedDocument))'));
 assert.ok(source.includes('finderFront||count==1'));
 assert.ok(source.includes('com.apple.finder'));

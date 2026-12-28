@@ -5,6 +5,19 @@
 #import "request_state.h"
 #import "display_modes.h"
 FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font);
+// Verified chapters are sorted and start at zero. Use the same boundary rule
+// for drawing, hit testing and release, including the exact end of a video.
+static inline NSUInteger CBChapterIndex(NSArray *chapters,double time){
+    NSUInteger lo=0,hi=chapters.count;
+    if(!hi)return NSNotFound;
+    while(lo+1<hi){
+        NSUInteger mid=lo+(hi-lo)/2;
+        if([chapters[mid][@"start"] doubleValue]<=time)lo=mid;else hi=mid;
+    }
+    return lo;
+}
+FOUNDATION_EXPORT NSArray *CBTimelineChapters(NSDictionary *state);
+FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span,double duration,NSBezierPath *bars);
 @interface Timeline : NSView
 @property(nonatomic) CBDisplayMode displayMode;
 @property BOOL remainingTime,clockLocked,clockTracking;
@@ -39,11 +52,15 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(copy) NSString *modeClockTotal;
 @property(copy) NSArray *carouselChapters;
 @property(copy) NSData *carouselGeometry;
+@property(weak) NSArray *measuredChapters;
+@property(strong) NSData *carouselTitleSizes;
+@property(strong) NSOperation *carouselMeasurement;
 @property double carouselLength,carouselCachedWidth,carouselOffset,carouselOriginX,carouselOriginOffset,carouselBrowseUntil;
 @property NSInteger carouselActive;
 @property BOOL carouselTracking,carouselMoved;
 @property(copy) NSString *carouselVideoID,*carouselDocumentToken;
 @property(strong) NSCache<NSString *,NSValue *> *modeTitleSizes;
+@property(strong) NSCache<NSString *,id> *modeTitleLines;
 @property(strong) NSMutableDictionary<NSArray *,NSValue *> *modeMarquees;
 @property(strong) NSMutableSet<NSArray *> *modeMarqueeVisible;
 @property BOOL modeMarqueeAnimating;
@@ -63,7 +80,8 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(copy) NSString *scrubGesture;
 @property double received;
 @property TBScrubBlend browserScrubBlend;
-@property BOOL dragging;
+@property(nonatomic) BOOL dragging;
+@property(copy) void (^draggingChanged)(void);
 @property double dragTime, originX, inputBeganAt;
 @property TBTouchModel touchModel;
 @property double inputThreshold;
@@ -89,10 +107,12 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 - (void)acceptState:(NSDictionary *)obj;
 - (void)stopTimeFadeTimer;
 - (void)drawHeatInRect:(NSRect)rect;
+- (void)drawWideHeatInRect:(NSRect)rect moving:(BOOL)moving;
 - (void)drawStatic;
+- (void)drawProgress:(NSData *)geometry at:(CGFloat)playhead;
 - (void)drawDynamic;
 - (BOOL)drawLabelStrip:(NSArray *)chapters geometry:(NSData *)geometry excluding:(long)first and:(long)second;
-- (void)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths;
+- (BOOL)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths;
 - (void)scheduleFrameAt:(double)now continuous:(BOOL)continuous time:(double)t pointsPerSecond:(double)speed chapterEnd:(double)end;
 - (void)updateTimeFadeTimer:(BOOL)needed;
 - (double)displayTimeAt:(double)now;
@@ -103,6 +123,7 @@ FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionar
 @property(readonly) BOOL reduceScrollMotion;
 - (void)resetModeLayout;
 - (void)drawAlternateMode;
+- (void)prepareCarouselTitles;
 - (void)updateAlternateLayoutAt:(double)now time:(double)time;
 - (BOOL)beginTitleAt:(CGFloat)x time:(double)timestamp;
 - (void)moveTitleTo:(CGFloat)x release:(BOOL)release time:(double)timestamp;

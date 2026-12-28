@@ -179,7 +179,9 @@ static CBProbe probeSafari(void){
     if(!safariRunning())[self openSafari:nil];
 }
 - (void)stop {
+    if(!self.running)return;
     self.running=NO;self.generation++;[self.timer invalidate];self.timer=nil;[self.panel orderOut:nil];
+    if(self.didStop)self.didStop();
 }
 - (void)closeWizard:(id)sender {[self stop];}
 - (BOOL)windowShouldClose:(NSWindow *)sender {[self stop];return NO;}

@@ -1,4 +1,10 @@
-(window.__chapterBarStateReaderV5 = (knownHeatToken, fast, knownMetadataToken="") => {
+(window.__chapterBarStateReaderV5 = (knownHeatToken, fast, knownMetadataToken="", resident=false) => {
+  // The route guard or combined command owns the final JSON serialization.
+  // Standalone discovery keeps the complete, string-valued recovery reply.
+  const reply=state=>resident?state:JSON.stringify(state);
+  // Standalone inspection and --verbose keep the candidate lists. Normal
+  // rendering needs only the active label and index, including on a full scan.
+  const detailed=/*CHAPTERBAR_DIAGNOSTICS*/ true;
   const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
   const native=window.__chapterBarNativeScrubV1;
   const watch=location.hostname==='www.youtube.com'&&location.pathname==='/watch';
@@ -9,7 +15,7 @@
     // An ad or an SPA navigation can swallow pointer-up, then restore the
     // same player nodes. Never resume an old gesture on the next video.
     window.__chapterBarBrowserScrubV1?.bind?.(null);
-    return JSON.stringify({active:false});
+    return reply({active:false});
   };
   if(!watch||!urlID||!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return inactive();
   const id=urlID;
@@ -258,10 +264,12 @@
       index=lo;
     }
     const title=index===null?null:chapters[index].title||null;
-    const result={...snapshot,...live,diagnostics:{activeIndex:index,activeTitle:title,namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration,heatReason:diagnostic.heatReason}};
+    const diagnostics={activeIndex:index,activeTitle:title};
+    if(detailed)Object.assign(diagnostics,{namedCount:diagnostic.namedCount,heatGeometry:diagnostic.heatGeometry,heatCalibration:diagnostic.heatCalibration,heatReason:diagnostic.heatReason});
+    const result={...snapshot,...live,diagnostics};
     if(result.heatToken&&result.heatToken===knownHeatToken)delete result.heatImage;
     if(result.metadataToken&&result.metadataToken===knownMetadataToken)delete result.chapters;
-    return JSON.stringify(result);
+    return reply(result);
   }
   const text=o=>typeof o==='string'?o:o?.simpleText||o?.runs?.map(x=>x.text).join('')||o?.content||'';
   const clean=s=>String(s??'').trim().replace(/\s+/g,' ');
@@ -289,7 +297,7 @@
       dom={left,span,fractions:timeFractions,visualFractions:r.map(x=>(x.left-left)/span),rects:r};break;
     }
   }catch(e){diag.geometryError=String(e);}
-  diag.dom=dom?{count:dom.fractions.length,starts:dom.fractions.map(f=>Math.round(f*v.duration*100)/100)}:null;
+  if(detailed&&dom)diag.dom={count:dom.fractions.length,starts:dom.fractions.map(f=>Math.round(f*v.duration*100)/100)};
   const indexAt=(arr,t)=>{let i=0;while(i+1<arr.length&&arr[i+1].start<=t)i++;return i;};
   const candidates=[], heatCandidates=[], boundarySets=[];
   const parseTime=s=>{const t=clean(s);if(!/^\d{1,3}:\d{2}(?::\d{2})?$/.test(t))return NaN;const parts=t.split(':').map(Number);if(parts.slice(1).some(n=>n>=60))return NaN;return parts.reduce((a,b)=>a*60+b,0);};
@@ -389,7 +397,12 @@
   let chosen=null;
   const previous=window.__touchBarVerifiedChapters;
   const signature=arr=>JSON.stringify(arr.map(c=>[c.start,c.title]));
-  for(const c of candidates){const geometryOK=geometryMatches(c.chapters),titleOK=titleMatches(c.chapters);diag.candidates.push({source:c.source,count:c.chapters.length,starts:c.chapters.map(x=>x.start),titles:c.chapters.map(x=>x.title),geometryOK,titleOK});if(!chosen&&geometryOK&&(titleOK||(previous?.id===id&&previous.signature===signature(c.chapters))))chosen=c;}
+  for(const c of candidates){
+    const geometryOK=geometryMatches(c.chapters),titleOK=titleMatches(c.chapters);
+    if(detailed)diag.candidates.push({source:c.source,count:c.chapters.length,starts:c.chapters.map(x=>x.start),titles:c.chapters.map(x=>x.title),geometryOK,titleOK});
+    if(!chosen&&geometryOK&&(titleOK||(previous?.id===id&&previous.signature===signature(c.chapters))))chosen=c;
+    if(chosen&&!detailed)break;
+  }
   // A hidden/rebuilding controls DOM may temporarily expose no chapter data.
   // Keep previously validated metadata for the same video only when there is
   // no conflicting geometry or competing current metadata.
@@ -614,7 +627,10 @@
   heatSession.misses=heat?.source==='player-svg-raster'?0:Math.min(4,(heatSession.misses||0)+1);
   heatSession.retryMs=[2000,250,500,1000,2000][heatSession.misses];
   heat=heat||{source:'none',image:'',count:0};
-  diag.heatGeometry=heat.geometry||null;diag.heatSource=heat.source;diag.heatCount=heat.count;diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
+  if(detailed){
+    diag.heatGeometry=heat.geometry||null;diag.heatSource=heat.source;diag.heatCount=heat.count;
+    diag.heatMetadataCandidates=heatCandidates.length;diag.namedCount=chapters.filter(c=>c.title).length;
+  }
   // A token identifies one cached raster, not just a video or its geometry.
   // Native code acknowledges only successfully decoded images. A new tab,
   // cache loss, raster change or native reset therefore sends the full image.
@@ -624,9 +640,15 @@
   const previousMetadata=window.__chapterBarMetadataV4;
   const metadataToken=previousMetadata?.signature===metadataSignature?previousMetadata.token:(window.crypto?.randomUUID?.()||Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2));
   window.__chapterBarMetadataV4={signature:metadataSignature,token:metadataToken};
-  const result={active:true,id,...live,chapters,source,approximate,metadataToken,heatImage:heat.image,heatToken,heatSource:heat.source,diagnostics:diag};
+  const diagnostics=detailed?diag:{activeIndex:diag.activeIndex,activeTitle:diag.activeTitle};
+  const result={active:true,id,...live,chapters,source,approximate,metadataToken,heatImage:heat.image,heatToken,heatSource:heat.source,diagnostics};
   window.__chapterBarStateSnapshot=result;
-  if(heatToken&&knownHeatToken===heatToken){const copy={...result};delete copy.heatImage;return JSON.stringify(copy);}
-  return JSON.stringify(result);
+  const omitHeat=heatToken&&knownHeatToken===heatToken;
+  const omitChapters=resident&&metadataToken&&knownMetadataToken===metadataToken;
+  if(!resident&&!omitHeat)return reply(result);
+  // Keep the complete snapshot available after a native cache loss.
+  const copy={...result};
+  if(omitHeat)delete copy.heatImage;
+  if(omitChapters)delete copy.chapters;
+  return reply(copy);
 })(/*CHAPTERBAR_HEAT_TOKEN*/ "", /*CHAPTERBAR_FAST*/ false, /*CHAPTERBAR_METADATA_TOKEN*/ "")
-

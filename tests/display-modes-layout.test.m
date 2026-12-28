@@ -1,5 +1,6 @@
 #import "../src/time_format.h"
 #import "../src/timeline.h"
+#import "../src/interaction.h"
 #import <QuartzCore/QuartzCore.h>
 #include <assert.h>
 #include <stdio.h>
@@ -8,6 +9,27 @@ static NSDictionary *state(NSArray *chapters,double t){
     return @{@"id":@"video",@"documentToken":@"doc",@"duration":@300,@"time":@(t),@"paused":@YES,@"rate":@1,@"seeking":@NO,@"chapters":chapters,@"diagnostics":@{}};
 }
 static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title":title};}
+// A tap and the rendered chapter must agree even at the two adjacent
+// floating-point values around a boundary. Keep the old linear lookup as
+// an independent reference, up to the largest accepted payload.
+static void test_chapter_lookup(void){
+    assert(CBChapterIndex(@[],0)==NSNotFound);
+    double starts[2048]={0};
+    NSMutableArray *chapters=[NSMutableArray array];
+    for(NSUInteger i=0;i<2048;i++){
+        if(i)starts[i]=starts[i-1]+.001+(i%13)*.37;
+        [chapters addObject:ch(starts[i],@"")];
+        if(i!=0&&i!=1&&i!=13&&i!=126&&i!=127&&i!=2047)continue;
+        for(NSUInteger j=0;j<=i;j++){
+            double times[]={nextafter(starts[j],-INFINITY),starts[j],nextafter(starts[j],INFINITY)};
+            for(unsigned k=0;k<3;k++){
+                NSUInteger index=CBChapterIndex(chapters,times[k]);
+                assert(index<=i&&starts[index]==tb_target(times[k],false,starts,i+1));
+            }
+        }
+        assert(CBChapterIndex(chapters,starts[i]+30)==i);
+    }
+}
 // The host may have Reduce Motion enabled (including headless Macs).
 // Control scrolling independently of the real playback clock and input.
 @interface ScrollProbe : Timeline
@@ -33,7 +55,19 @@ static NSDictionary *ch(double t,NSString *title){return @{@"start":@(t),@"title
     return NO;
 }
 @end
-static NSData *bottomRow(Timeline *view,int scale){
+// Isolate the same animation frame across two independent draws.
+@interface Timeline (CarouselTest)
+- (void)drawCarouselAt:(double)time duration:(double)duration now:(double)now;
+@end
+@interface CarouselFrame : PlaybackProbe
+@end
+@implementation CarouselFrame
+- (void)drawDynamic {
+    CGContextClearRect(NSGraphicsContext.currentContext.CGContext,self.bounds);
+    [self drawCarouselAt:135 duration:300 now:10];
+}
+@end
+static NSData *modePixels(Timeline *view,int scale,BOOL bottomOnly){
     NSInteger w=NSWidth(view.bounds)*scale,h=NSHeight(view.bounds)*scale;
     NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
@@ -42,8 +76,56 @@ static NSData *bottomRow(Timeline *view,int scale){
     NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
     [view drawDynamic];
     [NSGraphicsContext restoreGraphicsState];
-    NSInteger rows=10*scale;
+    NSInteger rows=bottomOnly?10*scale:h;
     return [NSData dataWithBytes:bitmap.bitmapData+(h-rows)*bitmap.bytesPerRow length:rows*bitmap.bytesPerRow];
+}
+static NSData *bottomRow(Timeline *view,int scale){return modePixels(view,scale,YES);}
+static void test_carousel_text(void){
+    // Exercise both text colors at several fill positions. The sentinel
+    // forces the original AppKit renderer, including for ordinary titles.
+    NSArray *titles=@[@"Chapter 003",@"시작 부분",@"Café 山手線",@"פרק הבא",@"👨‍👩‍👧",@"😃",@"A\nB"];
+    for(NSString *title in titles)for(NSNumber *time in @[@0,@115,@150,@225,@300])@autoreleasepool{
+        PlaybackProbe *view=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+        view.displayMode=CB_MODE_CAROUSEL;
+        [view acceptState:state(@[ch(0,title)],time.doubleValue)];
+        for(int scale=1;scale<=3;scale++){
+            [view.modeTitleLines removeAllObjects];
+            NSData *cached=modePixels(view,scale,NO);
+            id line=[view.modeTitleLines objectForKey:title];
+            assert(line&&view.modeTitleLines.countLimit==32);
+            if([title isEqual:@"Chapter 003"])assert(line!=NSNull.null);
+            if([title isEqual:@"A\nB"]||[title isEqual:@"😃"])assert(line==NSNull.null);
+            assert([modePixels(view,scale,NO) isEqual:cached]);
+            assert([view.modeTitleLines objectForKey:title]==line);
+            [view.modeTitleLines setObject:NSNull.null forKey:title];
+            assert([modePixels(view,scale,NO) isEqual:cached]);
+        }
+        [view clearState];
+        assert(![view.modeTitleLines objectForKey:title]);
+    }
+    CarouselFrame *frame=[[CarouselFrame alloc] initWithFrame:NSMakeRect(0,0,348,30)];
+    frame.displayMode=CB_MODE_CAROUSEL;
+    NSString *longTitle=@"긴 제목 Cafe\u0301 · פרק הבא · 챕터를 끝까지 부드럽게 스크롤합니다";
+    NSArray *chapters=@[ch(0,@"시작"),ch(100,longTitle),ch(200,@"👨‍👩‍👧 End")];
+    [frame acceptState:state(chapters,135)];
+    [frame updateAlternateLayoutAt:1 time:135];
+    frame.modeMarquees=[NSMutableDictionary dictionary];
+    frame.modeMarqueeVisible=[NSMutableSet set];
+    frame.carouselScrubStart=100;frame.carouselScrubEnd=200;
+    frame.carouselEdges=(CBCarouselEdges){18,1,1};
+    const CBCardGeometry *cards=frame.carouselGeometry.bytes;
+    for(int i=0;i<6;i++)for(int scale=1;scale<=3;scale++)@autoreleasepool{
+        frame.carouselOffset=-cards[1].left+22.125+i*.1875;
+        frame.carouselExpandedIndex=i<3?-1:1;
+        frame.carouselExpandMotion=(CBModeMotion){.valid=true,.to=.4};
+        frame.carouselFillEdge=cards[1].left+cards[1].width*.35;
+        [frame.modeTitleLines removeAllObjects];
+        NSData *actual=modePixels(frame,scale,NO);
+        for(NSDictionary *chapter in chapters)[frame.modeTitleLines setObject:NSNull.null forKey:chapter[@"title"]];
+        assert([modePixels(frame,scale,NO) isEqual:actual]);
+    }
+    [frame clearState];
+    puts("PASS: carousel shaped titles match AppKit at each scale, including fallback and progress colors");
 }
 static void test_label_strip(void){
     NSArray *chapters=@[ch(0,@"시작"),ch(48,@"Hello World"),ch(90,@"Double and single precision"),
@@ -71,6 +153,126 @@ static void test_label_strip(void){
         [cached clearState];assert(![cached valueForKey:@"labelStrip"]);
     }
     puts("PASS: cached and direct chapter labels match at 1x, 2x and 3x, including title changes");
+}
+static void test_wide_heat_strip(void){
+    PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    v.displayMode=CB_MODE_WIDE;
+    [v acceptState:state(@[ch(0,@"A"),ch(124,@"B")],50)];
+    NSImage *(^heat)(NSColor *)=^NSImage *(NSColor *color){
+        return [NSImage imageWithSize:NSMakeSize(200,30) flipped:NO drawingHandler:^BOOL(NSRect rect){
+            [color setFill];NSRectFill(rect);return YES;
+        }];
+    };
+    v.heatImage=heat(NSColor.redColor);
+    NSBitmapImageRep *previous=nil;
+    for(int scale=1;scale<=3;scale++){
+        (void)bottomRow(v,scale);
+        NSBitmapImageRep *strip=[v valueForKey:@"wideHeatStrip"];
+        assert(strip&&strip!=previous&&strip.pixelsWide==555*scale&&strip.pixelsHigh==11*scale);
+        (void)bottomRow(v,scale);
+        assert([v valueForKey:@"wideHeatStrip"]==strip);
+        previous=strip;
+    }
+    // Neither a crossfade nor changing track geometry may cache a partial frame.
+    [v setValue:v.heatImage forKey:@"heatPrevious"];
+    v.heatImage=heat(NSColor.blueColor);
+    (void)bottomRow(v,3);
+    assert([v valueForKey:@"wideHeatStrip"]==previous);
+    [v setValue:nil forKey:@"heatPrevious"];
+    (void)bottomRow(v,3);
+    NSBitmapImageRep *blue=[v valueForKey:@"wideHeatStrip"];
+    assert(blue&&blue!=previous);
+    assert(blue.bytesPerRow==previous.bytesPerRow&&blue.pixelsHigh==previous.pixelsHigh);
+    assert(memcmp(blue.bitmapData,previous.bitmapData,blue.bytesPerRow*blue.pixelsHigh)!=0);
+    [v setFrameSize:NSMakeSize(600,30)];(void)bottomRow(v,3);
+    NSBitmapImageRep *resized=[v valueForKey:@"wideHeatStrip"];
+    assert(resized.pixelsWide==1800);
+    v.displayMode=CB_MODE_CAROUSEL;
+    assert(![v valueForKey:@"wideHeatStrip"]);
+    v.displayMode=CB_MODE_WIDE;(void)bottomRow(v,2);
+    assert([v valueForKey:@"wideHeatStrip"]);
+    [v clearState];assert(![v valueForKey:@"wideHeatStrip"]);
+    puts("PASS: wide heat strip follows backing scale, image, crossfade, layout and mode changes");
+}
+// Compare the cached band and its moving edge with the original full path.
+// Timeline draws the two planes separately. Wide composites both in one pass.
+static NSData *progressPixels(Timeline *v,NSData *geometry,int scale,double x,BOOL reference){
+    NSInteger w=NSWidth(v.bounds)*scale,h=NSHeight(v.bounds)*scale;
+    NSBitmapImageRep *b=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w*4 bitsPerPixel:32];
+    b.size=v.bounds.size;
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:b];
+    CGContextClearRect(NSGraphicsContext.currentContext.CGContext,v.bounds);
+    const TBSegment *segments=geometry.bytes;
+    for(int pass=0;pass<=1;pass++){
+        if(!pass&&isfinite(x)&&v.renderedMode==CB_MODE_TIMELINE)continue;
+        if(pass&&isinf(x))continue;
+        double head=pass?x:INFINITY;
+        if(!reference){[v drawProgress:geometry at:head];continue;}
+        [[NSColor colorWithWhite:pass?.88:.28 alpha:1] setFill];
+        NSBezierPath *path=[NSBezierPath bezierPath];
+        for(NSUInteger i=0;i<geometry.length/sizeof(TBSegment);i++){
+            double width=tb_segment_fill(segments[i],head);
+            if(width<=0)continue;
+            NSRect r=NSMakeRect(segments[i].left,11,width,5);
+            if(pass&&v.renderedMode==CB_MODE_TIMELINE)[[NSBezierPath bezierPathWithRoundedRect:r xRadius:2 yRadius:2] fill];
+            else [path appendBezierPathWithRoundedRect:r xRadius:2 yRadius:2];
+        }
+        [path fill];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    return [NSData dataWithBytes:b.bitmapData length:h*b.bytesPerRow];
+}
+static void test_progress_strip(void){
+    for(int mode=CB_MODE_TIMELINE;mode<=CB_MODE_WIDE;mode++){
+        Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,243,30)];
+        v.displayMode=mode;
+        for(NSNumber *n in @[@8,@14,@23,@24,@32,@33,@110,@111,@537]){
+            NSMutableArray *chapters=[NSMutableArray array];
+            for(int i=0;i<n.intValue;i++){
+                // Unequal durations put several rounded ends in one device
+                // column, including the seam between two batches.
+                double start=n.intValue==110?i*i/n.doubleValue:i;
+                [chapters addObject:ch(start,@"")];
+            }
+            NSData *geometry=CBTrackSegments(chapters,3.75,235.5,n.intValue,nil);
+            for(int scale=1;scale<=3;scale++)for(NSNumber *head in @[@(INFINITY),@3.75,@45.33,@121.5,@239.25])@autoreleasepool{
+                NSData *ref=progressPixels(v,geometry,scale,head.doubleValue,YES);
+                NSData *out=progressPixels(v,geometry,scale,head.doubleValue,NO);
+                const unsigned char *a=ref.bytes,*b=out.bytes;
+                // Separate raster batches can round a partially covered edge
+                // differently by one unit for each composited color.
+                for(NSUInteger i=0;i<ref.length;i++)assert(abs(a[i]-b[i])<=2);
+            }
+        }
+        [v clearState];
+        assert(![v valueForKey:@"playedStrip"]&&![v valueForKey:@"trackStrip"]);
+    }
+    puts("PASS: dense progress bands preserve subpixel edges across chapter counts, positions and scales");
+}
+static void test_wide_band_threshold(void){
+    for(NSNumber *count in @[@11,@12,@14,@23]){
+        PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,604,30)];
+        v.displayMode=CB_MODE_WIDE;
+        NSMutableArray *chapters=[NSMutableArray array];
+        for(int i=0;i<count.intValue;i++)[chapters addObject:ch(i*10,@"Title")];
+        [v acceptState:state(chapters.copy,33)];
+        v.resizingTrack=YES;v.wideFraction=1;
+        (void)modePixels(v,2,NO);
+        assert(v.wideGeometryBars&&![v valueForKey:@"playedStrip"]);
+        NSData *geometry=v.wideGeometrySegments;
+        v.resizingTrack=NO;
+        (void)modePixels(v,2,NO);
+        assert(v.wideGeometrySegments==geometry);
+        NSBitmapImageRep *cached=[v valueForKey:@"playedStrip"];
+        assert((cached!=nil)==(count.intValue>=12));
+        v.dragging=YES;v.modeInputRect=v.modeTrackRect;
+        (void)modePixels(v,2,NO);
+        assert([v valueForKey:@"playedStrip"]==cached);
+        [v clearState];
+    }
+    puts("PASS: wide progress cache waits for a stable width, then follows a fixed drag track");
 }
 static void test_playback_delivery(void){
     [NSApplication sharedApplication];
@@ -116,6 +318,15 @@ static void test_playback_delivery(void){
             assert([v.state[@"time"] isEqual:sample[@"time"]]);
         }
         assert(v.repaints==0 && v.modeWakeTimer==wake);
+        NSArray *originalChapters=v.state[@"chapters"];
+        sample[@"chapters"]=[originalChapters mutableCopy];
+        sample[@"diagnostics"]=@{@"heatCount":@3,@"heatReason":@"full scan"};
+        [v acceptState:sample.copy];
+        assert(v.state[@"chapters"]==originalChapters && v.modeWakeTimer==wake && !v.repaints);
+        assert([v.state[@"diagnostics"][@"heatCount"] intValue]==3);
+        sample[@"diagnostics"]=@{@"activeIndex":@1,@"activeTitle":@"Changed title"};
+        [v acceptState:sample.copy];assert(v.repaints>0);
+        v.repaints=0;
         sample[@"time"]=@120.1;
         [v acceptState:sample.copy];
         assert(v.repaints>0); // chapter boundary
@@ -296,6 +507,56 @@ static void test_queued_scroll_input(void){
     [v cancelInput];
     puts("PASS: delayed scroll input, visible coast, hold race, coalesced release and tap recovery");
 }
+static void test_carousel_metrics(void){
+    Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
+    NSArray *chapters=@[ch(0,@"A"),ch(100,@"Chapter two"),ch(200,@"")];
+    v.displayMode=CB_MODE_CAROUSEL;
+    [v acceptState:state(chapters,100)];
+    [v updateAlternateLayoutAt:1 time:100];
+    NSData *metrics=v.carouselTitleSizes,*geometry=v.carouselGeometry;
+    assert(metrics.length==chapters.count*sizeof(NSSize)&&v.carouselActive==1);
+    // A fresh, equivalent full reply and a viewport change both retain
+    // natural text sizes. Only the latter rebuilds card positions.
+    [v acceptState:state(@[ch(0,@"A"),ch(100,@"Chapter two"),ch(200,@"")],110)];
+    [v updateAlternateLayoutAt:2 time:110];
+    assert(v.carouselGeometry==geometry&&v.carouselTitleSizes==metrics);
+    [v setFrameSize:NSMakeSize(300,30)];
+    [v updateAlternateLayoutAt:3 time:110];
+    assert(v.carouselGeometry!=geometry&&v.carouselTitleSizes==metrics);
+    v.displayMode=CB_MODE_WIDE;v.displayMode=CB_MODE_CAROUSEL;
+    [v updateAlternateLayoutAt:4 time:110];
+    assert(v.carouselTitleSizes==metrics);
+    [v acceptState:state(@[ch(0,@"A much wider replacement"),chapters[1],chapters[2]],110)];
+    [v updateAlternateLayoutAt:5 time:110];
+    assert(v.carouselTitleSizes!=metrics);
+    assert(((const NSSize *)v.carouselTitleSizes.bytes)[0].width>((const NSSize *)metrics.bytes)[0].width);
+    [v clearState];assert(!v.carouselTitleSizes&&!v.carouselGeometry);
+    // Run the asynchronous path even on hosts with Reduce Motion enabled.
+    NSArray *titles=@[@"한글", @"Chapter 2", @"👨‍👧", @"e\u0301", @"مرحبا", @""];
+    NSMutableArray *large=[NSMutableArray array];
+    for(int i=0;i<200;i++)[large addObject:ch(i,titles[i%titles.count])];
+    NSDictionary *sample=state(large.copy,70);
+    [v acceptState:sample];[v prepareCarouselTitles];
+    assert(v.carouselMeasurement);
+    double until=CACurrentMediaTime()+3;
+    while(v.carouselMeasurement&&CACurrentMediaTime()<until)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+    assert(!v.carouselMeasurement&&v.measuredChapters==sample[@"chapters"]);
+    NSData *prepared=v.carouselTitleSizes;
+    [v clearState];[v acceptState:sample];[v updateAlternateLayoutAt:6 time:70];
+    assert([v.carouselTitleSizes isEqualToData:prepared]);
+    [v clearState];[v acceptState:sample];[v prepareCarouselTitles];
+    NSOperation *oldJob=v.carouselMeasurement;
+    [v acceptState:state(chapters,1)];
+    [oldJob waitUntilFinished];
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    assert(!v.carouselTitleSizes&&!v.carouselMeasurement);
+    [v acceptState:sample];[v prepareCarouselTitles];
+    v.displayMode=CB_MODE_WIDE;
+    assert(!v.carouselMeasurement);
+    [v clearState];
+    puts("PASS: carousel title metrics survive viewport and mode changes, then expire with the chapter list");
+}
 static void test_carousel_pan(void){
     const double view=320,length=1500;
     assert(cb_pan_drag(320,200,60,90)==60);
@@ -408,8 +669,14 @@ static void test_clock_delivery(void){
     assert(probe.updates==13 && !probe.hidden && !duration.hidden);
 }
 int main(void){@autoreleasepool{
+    test_chapter_lookup();
     test_playback_delivery();
     test_label_strip();
+    test_wide_heat_strip();
+    test_progress_strip();
+    test_wide_band_threshold();
+    test_carousel_text();
+    test_carousel_metrics();
     test_clock_delivery();
     assert(cb_clock_phase(-1,1,0)==-1);
     assert(cb_clock_phase(-1,1,.12)==0);

@@ -5,11 +5,11 @@ const mark=(key,entries)=>({key,value:{chapters:entries.map(([start,title])=>({c
 const overlay=(markers,other={})=>({...other,playerOverlays:{playerOverlayRenderer:{decoratedPlayerBarRenderer:{decoratedPlayerBarRenderer:{playerBar:{multiMarkersPlayerBarRenderer:{markersMap:markers}}}}}}});
 const manual=mark('DESCRIPTION_CHAPTERS',[[0,'1부'],[120,'2부'],[240,'3부']]);
 const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2부']]);
-function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,nextResponse=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null,fast=false,knownMetadataToken="",now=Date.now()}={}){
+function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,nextResponse=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null,fast=false,knownMetadataToken="",detailed=true,now=Date.now()}={}){
  const span=1000;
  const container=rawRects?{getBoundingClientRect:()=>({width:972}),querySelectorAll:()=>rawRects.map(r=>({getBoundingClientRect:()=>r}))}:fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
  const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,getWatchNextResponse:()=>nextResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
- return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)).replace("/*CHAPTERBAR_FAST*/ false",JSON.stringify(fast)).replace('/*CHAPTERBAR_METADATA_TOKEN*/ ""',JSON.stringify(knownMetadataToken)),{URL,Date:{now:()=>now},location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
+ return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_DIAGNOSTICS*/ true',JSON.stringify(detailed)).replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)).replace("/*CHAPTERBAR_FAST*/ false",JSON.stringify(fast)).replace('/*CHAPTERBAR_METADATA_TOKEN*/ ""',JSON.stringify(knownMetadataToken)),{URL,Date:{now:()=>now},location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
 assert.equal(run({pathname:'/'}).active,false);
@@ -164,6 +164,30 @@ assert.equal(run(lifecycle).presentationRevision,4);
 assert.equal(run(lifecycle).presentationRevision,4);
 console.log('PASS: document presentation revision across fullscreen and tab leave/return');
 
+// Use the same diagnostics switch as the application. A compact full scan
+// still verifies candidate geometry and preserves the active-label fallback.
+{
+  const env={},opts={data:overlay([auto,manual]),fractions:[0,.4,.8],activeTitle:'1부'};
+  const full=run(opts);
+  assert.equal(full.diagnostics.candidates.length,2);
+  assert.equal(full.diagnostics.dom.starts.length,3);
+  const compact=run({...opts,windowState:env,detailed:false});
+  assert.deepEqual(compact.chapters,full.chapters);
+  assert.deepEqual(compact.diagnostics,{activeIndex:0,activeTitle:'1부'});
+  for(const fast of [false,true]){
+    const delta=env.__chapterBarStateReaderV5('',fast,compact.metadataToken,true);
+    assert.equal(Object.hasOwn(delta,'chapters'),false);
+    assert.deepEqual({...delta.diagnostics},compact.diagnostics);
+    assert.deepEqual(Object.keys(env.__chapterBarStateSnapshot.diagnostics).sort(),['activeIndex','activeTitle']);
+  }
+  const heat=run({data:overlay([actualMarker]),v:actualVideo,rawRects:fixture.rects,activeTitle:'chapter 6',
+    chapterNodes:nodes,canvas,Path2DImpl:PathMock,detailed:false});
+  assert.deepEqual(heat.chapters,real.chapters);
+  assert.equal(heat.heatImage,real.heatImage);
+  assert.deepEqual(heat.diagnostics,{activeIndex:6,activeTitle:'chapter 6'});
+}
+console.log('PASS: compact full and delta diagnostics keep title, chapter selection and heat raster');
+
 const metaWindow={},metaOpts={windowState:metaWindow,data:overlay([manual])};
 const metaFull=run(metaOpts);
 assert.ok(metaFull.metadataToken&&metaFull.chapters.length);
@@ -172,7 +196,23 @@ assert.equal(Object.hasOwn(metaDelta,'chapters'),false);
 assert.equal(metaDelta.metadataToken,metaFull.metadataToken);
 assert.equal(run({...metaOpts,fast:true,knownMetadataToken:'wrong'}).chapters.length,metaFull.chapters.length);
 assert.equal(run({...metaOpts,fast:false,knownMetadataToken:metaFull.metadataToken}).chapters.length,metaFull.chapters.length);
-console.log('PASS: acknowledged metadata delta and full recovery');
+// A resident read is wrapped once at the transport boundary. A full scan
+// still refreshes the snapshot, including when its new token is unchanged.
+const resident=metaWindow.__chapterBarStateReaderV5;
+const refreshed=resident('',false,metaFull.metadataToken,true);
+assert.equal(typeof refreshed,'object');
+assert.equal(Object.hasOwn(refreshed,'chapters'),false);
+assert.equal(refreshed.metadataToken,metaFull.metadataToken);
+refreshed.documentToken='guarded';
+assert.equal(metaWindow.__chapterBarStateSnapshot.documentToken,undefined);
+assert.equal(metaWindow.__chapterBarStateSnapshot.chapters.length,metaFull.chapters.length);
+assert.equal(resident('',false,'',true).chapters.length,metaFull.chapters.length);
+assert.equal(resident('',true,'wrong',true).chapters.length,metaFull.chapters.length);
+metaWindow.ytInitialData=overlay([mark('DESCRIPTION_CHAPTERS',[[0,'Changed'],[120,'2부'],[240,'3부']])]);
+const replaced=resident('',false,metaFull.metadataToken,true);
+assert.notEqual(replaced.metadataToken,metaFull.metadataToken);
+assert.equal(replaced.chapters[0].title,'Changed');
+console.log('PASS: acknowledged metadata delta, resident full scans, changed titles and full recovery');
 
  // Heat recovery must work without a page refresh, including a fast-only reader.
 {

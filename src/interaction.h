@@ -21,8 +21,17 @@ static inline bool tb_frame_due(double elapsed,double interval){
 static inline double tb_scrub_follow_interval(bool held,double stationary){
     return held&&stationary<.20?CB_ANIMATION_FRAME_INTERVAL:2*CB_ANIMATION_FRAME_INTERVAL;
 }
+#define TB_PREVIEW_LEASE_SECONDS .40
 static inline bool tb_preview_due(bool sameGesture,double elapsed,bool moved){
-    return !sameGesture||(moved?tb_frame_due(elapsed,CB_ANIMATION_FRAME_INTERVAL):elapsed>=.40);
+    return !sameGesture||(moved?tb_frame_due(elapsed,CB_ANIMATION_FRAME_INTERVAL):elapsed>=TB_PREVIEW_LEASE_SECONDS-1e-9);
+}
+// Give the next touch sample a chance to arrive before the fallback fires.
+// Input still sends directly when due. Never defer a late bridge reply or
+// move the deadline forward as additional coordinates arrive.
+static inline double tb_preview_wake_at(double last,double now,bool moved){
+    if(!moved)return last+TB_PREVIEW_LEASE_SECONDS;
+    double due=last+CB_ANIMATION_FRAME_INTERVAL;
+    return due>now?due+.00075:due;
 }
 // Bound reuse of an ordinary route during reads and focused drag previews.
 // Space changes reset the timestamp. A clock discontinuity also expires it.
@@ -52,20 +61,14 @@ static inline bool tb_safari_target_allowed(TBSafariContext context,bool fullscr
 typedef enum { TB_SESSION_DISABLED,TB_SESSION_BACKGROUND,TB_SESSION_SETUP,TB_SESSION_BACKOFF,TB_SESSION_UNCERTAIN,TB_SESSION_DISCOVERY,TB_SESSION_IDLE,TB_SESSION_INTERACTIVE } TBSessionPhase;
 static inline TBSessionPhase tb_session_phase(bool enabled,bool foreground,bool setup,bool backoff,bool uncertain,bool target,bool interactive){
     if(!enabled)return TB_SESSION_DISABLED;
-    if(!foreground)return TB_SESSION_BACKGROUND;
+    // The setup wizard owns its probes and wakes the session on close.
+    // Even Finder's fullscreen fallback is unnecessary while it is open.
     if(setup)return TB_SESSION_SETUP;
+    if(!foreground)return TB_SESSION_BACKGROUND;
     if(backoff)return TB_SESSION_BACKOFF;
     if(uncertain)return TB_SESSION_UNCERTAIN;
     if(!target)return TB_SESSION_DISCOVERY;
     return interactive?TB_SESSION_INTERACTIVE:TB_SESSION_IDLE;
-}
-// Keep the high-rate scheduler for playback/gestures only. Focus notifications
-// and explicit commands can still wake the session immediately.
-static inline double tb_scheduler_interval(TBSessionPhase phase,bool paused,bool outstanding){
-    if(phase==TB_SESSION_BACKGROUND||phase==TB_SESSION_DISABLED||phase==TB_SESSION_SETUP)return .25;
-    if(phase==TB_SESSION_BACKOFF||phase==TB_SESSION_DISCOVERY)return .10;
-    if(phase==TB_SESSION_IDLE&&paused&&!outstanding)return .05;
-    return CB_ANIMATION_FRAME_INTERVAL;
 }
 // A bounded wake-up window, not a permanent increase in polling rate.
 // Even in a background phase, sample the native context briefly after a
@@ -73,15 +76,37 @@ static inline double tb_scheduler_interval(TBSessionPhase phase,bool paused,bool
 static inline bool tb_transition_active(double now,double until){
     return isfinite(now)&&isfinite(until)&&now<until;
 }
-static inline double tb_transition_scheduler_interval(TBSessionPhase phase,bool paused,bool outstanding,bool transitioning){
-    double normal=tb_scheduler_interval(phase,paused,outstanding);
-    if(transitioning&&phase!=TB_SESSION_DISABLED&&phase!=TB_SESSION_SETUP&&phase!=TB_SESSION_BACKOFF)
-        return fmin(normal,CB_TRANSITION_POLL_SECONDS);
-    return normal;
-}
 static inline double tb_transition_poll_interval(bool hasVideo,bool uncertain,bool interactive,bool paused,bool transitioning){
     double normal=tb_poll_interval(hasVideo,uncertain,interactive,paused);
     return transitioning?fmin(normal,CB_TRANSITION_POLL_SECONDS):normal;
+}
+// Absolute monotonic deadlines. An outstanding request resumes the session
+// through its completion, so it needs no periodic bridge or preview tick.
+typedef struct {
+    TBSessionPhase phase;
+    bool finder, transitioning, outstanding, draining, hasVideo, paused, browserHeld;
+    double now, lastPoll, readyAt, stationary;
+    double previewAt, timeoutAt; // INFINITY when absent
+} TBSessionSchedule;
+static inline double tb_session_poll_at(TBSessionSchedule s){
+    if(s.outstanding||s.draining||s.phase==TB_SESSION_SETUP||s.phase==TB_SESSION_DISABLED||s.phase==TB_SESSION_BACKGROUND)return INFINITY;
+    bool interactive=s.phase==TB_SESSION_INTERACTIVE;
+    double interval=tb_transition_poll_interval(s.hasVideo,s.phase==TB_SESSION_UNCERTAIN,interactive,s.paused,s.transitioning);
+    if(interactive&&!s.transitioning)interval=tb_scrub_follow_interval(s.browserHeld,s.stationary);
+    // A verified local drag gets state in the command response. The lease
+    // refresh replaces both foreground polling and a stationary frame loop.
+    if(interactive&&isfinite(s.previewAt))return INFINITY;
+    return fmax(s.readyAt,s.lastPoll+interval);
+}
+static inline double tb_session_wake_at(TBSessionSchedule s){
+    if(s.phase==TB_SESSION_DISABLED||s.phase==TB_SESSION_SETUP)return INFINITY;
+    if(s.phase==TB_SESSION_BACKGROUND){
+        if(s.transitioning)return s.now+CB_TRANSITION_POLL_SECONDS;
+        return s.finder?s.now+.25:INFINITY;
+    }
+    double wake=fmin(s.timeoutAt,tb_session_poll_at(s));
+    if(!s.outstanding&&s.phase==TB_SESSION_INTERACTIVE)wake=fmin(wake,s.previewAt);
+    return wake;
 }
 static inline double tb_fullscreen_scan_interval(bool fullscreenOnly,bool nativeFullscreen,bool transitioning){
     if(transitioning)return nativeFullscreen?.10:.20;

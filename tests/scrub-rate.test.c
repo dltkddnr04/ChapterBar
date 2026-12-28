@@ -13,6 +13,11 @@ int main(void){
     assert(tb_preview_due(true,.016,true)); // early timer
     assert(!tb_preview_due(true,.39,false));
     assert(tb_preview_due(true,.40,false)); // stationary lease
+    double fallback=tb_preview_wake_at(10,10.008,true);
+    assert(fallback>10+CB_ANIMATION_FRAME_INTERVAL&&fallback<10+CB_ANIMATION_FRAME_INTERVAL+.001);
+    assert(tb_preview_wake_at(10,10.009,true)==fallback);
+    assert(tb_preview_wake_at(10,10.025,true)<=10.025);
+    assert(tb_preview_wake_at(10,10.010,false)==10+TB_PREVIEW_LEASE_SECONDS);
     assert(tb_scrub_follow_interval(true,0)==CB_ANIMATION_FRAME_INTERVAL);
     assert(tb_scrub_follow_interval(true,.25)==2*CB_ANIMATION_FRAME_INTERVAL);
     assert(tb_scrub_follow_interval(false,0)==2*CB_ANIMATION_FRAME_INTERVAL);

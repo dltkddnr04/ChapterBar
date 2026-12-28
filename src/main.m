@@ -76,8 +76,17 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (BOOL)busy{return cb_request_busy(self.requestState);}
 - (BOOL)targetUncertain{return self.targetState==CB_TARGET_UNCERTAIN;}
 - (void)resetTouchLearning:(id)sender {[self.timeline resetTouchLearning];}
+- (void)setAutoUpdateDrainingPoll:(BOOL)draining {
+    if(_autoUpdateDrainingPoll==draining)return;
+    _autoUpdateDrainingPoll=draining;
+    [self wakeSession];
+}
 - (void)showSetup:(id)sender {
-    if(!self.setupWizard)self.setupWizard=[[CBSetupWizard alloc] initWithQueue:self.queue];
+    if(!self.setupWizard){
+        self.setupWizard=[[CBSetupWizard alloc] initWithQueue:self.queue];
+        __weak Delegate *weakSelf=self;
+        self.setupWizard.didStop=^{[weakSelf wakeSession];};
+    }
     [self invalidatePresentation];[self.setupWizard show];
 }
 - (void)updateStatusMenu {
@@ -142,6 +151,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.sessionJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"session" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     NSLog(@"bridge startup generation=%@ build=%@ pid=%d",self.bridgeOwner,[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],getpid());
     self.stateJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"state" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
+    if(![NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])
+        self.stateJS=[self.stateJS stringByReplacingOccurrencesOfString:@"/*CHAPTERBAR_DIAGNOSTICS*/ true" withString:@"false"];
     self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.combinedJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"combined" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     if(!self.stateJS.length||!self.scrubJS.length||!self.combinedJS.length||!self.sessionJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
@@ -259,8 +270,9 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     BOOL showTray=[NSProcessInfo.processInfo.arguments containsObject:@"--show-tray"]||[NSProcessInfo.processInfo.arguments containsObject:@"--keep-tray-link"];
     if(showTray){self.tray=[[NSCustomTouchBarItem alloc] initWithIdentifier:trayID];self.tray.view=[NSButton buttonWithTitle:@"CB" target:self action:@selector(manual:)];if(CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"addSystemTrayItem:"),@[self.tray]))CBTrayPresence(trayID,YES);else self.tray=nil;}
     else CBTrayPresence(trayID,NO);
-    self.timer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL target:self selector:@selector(tick:) userInfo:nil repeats:YES];
-    [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+    [self startSessionScheduler];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(workspaceDidWake:) name:NSWorkspaceDidWakeNotification object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(workspaceDidWake:) name:NSWorkspaceScreensDidWakeNotification object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(frontApplicationChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(activeSpaceChanged:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
     if([NSProcessInfo.processInfo.arguments containsObject:@"--setup"])[self showSetup:nil];
@@ -276,7 +288,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
                 struct stat receiptDir={0};
                 if(lstat(stage.fileSystemRepresentation,&receiptDir)!=0||!S_ISDIR(receiptDir.st_mode)||receiptDir.st_uid!=getuid()||receiptDir.st_ino!=st.st_ino||receiptDir.st_dev!=st.st_dev)return;
-                if(!self.timer.isValid||!self.timeline||!self.bar||!self.status.button||!self.playButton||!self.queue||
+                if(!self.sessionTimer||dispatch_source_testcancel(self.sessionTimer)||!self.timeline||!self.bar||!self.status.button||!self.playButton||!self.queue||
                    !self.stateJS.length||!self.sessionJS.length||!self.scrubJS.length||!self.combinedJS.length||!recoveryScript.length){
                     NSLog(@"Startup health check failed; update receipt withheld");return;
                 }
@@ -291,6 +303,11 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
             });
         }
     }
+}
+- (void)workspaceDidWake:(NSNotification *)note {
+    // Both notifications can arrive for one wake. Re-evaluate the front
+    // application once on the same queue that owns the session and its timer.
+    dispatch_async(dispatch_get_main_queue(),^{[self wakeSession];});
 }
 - (BOOL)safariFront {
     // Session eligibility reflects the displayed context, not keyboard focus.
@@ -351,7 +368,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {
     [self stopAutoUpdater];self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
-    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];[self.timer invalidate];[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"removeSystemTrayItem:"),@[self.tray]);CBTrayPresence(trayID,NO);}
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];if(self.sessionTimer)dispatch_source_cancel(self.sessionTimer);self.sessionTimer=nil;[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"removeSystemTrayItem:"),@[self.tray]);CBTrayPresence(trayID,NO);}
     CBCloseBox(YES);
 }
 @end

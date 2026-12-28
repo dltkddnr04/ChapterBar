@@ -142,11 +142,15 @@ Uses private macOS APIs. Compatibility may vary by macOS version.
 
 Run `bash tools/profile-clock.sh wide 12` to profile the clock without Safari. The [clock performance report (Korean)](docs/clock-performance.md) covers the v0.3.47 baseline, native numeric transitions and alternative renderers.
 
+Run `bash tools/profile-runtime.sh play 7.2 wide 14 5` to measure the session controller and rendering. The [initial performance report (Korean)](docs/runtime-performance.md) covers session scheduling, Safari communication and large chapter lists.
+
 In v0.4.0, YouTube and Touch Bar scrubbing follow the latest position at display cadence. See [measurements on YouTube (Korean)](docs/scrub-performance.md) for the test setup and limitations.
 
 In v0.4.1, oversized menu rows return to 24 pt. Opening a submenu with the keyboard highlights the first available item. The [interaction report (Korean)](docs/interaction-motion.md) covers menu navigation, clock direction, scrolling inertia and edge recovery.
 
 In v0.4.2, the YouTube progress bar and preview move more smoothly when you scrub from the Touch Bar in a regular Safari window. Short chapters use fractional pixel positions where supported. Releasing your finger commits the final position immediately. See the [Touch Bar and Safari measurements (Korean)](docs/player-scrub-performance.md) for results and initial page load limitations.
+
+In v0.4.3, playback state and input determine when the session wakes next. Carousel reuses the layout of visible titles, and Wide reuses progress bars when the track width is stable. The native digit transitions and scrolling physics are unchanged. See the [rendering and energy analysis (Korean)](docs/performance-0.4.3.md) for comparisons with v0.4.2, including Touch Bar measurements and observations in Low Power Mode.
 
 </details>
 

@@ -44,16 +44,26 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     NSAlert *alert=[NSAlert new];alert.messageText=title;alert.informativeText=detail?:@"";
     [alert addButtonWithTitle:NSLocalizedString(@"OK", nil)];[alert runModal];
 }
+- (void)scheduleAutoUpdate {
+    [self.autoUpdateTimer invalidate];self.autoUpdateTimer=nil;
+    if(!self.autoUpdateEnabled||self.updating)return;
+    // Only a prepared installation needs the two-second idle/safety checks.
+    double delay=fmax(.01,self.autoUpdateNextCheck-CACurrentMediaTime());
+    if(self.autoUpdateStage)delay=fmin(delay,2);
+    self.autoUpdateTimer=[NSTimer timerWithTimeInterval:delay target:self selector:@selector(autoUpdateTick:) userInfo:nil repeats:NO];
+    [[NSRunLoop mainRunLoop] addTimer:self.autoUpdateTimer forMode:NSRunLoopCommonModes];
+}
 - (void)setUpdateBusy:(BOOL)busy title:(NSString *)title {
     self.updating=busy;
     self.updateMenuItem.title=title?:NSLocalizedString(@"Check for Updates…", nil);
     self.updateMenuItem.action=busy?NULL:@selector(checkUpdate:);
     self.updateMenuItem.enabled=!busy;
     self.updateMenuItem.view.needsDisplay=YES;
+    [self scheduleAutoUpdate];
 }
 - (void)updateFailed:(NSString *)title detail:(NSString *)detail automatic:(BOOL)automatic {
-    [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;
     self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_CHECK_SECONDS;
+    [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;
     if(automatic)NSLog(@"Automatic update: %@ — %@",title,detail?:@"");
     else [self updateNotice:title detail:detail];
 }
@@ -80,10 +90,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     return cb_auto_update_safe(self.autoUpdateEnabled,self.presented,self.panelAttached,pendingPresentation,command,ui);
 }
 - (void)startAutoUpdater {
-    [self.autoUpdateTimer invalidate];self.autoUpdateIdleSince=-1;
+    self.autoUpdateIdleSince=-1;
     self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_INITIAL_SECONDS;
-    self.autoUpdateTimer=[NSTimer timerWithTimeInterval:2 target:self selector:@selector(autoUpdateTick:) userInfo:nil repeats:YES];
-    [[NSRunLoop mainRunLoop] addTimer:self.autoUpdateTimer forMode:NSRunLoopCommonModes];
+    [self scheduleAutoUpdate];
 }
 - (void)stopAutoUpdater {
     [self.autoUpdateTimer invalidate];self.autoUpdateTimer=nil;
@@ -101,6 +110,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     self.autoUpdateMenuItem.state=self.autoUpdateEnabled?NSControlStateValueOn:NSControlStateValueOff;
     self.autoUpdateIdleSince=-1;self.autoUpdateNextCheck=CACurrentMediaTime();
     if(!self.autoUpdateEnabled)[self clearPreparedUpdate];
+    [self scheduleAutoUpdate];
 }
 - (BOOL)confirmUpdate:(NSString *)target current:(NSString *)current {
     [NSApp activateIgnoringOtherApps:YES];
@@ -228,6 +238,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
             self.autoUpdateMetadataUnconfirmed=YES;
             [self updateFailed:NSLocalizedString(@"Couldn’t Check for Updates", nil) detail:output automatic:automatic];
             self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_METADATA_RETRY_SECONDS;
+            [self scheduleAutoUpdate];
             return;
         }
         self.autoUpdateMetadataUnconfirmed=NO;
@@ -264,7 +275,7 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     // Manual check always asks GitHub even if an earlier version is staged.
     [self performUpdateCheck:NO];
 }
-- (void)autoUpdateTick:(id)sender {
+- (void)evaluateAutoUpdate {
     if(!self.autoUpdateEnabled||self.updating)return;
     double now=CACurrentMediaTime();
     if(self.autoUpdateStage){
@@ -280,5 +291,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
             [self applyPreparedStage:stage target:target automatic:YES];
         }
     }else if(now>=self.autoUpdateNextCheck){[self performUpdateCheck:YES];}
+}
+- (void)autoUpdateTick:(id)sender {
+    [self evaluateAutoUpdate];
+    [self scheduleAutoUpdate];
 }
 @end

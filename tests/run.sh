@@ -14,6 +14,8 @@ node tests/safari-focus.test.js
 node tests/release-selection.test.js
 bash -n build.sh
 bash -n tools/profile-clock.sh
+bash -n tools/profile-runtime.sh
+node --check tools/profile-state.js
 bash -n install.sh
 bash tests/install.test.sh
 bash -n src/update.sh
@@ -38,13 +40,16 @@ if [[ $(uname -s) == Darwin ]]; then
   CB_TEST_LANGUAGE=en "$probe/MacOS/ChapterBar" -AppleLanguages '(fr-FR)'
   xcrun clang -fobjc-arc -framework Foundation -framework ApplicationServices tests/apple-events.test.m -o "$tmp/apple-events"
   "$tmp/apple-events"
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework JavaScriptCore -framework ApplicationServices \
+      tests/safari-transport.test.m -o "$tmp/safari-transport"
+  "$tmp/safari-transport"
   xcrun clang -fobjc-arc -framework Foundation tests/payload.test.m -o "$tmp/payload"
   "$tmp/payload"
   xcrun clang -fobjc-arc -framework Cocoa tests/time-format-layout.test.m -o "$tmp/time-format-layout"
   "$tmp/time-format-layout"
   xcrun clang -fobjc-arc -fblocks -framework Cocoa tests/status-menu.test.m src/status_menu.m -o "$tmp/status-menu"
   "$tmp/status-menu"
-  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m src/timeline_input.m src/display_modes.m -o "$tmp/platform"
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework CoreText -framework QuartzCore -framework ImageIO tests/platform.test.m src/platform.m src/timeline.m src/timeline_input.m src/display_modes.m -o "$tmp/platform"
   "$tmp/platform"
   # Exercise runtime Objective-C selector lookup with the real Swift view linked.
   layout_objects=()
@@ -54,9 +59,12 @@ if [[ $(uname -s) == Darwin ]]; then
     layout_objects+=("$object")
   done
   xcrun swiftc -parse-as-library src/ClockWave.swift src/ClockView.swift "${layout_objects[@]}" \
-      -framework Cocoa -framework QuartzCore -framework ImageIO -o "$tmp/display-modes-layout"
+      -framework Cocoa -framework CoreText -framework QuartzCore -framework ImageIO -o "$tmp/display-modes-layout"
   "$tmp/display-modes-layout"
   "$tmp/display-modes-layout" --legacy-clock
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework CoreText -framework QuartzCore -framework ImageIO -framework AVKit -framework ApplicationServices \
+      tests/session-scheduler.test.m src/{app_update,session_controller,status_menu,setup_wizard,update_task,platform,timeline,timeline_input,display_modes}.m -o "$tmp/session-scheduler"
+  "$tmp/session-scheduler"
   xcrun clang -Wall -Wextra -Werror src/atomic_swap.c -o "$tmp/swap"
   mkdir "$tmp/a" "$tmp/b"
   echo old > "$tmp/a/version"; echo new > "$tmp/b/version"

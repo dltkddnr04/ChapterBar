@@ -142,11 +142,15 @@ open build/ChapterBar.app
 
 시계 렌더링은 `bash tools/profile-clock.sh wide 12`로 Safari 없이 측정할 수 있습니다. [성능 비교와 재현 방법](docs/clock-performance.md)에서 v0.3.47 기준선, 순정 숫자 전환과 대체 모드의 실행 옵션을 확인하세요.
 
+세션과 화면 갱신은 `bash tools/profile-runtime.sh play 7.2 wide 14 5`로 측정할 수 있습니다. [1차 실행 성능 보고서](docs/runtime-performance.md)에는 세션, Safari 통신, 긴 챕터 목록의 병목과 개선 과정을 정리했습니다.
+
 v0.4.0은 YouTube 진행 막대와 Touch Bar 양쪽에서 탐색할 때 화면 갱신 주기에 맞춰 최신 위치를 반영합니다. [실제 YouTube 스크러빙 측정](docs/scrub-performance.md)에 테스트 조건과 한계를 기록했습니다.
 
 v0.4.1에서는 상태 메뉴가 넓게 표시될 때 행 높이를 24pt로 맞춥니다. 키보드로 하위 메뉴를 열면 처음 선택할 수 있는 항목이 강조됩니다. [상태 메뉴와 시간 전환, 스크롤 검증](docs/interaction-motion.md)에 메뉴 동작과 숫자 이동 방향, 관성과 끝단 복귀 측정 결과를 정리했습니다.
 
 v0.4.2에서는 Safari 일반 창에서 Touch Bar로 탐색할 때 YouTube 재생바와 미리보기가 더 부드럽게 움직입니다. 좁은 챕터에서도 소수 픽셀 단위로 위치를 전달하고 손을 떼면 마지막 위치를 바로 확정합니다. [실물 Touch Bar와 Safari 측정](docs/player-scrub-performance.md)에서 모드별 결과와 초기 로딩 중의 한계를 확인하세요.
+
+v0.4.3은 재생 상태와 입력에 따라 다음 갱신 시점을 정합니다. 캐러셀에서는 자주 보이는 제목의 글자 배치를 재사용하고, 와이드에서는 폭이 고정되면 진행 막대를 매번 새로 그리는 작업을 줄였습니다. 순정 숫자 전환과 스크롤 물리는 유지했습니다. [렌더링 비용과 전력 분석](docs/performance-0.4.3.md)에서 v0.4.2와 비교한 결과와 실물 Touch Bar 및 저전력 모드의 측정값을 확인하세요.
 
 </details>
 

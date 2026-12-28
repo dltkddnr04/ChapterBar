@@ -2,10 +2,21 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
-    assert(tb_scheduler_interval(TB_SESSION_BACKGROUND,false,false)==.25);
-    assert(tb_scheduler_interval(TB_SESSION_SETUP,false,true)==.25);
-    assert(tb_scheduler_interval(TB_SESSION_IDLE,true,false)==.05);
-    assert(tb_scheduler_interval(TB_SESSION_INTERACTIVE,true,false)==1.0/60.0);
+    TBSessionSchedule s={.phase=TB_SESSION_IDLE,.lastPoll=100,.hasVideo=true,.paused=true,.timeoutAt=INFINITY,.previewAt=INFINITY};
+    assert(tb_session_wake_at(s)==100.10);
+    s.paused=false;assert(tb_session_wake_at(s)==100.05);
+    s.phase=TB_SESSION_INTERACTIVE;s.browserHeld=true;
+    assert(tb_session_wake_at(s)==100+CB_ANIMATION_FRAME_INTERVAL);
+    s.stationary=.21;assert(tb_session_wake_at(s)==100+2*CB_ANIMATION_FRAME_INTERVAL);
+    s.browserHeld=false;s.previewAt=100.4;
+    assert(isinf(tb_session_poll_at(s))&&tb_session_wake_at(s)==100.4);
+    s.outstanding=true;
+    assert(isinf(tb_session_wake_at(s)));
+    s.timeoutAt=101.2;assert(tb_session_wake_at(s)==101.2);
+    s.previewAt=INFINITY;s.outstanding=false;s.draining=true;
+    assert(tb_session_wake_at(s)==101.2);
+    s.phase=TB_SESSION_DISABLED;assert(isinf(tb_session_wake_at(s)));
+    s.phase=TB_SESSION_SETUP;assert(isinf(tb_session_wake_at(s)));
  const double starts[]={0,12,40,120};
  assert(tb_target(25,false,starts,4)==12);
  assert(tb_target(40,false,starts,4)==40);

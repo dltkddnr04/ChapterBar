@@ -18,7 +18,8 @@
 @property(strong) CBStatusMenu *displayModeMenu,*clockMenu;
 @property(strong) NSMenuItem *clockLockItem;
 @property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
-@property BOOL updating,autoUpdateEnabled,updateMenuTracking,autoUpdateDrainingPoll;
+@property BOOL updating,autoUpdateEnabled,updateMenuTracking;
+@property(nonatomic) BOOL autoUpdateDrainingPoll;
 @property(strong) NSMenuItem *autoUpdateMenuItem;
 @property(strong) NSTimer *autoUpdateTimer;
 @property(copy) NSString *autoUpdateStage,*autoUpdateTarget;
@@ -27,7 +28,8 @@
 @property BOOL playbackDesiredPaused,playbackDelivered;
 @property double playbackDeadline;
 @property(strong) CBSetupWizard *setupWizard;
-@property(strong) NSTimer *timer;
+@property(nonatomic,strong) dispatch_source_t sessionTimer;
+@property(nonatomic) double sessionWakeAt;
 @property(strong) NSString *stateJS,*scrubJS,*combinedJS,*sessionJS;
 @property(copy) NSString *bridgeOwner;
 @property double lastPollAt,lastFullPollAt,targetUncertainSince;
@@ -83,6 +85,8 @@
 - (void)resetBridgeBackoff;
 - (void)recordBridgeResult:(BOOL)failed;
 - (TBSessionPhase)sessionPhase;
+- (void)startSessionScheduler;
+- (void)wakeSession;
 - (void)tick:(id)sender;
 - (void)togglePlayback:(id)sender;
 - (void)updatePlaybackButton;
