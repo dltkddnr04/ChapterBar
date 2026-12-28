@@ -14,6 +14,16 @@ static NSRect boundsIn(NSView *view,NSView *parent){
     return frame;
 }
 
+// AppKit includes decorative margins in a button's frame on some releases.
+// Check containment of the whole frame, then measure the same rectangles
+// the stack view uses for spacing its buttons.
+static NSRect buttonIn(NSButton *button,NSView *parent){
+    (void)boundsIn(button,parent);
+    NSRect bezel=[button alignmentRectForFrame:button.frame];
+    assert(!NSIsEmptyRect(bezel));
+    return [button.superview convertRect:bezel toView:parent];
+}
+
 int main(void){@autoreleasepool{
     [NSApplication sharedApplication];
     CBSetupWizard *wizard=[[CBSetupWizard alloc] initWithQueue:dispatch_get_main_queue()];
@@ -27,6 +37,7 @@ int main(void){@autoreleasepool{
     NSTextField *status=[wizard valueForKey:@"status"];
     assert(steps.count==3&&details.count==3&&markers.count==3);
     assert([advance.keyEquivalent isEqual:@"\r"]&&[close.keyEquivalent isEqual:@"\e"]);
+    BOOL measured=NO;
     for(NSString *appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]){
         panel.appearance=[NSAppearance appearanceNamed:appearance];
         for(NSNumber *probe in @[@(CBProbeUnknown),@(CBProbeNeedsJS),@(CBProbeNeedsAutomation),
@@ -40,11 +51,17 @@ int main(void){@autoreleasepool{
             BOOL done=stage==CBSetupComplete;
             assert(!wizard.isRunning&&!panel.visible);
             assert(advance.hidden==done&&open.hidden==done);
-            NSRect footer=boundsIn(status,content),later=boundsIn(close,content);
+            NSRect footer=boundsIn(status,content),later=buttonIn(close,content);
             assert(!NSIntersectsRect(footer,later));
             if(!done){
-                NSRect primary=boundsIn(advance,content),browser=boundsIn(open,content);
-                assert(NSMaxX(browser)<NSMinX(later)&&NSMaxX(later)<NSMinX(primary));
+                NSRect primary=buttonIn(advance,content),browser=buttonIn(open,content);
+                CGFloat gap=NSMinX(primary)-NSMaxX(later);
+                if(!measured){
+                    CGFloat outer=NSMinX(boundsIn(advance,content))-NSMaxX(boundsIn(close,content));
+                    fprintf(stderr,"Setup buttons: frame gap %.1f pt, alignment gap %.1f pt\n",outer,gap);
+                    measured=YES;
+                }
+                assert(NSMaxX(browser)<NSMinX(later)&&fabs(gap-8)<1);
                 assert(!NSIntersectsRect(footer,primary)&&!NSIntersectsRect(footer,browser));
             }
             for(NSUInteger i=0;i<steps.count;i++){
