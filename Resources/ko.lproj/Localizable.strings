@@ -29,6 +29,11 @@
 "v%@ → v%@\nChapterBar will restart automatically." = "v%@ → v%@\n앱을 자동으로 재시작합니다.";
 "Update" = "업데이트";
 "Couldn’t Prepare Update" = "업데이트 준비 실패";
+"Update details" = "업데이트 세부 정보";
+"The installer didn’t start. Check for updates again." = "설치 프로그램을 시작하지 못했습니다. 업데이트를 다시 확인해 주세요.";
+"Make sure ChapterBar is in Applications and you can write to that folder." = "ChapterBar가 응용 프로그램 폴더에 있는지, 해당 폴더에 쓸 수 있는지 확인해 주세요.";
+"The update couldn’t be prepared or verified. Your installed app hasn’t changed." = "업데이트 파일을 준비하거나 검증하지 못했습니다. 설치된 앱은 그대로 유지됩니다.";
+"ChapterBar couldn’t verify the latest release on GitHub. Try again later." = "GitHub에서 최신 버전을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 "The staged update is invalid." = "유효하지 않은 설치 준비 상태";
 "Couldn’t Start Update" = "업데이트 시작 실패";
 "Preparing to Install…" = "업데이트 적용 준비 중…";
@@ -50,9 +55,13 @@
 "Allow Safari control and verify the connection" = "Safari 제어 권한 및 연결 확인";
 "Checking settings…" = "설정 상태 확인 중…";
 "Open Safari" = "Safari 열기";
-"I’ve Enabled It" = "켰어요";
+"Continue" = "다음";
+"Done" = "완료";
+"Completed" = "완료한 단계";
+"Current step" = "현재 단계";
+"Pending" = "대기 중인 단계";
 "Later" = "나중에";
-"In Safari, press ⌘, and open Advanced. Select “Show features for web developers.”" = "Safari에서 ⌘ + , → 고급 → 웹 개발자용 기능 보기를 켜세요.";
+"In Safari, press ⌘, and open Advanced. Select “Show features for web developers.”" = "Safari 설정에서 ‘고급’을 열고 ‘웹 개발자용 기능 보기’를 켜세요.";
 "In Safari Settings, open Developer → Automation and select “Allow JavaScript from Apple Events.” In older versions, use the Develop menu." = "Safari 설정 → 개발자 → 자동화 → Apple Events의 JavaScript 허용을 켜세요. 구버전은 개발자용 메뉴에 있습니다.";
 "Open a webpage in Safari to check the connection." = "Safari에서 일반 웹페이지를 열어 연결을 확인하세요.";
 "Click Check Connection and allow ChapterBar to control Safari. If you denied access, enable it in System Settings → Privacy & Security → Automation." = "연결 확인을 누르고 Safari 제어 요청을 허용하세요. 거부했다면 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 ChapterBar를 허용하세요.";
@@ -60,7 +69,7 @@
 "Check Connection" = "연결 확인";
 "Open YouTube" = "YouTube 열기";
 "Connected" = "연결 완료";
-"Checking automatically. If nothing changes, click I’ve Enabled It." = "자동 확인 중 · 감지되지 않으면 켰어요를 누르세요.";
+"If the next step doesn’t appear after you enable the setting, click Continue." = "설정을 켠 뒤에도 화면이 바뀌지 않으면 ‘다음’을 누르세요.";
 "Checking connection…" = "연결 확인 중…";
 "YouTube · waiting" = "YouTube · 대기 중";
 "Video" = "동영상";

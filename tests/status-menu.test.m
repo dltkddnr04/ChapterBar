@@ -228,6 +228,23 @@ static void verifyMenu(NSArray<NSString *> *labels,BOOL topLevel){
     }
 }
 
+static void verifyToggleColumn(void){
+    CBStatusMenu *menu=[CBStatusMenu new];
+    menu.autoenablesItems=NO;
+    CBMenuTestTarget *target=[CBMenuTestTarget new];
+    NSMenuItem *check=[menu addCommand:@"업데이트 확인…" target:target action:@selector(action:)];
+    NSMenuItem *toggle=[menu addChoice:@"자동 업데이트" target:target action:@selector(action:)];
+    menu.font=[NSFont menuFontOfSize:24]; // exercise the compact path
+    for(NSNumber *enabled in @[@NO,@YES,@NO]){
+        toggle.state=enabled.boolValue?NSControlStateValueOn:NSControlStateValueOff;
+        [menu prepareRowsForEvent:nil];
+        for(NSMenuItem *item in @[check,toggle]){
+            assert(NSHeight(item.view.frame)==24);
+            assert([[item.view valueForKey:@"stateColumn"] boolValue]);
+        }
+    }
+    puts("PASS: compact update menu reserves the checkmark column when automatic updates are off");
+}
 int main(void){@autoreleasepool{
     [NSApplication sharedApplication];
     verifyMenu(@[@"ChapterBar v0.4.1",@"",@"표시 모드",@"시간 표시",@"",@"설정",@"업데이트",
@@ -236,6 +253,7 @@ int main(void){@autoreleasepool{
     verifyMenu(@[@"현재 재생 시간",@"남은 시간",@"",@"Touch Bar 시간 표시 잠금"],NO);
     verifyDelayedLayout();
     verifyKeyboardEntry();
+    verifyToggleColumn();
     puts("PASS: compact status menu rows, separators, submenus, state, visibility and actions");
     return 0;
 }}

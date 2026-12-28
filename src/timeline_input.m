@@ -158,6 +158,10 @@
     CBCarouselPan pan=self.carouselPan;
     self.carouselOffset=cb_wheel_step(&wheel,&pan,width,self.carouselLength,self.carouselOffset,
         delta,event.timestamp,contact,momentum,self.reduceScrollMotion);
+    // The system can still be scrolling after the fingers lift. Keep the
+    // viewport settled until its final phase, without adding a second fling.
+    if(momentum&&!wheel.absorbed)
+        wheel.tracking=(event.momentumPhase&(NSEventPhaseBegan|NSEventPhaseChanged|NSEventPhaseStationary))!=0;
     if(pan.running)pan.released=now;
     self.carouselWheel=wheel;self.carouselPan=pan;
     CBModeMotion motion=self.carouselMotion;cb_motion_target(&motion,self.carouselOffset,now,0,true);self.carouselMotion=motion;

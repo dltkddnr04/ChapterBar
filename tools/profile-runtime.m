@@ -147,8 +147,8 @@ static double p95(double *values,NSUInteger begin,NSUInteger end,BOOL intervals)
 int main(int argc,const char **argv){
   @autoreleasepool {
     NSArray *args=NSProcessInfo.processInfo.arguments;
-    if(argc<3||argc>6||![@[@"off",@"background",@"discovery",@"paused",@"play",@"browser",@"drag",@"hold",@"pan",@"switch"] containsObject:args[1]]){
-        fprintf(stderr,"usage: profile-runtime.sh off|background|discovery|paused|play|browser|drag|hold|pan|switch seconds [timeline|wide|carousel] [chapters] [bridge_ms]\n");return 2;
+    if(argc<3||argc>6||![@[@"off",@"background",@"discovery",@"paused",@"play",@"browser",@"drag",@"hold",@"pan",@"switch",@"clock"] containsObject:args[1]]){
+        fprintf(stderr,"usage: profile-runtime.sh off|background|discovery|paused|play|browser|drag|hold|pan|switch|clock seconds [timeline|wide|carousel] [chapters] [bridge_ms]\n");return 2;
     }
     NSString *scene=args[1],*mode=argc>=4?args[3]:@"wide";
     double seconds=[args[2] doubleValue];
@@ -197,6 +197,13 @@ int main(int argc,const char **argv){
     d.timer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL target:d selector:@selector(tick:) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:d.timer forMode:NSRunLoopCommonModes];
 #endif
+    if([scene isEqual:@"clock"]){
+        // Paused, alternating the format twice per second. Each transition
+        // must finish and park before the following change.
+        [NSTimer scheduledTimerWithTimeInterval:.5 repeats:YES block:^(NSTimer *timer){
+            [v selectRemainingTime:!v.remainingTime];
+        }];
+    }
     if([scene isEqual:@"switch"]){
         __block NSUInteger step=0;
         [NSTimer scheduledTimerWithTimeInterval:.8 repeats:YES block:^(NSTimer *timer){

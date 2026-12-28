@@ -2,6 +2,7 @@
 #import "timeline.h"
 #import <QuartzCore/QuartzCore.h>
 #import <ImageIO/ImageIO.h>
+#import <CoreText/CoreText.h>
 #import "time_format.h"
 static CGImageRef CBDecodeHeat(NSString *encoded){
     if(!encoded.length||encoded.length>2*1024*1024)return NULL;
@@ -102,6 +103,7 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
 // Only a small, display-only interface crosses the Swift/AppKit boundary.
 @protocol CBReadingSurface
 - (CGFloat)readingWidthForTotal:(NSString *)total;
+- (CGFloat)readingInsetForRemaining:(BOOL)remaining;
 - (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate;
 - (void)resetReading;
 @end
@@ -147,6 +149,7 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
 @property NSInteger readingSeconds;
 @property BOOL readingCanRoll;
 @property double clockFrom,clockStarted,clockPhase;
+@property BOOL displayedRemaining;
 @property uint64_t clockTotalSeconds;
 @property(copy) NSString *clockTotalLabel;
 @property CGFloat clockReservedWidth;
@@ -164,17 +167,23 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
 - (void)selectRemainingTime:(BOOL)remaining {
     self.clockTracking=NO;
     if(self.remainingTime==remaining)return;
-    double now=CACurrentMediaTime();
-    self.clockFrom=self.clockFading?cb_clock_phase(self.clockFrom,self.remainingTime,now-self.clockStarted):(self.remainingTime?1:-1);
-    self.clockStarted=now;
-    self.clockFading=(!self.readingSurface||self.renderedMode==CB_MODE_TIMELINE)&&self.window&&[self.state[@"duration"] doubleValue]>0&&!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     self.remainingTime=remaining;
     self.needsDisplay=YES;
     if(self.clockChanged)self.clockChanged(remaining);
 }
 - (NSString *)clockAt:(double)time duration:(double)duration total:(NSString *)label {
-    double target=self.remainingTime?1:-1;
-    self.clockPhase=self.clockFading?cb_clock_phase(self.clockFrom,self.remainingTime,CACurrentMediaTime()-self.clockStarted):target;
+    // A gesture owns the coordinate map, including its clock boundary.
+    // Continue showing each new time, then apply only the latest format.
+    BOOL remaining=_modeClockHeld&&_cachedClock?_displayedRemaining:_remainingTime;
+    if(remaining!=_displayedRemaining){
+        double now=CACurrentMediaTime();
+        _clockFrom=_clockFading?cb_clock_phase(_clockFrom,_displayedRemaining,now-_clockStarted):(_displayedRemaining?1:-1);
+        _clockStarted=now;
+        _clockFading=(_renderedMode==CB_MODE_TIMELINE||!_readingSurface)&&_cachedClock&&self.window&&!self.reduceScrollMotion;
+        _displayedRemaining=remaining;
+    }
+    double target=remaining?1:-1;
+    self.clockPhase=self.clockFading?cb_clock_phase(self.clockFrom,remaining,CACurrentMediaTime()-self.clockStarted):target;
     if(self.clockPhase==target)self.clockFading=NO;
     BOOL shown=self.clockPhase>0;
     if(self.readingSurface && self.renderedMode!=CB_MODE_TIMELINE){
@@ -194,11 +203,26 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
     }
     return _cachedClock;
 }
-- (CGFloat)clockWidthForTotal:(NSString *)total attributes:(NSDictionary *)attributes {
+static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
+    NSAttributedString *s=[[NSAttributedString alloc] initWithString:text attributes:attributes];
+    CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s);
+    CGFloat left=CTLineGetBoundsWithOptions(line,kCTLineBoundsUseGlyphPathBounds).origin.x;
+    CFRelease(line);
+    return fmax(0,left);
+}
+- (CBClockWidths)clockWidthsForTotal:(NSString *)total attributes:(NSDictionary *)attributes {
     NSString *suffix=[@" / " stringByAppendingString:total];
-    CGFloat width=[[@"−" stringByAppendingString:total] sizeWithAttributes:attributes].width;
-    if(_readingSurface)width=fmax(width,[_readingSurface readingWidthForTotal:total]);
-    return ceil(width+[suffix sizeWithAttributes:attributes].width)+2;
+    CGFloat tail=1+[suffix sizeWithAttributes:attributes].width;
+    if(_readingSurface){
+        // Match the whole-point divider in drawClockLabel:. Keep the host
+        // still even as the adjacent track expands into the empty sign cell.
+        CGFloat full=ceil(tail)+[_readingSurface readingWidthForTotal:total];
+        return (CBClockWidths){ceil(full)+1,full-[_readingSurface readingInsetForRemaining:NO],
+                                           full-[_readingSurface readingInsetForRemaining:YES]};
+    }
+    CGFloat full=tail+[[@"−" stringByAppendingString:total] sizeWithAttributes:attributes].width;
+    CGFloat elapsed=tail+[total sizeWithAttributes:attributes].width;
+    return (CBClockWidths){ceil(full)+1,elapsed-CBLeadingInk(@"0",attributes),full-CBLeadingInk(@"−",attributes)};
 }
 - (void)resetReadingSurface {
     if(self.readingSurface && !self.readingSurface.hidden){
@@ -487,6 +511,12 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
     }
     self.clockFading=NO;self.clockTracking=NO;[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    // Bitmap cells and optical insets are rounded on the destination grid.
+    self.modeClockTotal=nil;
+    self.needsDisplay=YES;
+}
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
@@ -506,6 +536,7 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
     [self.carouselMeasurement cancel];self.carouselMeasurement=nil;
     self.carouselTitleSizes=nil;self.measuredChapters=nil;
     self.clockTotalLabel=nil;self.clockReservedWidth=0;
+    _cachedClock=nil;_cachedReading=nil;_cachedTotal=nil;
     [self.titleWidths removeAllObjects];[self.bottomWidths removeAllObjects];
     [self.firstGlyphWidths removeAllObjects];[self.bottomFits removeAllObjects];
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
@@ -798,12 +829,14 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         CBPaintBand(geometry.bytes,geometry.length/sizeof(TBSegment),0,0,scale,INFINITY,separate);
     });
 }
-- (void)drawProgress:(NSData *)geometry at:(CGFloat)playhead {
+- (void)drawProgress:(NSData *)geometry at:(CGFloat)playhead transient:(BOOL)transient {
     const TBSegment *segments=geometry.bytes;
     NSUInteger count=geometry.length/sizeof(TBSegment);
     BOOL background=isinf(playhead),separate=!background&&self.renderedMode==CB_MODE_TIMELINE;
     CGFloat scale=CGContextConvertSizeToDeviceSpace(NSGraphicsContext.currentContext.CGContext,CGSizeMake(1,0)).width;
-    if(!(scale>=1&&scale<=4&&floor(scale)==scale)||self.resizingTrack){
+    // A moving edge invalidates both strips next frame. Paint just the
+    // played prefix, without rasterizing the entire second strip.
+    if(transient||!(scale>=1&&scale<=4&&floor(scale)==scale)){
         [[NSColor colorWithWhite:background?.28:.88 alpha:1] setFill];
         CBPaintBand(segments,count,0,11,fmax(1,scale),playhead,separate);
         return;
@@ -856,7 +889,7 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         [self drawHeatInRect:NSMakeRect(x,y+7,span,11)];
         [NSGraphicsContext restoreGraphicsState];
     }
-    if(!self.geometryTrack)[self drawProgress:self.geometrySegments at:INFINITY];
+    if(!self.geometryTrack)[self drawProgress:self.geometrySegments at:INFINITY transient:self.resizingTrack];
     else {[[NSColor colorWithWhite:.28 alpha:1] setFill];[self.geometryTrack fill];}
 }
 - (CGFloat)cachedTitleWidth:(NSString *)title attributes:(NSDictionary *)attributes {
@@ -1022,7 +1055,7 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
                 NSForegroundColorAttributeName:NSColor.whiteColor,NSParagraphStyleAttributeName:time};
     });
     if(w<8){[self stopTimeFadeTimer];return;}
-    if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[NSLocalizedString(@"YouTube · waiting", nil) drawAtPoint:NSMakePoint(8,9) withAttributes:white];return;}
+    if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[self drawWaitingLabel];return;}
     BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
     BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
     double time=[self displayTimeAt:CACurrentMediaTime()];
@@ -1051,7 +1084,7 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         id title=self.state[@"diagnostics"][@"activeTitle"];
         if([title isKindOfClass:NSString.class])activeChapter=title;
     }
-    if(!self.geometryTrack)[self drawProgress:self.geometrySegments at:activeCenter];
+    if(!self.geometryTrack)[self drawProgress:self.geometrySegments at:activeCenter transient:self.resizingTrack];
     else {
         [[NSColor colorWithWhite:.88 alpha:1] setFill];
         CBPaintBand(cachedSegments,currentChapter+1,0,y,1,activeCenter,YES);

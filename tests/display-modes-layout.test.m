@@ -209,7 +209,7 @@ static NSData *progressPixels(Timeline *v,NSData *geometry,int scale,double x,BO
         if(!pass&&isfinite(x)&&v.renderedMode==CB_MODE_TIMELINE)continue;
         if(pass&&isinf(x))continue;
         double head=pass?x:INFINITY;
-        if(!reference){[v drawProgress:geometry at:head];continue;}
+        if(!reference){[v drawProgress:geometry at:head transient:v.resizingTrack];continue;}
         [[NSColor colorWithWhite:pass?.88:.28 alpha:1] setFill];
         NSBezierPath *path=[NSBezierPath bezierPath];
         for(NSUInteger i=0;i<geometry.length/sizeof(TBSegment);i++){
@@ -244,6 +244,13 @@ static void test_progress_strip(void){
                 // Separate raster batches can round a partially covered edge
                 // differently by one unit for each composited color.
                 for(NSUInteger i=0;i<ref.length;i++)assert(abs(a[i]-b[i])<=2);
+                if(mode==CB_MODE_WIDE){
+                    v.resizingTrack=YES;
+                    NSData *live=progressPixels(v,geometry,scale,head.doubleValue,NO);
+                    v.resizingTrack=NO;
+                    const unsigned char *p=live.bytes;
+                    for(NSUInteger i=0;i<ref.length;i++)assert(abs(a[i]-p[i])<=2);
+                }
             }
         }
         [v clearState];
@@ -252,15 +259,15 @@ static void test_progress_strip(void){
     puts("PASS: dense progress bands preserve subpixel edges across chapter counts, positions and scales");
 }
 static void test_wide_band_threshold(void){
-    for(NSNumber *count in @[@11,@12,@14,@23]){
+    for(NSNumber *count in @[@11,@12,@14,@23,@24,@537]){
         PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,604,30)];
         v.displayMode=CB_MODE_WIDE;
         NSMutableArray *chapters=[NSMutableArray array];
-        for(int i=0;i<count.intValue;i++)[chapters addObject:ch(i*10,@"Title")];
+        for(int i=0;i<count.intValue;i++)[chapters addObject:ch(i*300./count.doubleValue,@"Title")];
         [v acceptState:state(chapters.copy,33)];
         v.resizingTrack=YES;v.wideFraction=1;
         (void)modePixels(v,2,NO);
-        assert(v.wideGeometryBars&&![v valueForKey:@"playedStrip"]);
+        assert((v.wideGeometryBars!=nil)==(count.intValue<24)&&![v valueForKey:@"playedStrip"]);
         NSData *geometry=v.wideGeometrySegments;
         v.resizingTrack=NO;
         (void)modePixels(v,2,NO);
@@ -270,6 +277,18 @@ static void test_wide_band_threshold(void){
         v.dragging=YES;v.modeInputRect=v.modeTrackRect;
         (void)modePixels(v,2,NO);
         assert([v valueForKey:@"playedStrip"]==cached);
+        v.dragging=NO;
+        [v selectRemainingTime:YES];
+        (void)modePixels(v,2,NO);
+        CBModeMotion clock=v.clockMotion;
+        assert(clock.duration==CB_CLOCK_RESIZE_SECONDS);
+        clock.duration=10;clock.start=CACurrentMediaTime()-5;
+        v.clockMotion=clock;
+        (void)modePixels(v,2,NO);
+        assert(v.wideGeometrySegments!=geometry&&[v valueForKey:@"playedStrip"]==cached);
+        clock.start-=10;v.clockMotion=clock;
+        (void)modePixels(v,2,NO);
+        if(cached)assert([v valueForKey:@"playedStrip"]!=cached);
         [v clearState];
     }
     puts("PASS: wide progress cache waits for a stable width, then follows a fixed drag track");
@@ -366,16 +385,23 @@ static void test_playback_delivery(void){
         [v finishSeek:CB_SEEK_CONFIRMED];assert(v.repaints>0);
         v.repaints=0;sample[@"chapters"]=@[ch(0,@"Changed"),ch(120.1,@"B")];
         [v acceptState:sample.copy];assert(v.repaints>0);
+        double heldWidth=v.modeClockWidth;
         v.dragging=YES;[v selectRemainingTime:YES];[v drawAlternateMode];
         assert(!v.modeWakeTimer && v.modeNextFrameTime==0);
-        if(v.clockFading)assert(v.timeFadeTimer.isValid);
+        assert(v.modeClockHeld&&v.modeClockWidth==heldWidth&&!v.clockFading);
         if(clock){
-            assert(clock.subviews.firstObject.hidden && !clock.hidden);
+            BOOL bitmap=[NSProcessInfo.processInfo.arguments containsObject:@"--bitmap-clock"];
+            // Only the SwiftUI path swaps a live host for the scrub atlas.
+            assert(clock.subviews.firstObject.hidden==!bitmap && !clock.hidden);
+            assert([[v valueForKey:@"sentReading"] isEqual:@"01:59"]);
+        }
+        v.dragging=NO;[v drawAlternateMode];
+        assert(!v.modeClockHeld&&v.clockMotion.to>heldWidth&&v.timeFadeTimer.isValid);
+        if(clock){
             assert([[v valueForKey:@"sentReading"] isEqual:@"−12:24"]);
-            v.dragging=NO;[v drawAlternateMode];
             if(!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
                 assert(!clock.subviews.firstObject.hidden);
-        }
+        }else assert(v.clockFading);
         [v stopTimeFadeTimer];
         window.contentView=nil;
         assert(!clock || clock.hidden);
@@ -515,13 +541,16 @@ static void test_carousel_metrics(void){
     [v updateAlternateLayoutAt:1 time:100];
     NSData *metrics=v.carouselTitleSizes,*geometry=v.carouselGeometry;
     assert(metrics.length==chapters.count*sizeof(NSSize)&&v.carouselActive==1);
-    // A fresh, equivalent full reply and a viewport change both retain
-    // natural text sizes. Only the latter rebuilds card positions.
+    // Neither an equivalent full reply nor a viewport resize that leaves
+    // the widest card uncapped needs to rebuild any card positions.
     [v acceptState:state(@[ch(0,@"A"),ch(100,@"Chapter two"),ch(200,@"")],110)];
     [v updateAlternateLayoutAt:2 time:110];
     assert(v.carouselGeometry==geometry&&v.carouselTitleSizes==metrics);
     [v setFrameSize:NSMakeSize(300,30)];
     [v updateAlternateLayoutAt:3 time:110];
+    assert(v.carouselGeometry==geometry&&v.carouselTitleSizes==metrics);
+    [v setFrameSize:NSMakeSize(171,30)];
+    [v updateAlternateLayoutAt:3.1 time:110];
     assert(v.carouselGeometry!=geometry&&v.carouselTitleSizes==metrics);
     v.displayMode=CB_MODE_WIDE;v.displayMode=CB_MODE_CAROUSEL;
     [v updateAlternateLayoutAt:4 time:110];
@@ -634,6 +663,7 @@ static void test_wide_title_scroll(void){
 @end
 @implementation ClockProbe
 - (CGFloat)readingWidthForTotal:(NSString *)total { return 58; }
+- (CGFloat)readingInsetForRemaining:(BOOL)remaining {return remaining?.5:9;}
 - (void)resetReading { self.reading=nil; }
 - (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate {
     self.updates++;self.reading=text;
@@ -648,7 +678,9 @@ static void test_clock_delivery(void){
     assert(duration);
     [v setValue:duration forKey:@"durationView"];
     NSDictionary *font=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:15 weight:NSFontWeightRegular]};
-    CGFloat clockWidth=[v clockWidthForTotal:@"5:00" attributes:font];
+    CBClockWidths widths=[v clockWidthsForTotal:@"5:00" attributes:font];
+    assert(widths.remaining-widths.elapsed==8.5);
+    CGFloat clockWidth=widths.host;
     void (^draw)(double,CGFloat)=^(double t,CGFloat alpha){
         NSString *s=[v clockAt:t duration:300 total:@"5:00"];
         [v drawClockLabel:s rect:NSMakeRect(555-clockWidth,0,clockWidth,30) attributes:font alpha:alpha upper:NO];
@@ -668,6 +700,146 @@ static void test_clock_delivery(void){
     draw(215,1);
     assert(probe.updates==13 && !probe.hidden && !duration.hidden);
 }
+static double contentEnd(Timeline *v){
+    return NSMaxX(v.renderedMode==CB_MODE_WIDE?v.modeTrackRect:v.carouselViewport);
+}
+// Only the wheel event fields consumed by Timeline. Never post a system event.
+@interface WheelSample : NSObject
+@property NSEventPhase phase,momentumPhase;
+@property CGFloat scrollingDeltaX,scrollingDeltaY;
+@property BOOL hasPreciseScrollingDeltas;
+@property NSTimeInterval timestamp;
+@end
+@implementation WheelSample
+@end
+
+static void test_wheel_clock_hold(void){
+    ScrollProbe *v=[[ScrollProbe alloc] initWithFrame:NSMakeRect(0,0,400,30)];
+    v.displayMode=CB_MODE_CAROUSEL;
+    NSMutableArray *chapters=[NSMutableArray array];
+    for(int i=0;i<15;i++)[chapters addObject:ch(20*i,@"Example")];
+    [v acceptState:state(chapters,140)];
+    [v updateAlternateLayoutAt:CACurrentMediaTime() time:140];
+    double edge=contentEnd(v);
+    WheelSample *event=[WheelSample new];
+    event.scrollingDeltaX=-5;event.hasPreciseScrollingDeltas=YES;
+    event.momentumPhase=NSEventPhaseChanged;event.timestamp=CACurrentMediaTime();
+    [v scrollWheel:(id)event];[v selectRemainingTime:YES];
+    [v updateAlternateLayoutAt:CACurrentMediaTime() time:140];
+    assert(v.carouselWheel.tracking&&!v.carouselPan.running&&v.modeClockHeld&&contentEnd(v)==edge);
+    event.momentumPhase=NSEventPhaseEnded;event.scrollingDeltaX=0;event.timestamp+=.01;
+    [v scrollWheel:(id)event];
+    double now=CACurrentMediaTime();
+    [v updateAlternateLayoutAt:now time:140];[v updateAlternateLayoutAt:now+.5 time:140];
+    assert(!v.carouselWheel.tracking&&!v.modeClockHeld&&contentEnd(v)<edge);
+    [v clearState];
+}
+static void test_clock_layout(void){
+    for(int mode=CB_MODE_WIDE;mode<=CB_MODE_CAROUSEL;mode++){
+        ScrollProbe *v=[[ScrollProbe alloc] initWithFrame:NSMakeRect(0,0,604,30)];
+        v.displayMode=mode;
+        NSMutableArray *chapters=[NSMutableArray array];
+        for(int i=0;i<15;i++)[chapters addObject:ch(20*i,@"Example")];
+        [v acceptState:state(chapters,45)];
+        [v updateAlternateLayoutAt:0 time:45];
+        const double end=contentEnd(v),start=NSMinX(v.modeTrackRect);
+        const double sign=v.modeClockWidths.remaining-v.modeClockWidths.elapsed;
+        assert(sign>4 && sign<16);
+        TBPanelLayout panel=tb_panel_layout(684);
+        double gap=panel.timelineX-panel.buttonWidth;
+        assert(fabs(604-v.modeClockWidths.elapsed-end-gap)<.001);
+        NSData *cards=v.carouselGeometry;
+        [v selectRemainingTime:YES];
+        double previous=end;
+        for(int i=0;i<=24;i++){
+            [v updateAlternateLayoutAt:1+i/60. time:45];
+            assert(NSMinX(v.modeTrackRect)==start&&contentEnd(v)<=previous+.001);
+            assert(fabs(604-v.modeClockWidth-contentEnd(v)-gap)<.001);
+            if(i==6)assert(contentEnd(v)<end&&contentEnd(v)>end-sign);
+            previous=contentEnd(v);
+        }
+        assert(fabs(604-v.modeClockWidths.remaining-contentEnd(v)-gap)<.001);
+        assert(v.carouselGeometry==cards);
+        // A gutter tap must never start a seek or switch formats.
+        double edge=contentEnd(v);
+        [v beginX:edge+gap*.5 at:2];
+        assert(!v.clockTracking&&!v.dragging&&!v.carouselTracking);
+        [v endX:edge+gap*.5 at:2.01];
+        [v beginX:edge+gap+1 at:2.1];assert(v.clockTracking);
+        [v endX:edge+gap+1 at:2.11];assert(!v.remainingTime);
+        [v updateAlternateLayoutAt:3 time:45];
+        [v updateAlternateLayoutAt:3.2 time:45];
+        double caught=contentEnd(v);
+        assert(caught>edge&&caught<end);
+        // Stop mid-transition at the exact last presented width. The
+        // display mode and the input map must use the same edge.
+        [v beginX:caught-1 at:4];
+        assert(v.dragging||v.carouselTracking);
+        [v updateAlternateLayoutAt:4.1 time:45];
+        [v updateAlternateLayoutAt:5.1 time:45];
+        assert(v.modeClockHeld&&contentEnd(v)==caught);
+        if(mode==CB_MODE_WIDE){
+            [v updateDragX:caught];
+            assert(NSEqualRects(v.modeTrackRect,v.modeInputRect)&&v.dragTime==300);
+        }
+        [v cancelInput];
+        [v updateAlternateLayoutAt:6 time:45];assert(contentEnd(v)==caught);
+        [v updateAlternateLayoutAt:7 time:45];assert(contentEnd(v)==end);
+        // Safari scrubbing and its final acknowledgement hold the same
+        // input surface even when the menu changes twice in quick succession.
+        for(NSString *key in @[@"scrubbing",@"scrubSettling"]){
+            NSMutableDictionary *stateWithScrub=[v.state mutableCopy];
+            stateWithScrub[key]=@YES;v.state=stateWithScrub;
+            [v selectRemainingTime:YES];
+            [v updateAlternateLayoutAt:8 time:45];
+            [v updateAlternateLayoutAt:9 time:45];
+            assert(v.modeClockHeld&&contentEnd(v)==end);
+            [stateWithScrub removeObjectForKey:key];
+            [v selectRemainingTime:NO];
+            [v updateAlternateLayoutAt:10 time:45];assert(contentEnd(v)==end&&!v.modeClockHeld);
+        }
+        // Switch while a spring is moving, then finish without new input.
+        if(mode==CB_MODE_CAROUSEL){
+            CBCarouselPan pan={.running=true,.origin=4,.released=11};
+            v.carouselPan=pan;
+            [v selectRemainingTime:YES];[v updateAlternateLayoutAt:11.01 time:45];
+            assert(v.carouselPan.running&&v.modeClockHeld&&contentEnd(v)==end);
+            [v updateAlternateLayoutAt:12 time:45];
+            assert(!v.carouselPan.running&&contentEnd(v)==end);
+            [v updateAlternateLayoutAt:12.01 time:45];
+            [v updateAlternateLayoutAt:12.5 time:45];assert(contentEnd(v)==edge);
+        }
+        v.reduced=YES;
+        [v selectRemainingTime:NO];[v updateAlternateLayoutAt:13 time:45];
+        assert(contentEnd(v)==end&&!cb_motion_active(v.clockMotion,13));
+        [v selectRemainingTime:YES];[v updateAlternateLayoutAt:13.1 time:45];
+        assert(contentEnd(v)==edge&&!cb_motion_active(v.clockMotion,13.1));
+        [v clearState];
+    }
+    // Catch a capped, still-resizing title. Its own width must also stay
+    // fixed while the title is held or coasting, not just the clock width.
+    ScrollProbe *v=[[ScrollProbe alloc] initWithFrame:NSMakeRect(0,0,360,30)];
+    v.displayMode=CB_MODE_WIDE;
+    [v acceptState:state(@[ch(0,@"A title wide enough to fill the entire viewport more than once")],15)];
+    [v updateAlternateLayoutAt:1 time:15];
+    [v selectRemainingTime:YES];
+    [v updateAlternateLayoutAt:2 time:15];[v updateAlternateLayoutAt:2.06 time:15];
+    NSRect caught=v.modeTrackRect;
+    assert(cb_motion_active(v.wideMotion,2.06)&&cb_motion_active(v.clockMotion,2.06));
+    assert([v beginTitleAt:40 time:2.06]);
+    [v moveTitleTo:10 release:NO time:2.1];
+    [v updateAlternateLayoutAt:2.3 time:15];
+    assert(NSEqualRects(caught,v.modeTrackRect));
+    [v moveTitleTo:5 release:YES time:2.32];
+    assert(v.titleScroll.pan.running);
+    [v updateAlternateLayoutAt:2.4 time:15];
+    assert(NSEqualRects(caught,v.modeTrackRect));
+    [v cancelInput];[v updateAlternateLayoutAt:3 time:15];
+    assert(NSEqualRects(caught,v.modeTrackRect));
+    [v updateAlternateLayoutAt:3.5 time:15];
+    assert(NSMaxX(v.modeTrackRect)<NSMaxX(caught)&&NSMinX(v.modeTrackRect)<NSMinX(caught));
+    puts("PASS: shared control gaps, clock motion, held input, hit testing, spring release and reduced motion");
+}
 int main(void){@autoreleasepool{
     test_chapter_lookup();
     test_playback_delivery();
@@ -678,6 +850,8 @@ int main(void){@autoreleasepool{
     test_carousel_text();
     test_carousel_metrics();
     test_clock_delivery();
+    test_clock_layout();
+    test_wheel_clock_hold();
     assert(cb_clock_phase(-1,1,0)==-1);
     assert(cb_clock_phase(-1,1,.12)==0);
     assert(cb_clock_phase(1,0,.12)==0);

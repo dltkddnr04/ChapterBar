@@ -38,6 +38,10 @@ if [[ $(uname -s) == Darwin ]]; then
   CB_TEST_LANGUAGE=ko "$probe/MacOS/ChapterBar" -AppleLanguages '(ko-KR,en-US)'
   CB_TEST_LANGUAGE=en "$probe/MacOS/ChapterBar" -AppleLanguages '(en-US,ko-KR)'
   CB_TEST_LANGUAGE=en "$probe/MacOS/ChapterBar" -AppleLanguages '(fr-FR)'
+  xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework ApplicationServices \
+      tests/setup-layout.test.m src/setup_wizard.m -o "$probe/MacOS/ChapterBar"
+  "$probe/MacOS/ChapterBar" -AppleLanguages '(ko-KR,en-US)'
+  "$probe/MacOS/ChapterBar" -AppleLanguages '(en-US,ko-KR)'
   xcrun clang -fobjc-arc -framework Foundation -framework ApplicationServices tests/apple-events.test.m -o "$tmp/apple-events"
   "$tmp/apple-events"
   xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework JavaScriptCore -framework ApplicationServices \

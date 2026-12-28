@@ -403,6 +403,8 @@ function youtube(i){
 ytPlay.onclick=toggle;
 let time=1163,mode=0,playing=false,remaining=false,frame=0,last=now(),transition=null;
 let width,scale,left,playW,area,clockW,viewport,cards,total,track,contact=null,expanded=null;
+const controlGap=8,axisInset=3,titleGap=controlGap-axisInset;
+let clockWidths,clockMotion=null,requestedRemaining=false;
 let shown=8,titleAlpha=1,wide=0,wideMotion=null,clockSide=1,clockAlpha=1,fillEdge,correction;
 function active(){
  for(let i=chapters.length-1;i>0;i--)if(chapters[i][0]<=time)return i;
@@ -448,18 +450,30 @@ function resize(){
  $bar.width=Math.round(width*density);$bar.height=Math.round(30*density);
  ctx.setTransform($bar.width/width,0,0,$bar.height/30,0,0);
  playW=css>=670?72:Math.min(60,width*.135);
- left=playW+8;area=(css>=670?684:width-3)-left;
- font(15);clockW=Math.ceil(measure(' / 26:09'))+signWidth+4*digitWidth+separatorWidth+2;
- viewport=area-clockW-6;
- font(15,600);total=0;
- cards=chapters.map(([,name])=>{
-  const natural=measure(name),w=Math.min(viewport-2*Math.min(28,viewport*.12),Math.max(42,natural+16));
-  const card={x:total,w,natural};total+=w+5;return card;
- });total-=5;
+ left=playW+controlGap;area=(css>=670?684:width-3)-left;
+ font(15);ctx.textAlign='center';
+ const unsigned=1+measure(' / 26:09')+4*digitWidth+separatorWidth;
+ const inset=(ch,cell)=>Math.max(0,cell/2-ctx.measureText(ch).actualBoundingBoxLeft);
+ clockWidths=[unsigned-inset('0',digitWidth),unsigned+signWidth-inset('−',signWidth)];
+ clockW=clockWidths[+remaining];clockMotion=null;
+ font(15,600);
+ cards=chapters.map(([,name])=>({natural:measure(name)}));
+ layoutCards();
  wide=targetWidth();wideMotion=null;fillEdge=correction=null;
  resetPan();ytPath();paint();
 }
-const targetWidth=()=>clamp(cards[shown].natural,0,Math.max(0,Math.min(viewport*.55,viewport-56)));
+function layoutCards(){
+ viewport=Math.max(0,area-clockW-controlGap);total=0;
+ const cap=viewport-2*Math.min(28,viewport*.12);
+ for(const card of cards){
+  card.x=total;card.w=Math.min(cap,Math.max(42,card.natural+16));total+=card.w+5;
+ }
+ total-=5;
+}
+function targetWidth(){
+ const room=area-(clockMotion?.to??clockW)-controlGap;
+ return clamp(cards[shown].natural,0,Math.max(0,Math.min(room*.55,room-50-titleGap)));
+}
 function drawControlStrip(){
  box(0,0,width,30,0,'#000');box(0,0,playW,30,6,'#373737');
  const c=playW/2;
@@ -510,6 +524,33 @@ function label(name,x,w,moving){
 // reduced motion use the final digits immediately, without queuing ticks.
 const signWidth=8,digitWidth=9,separatorWidth=4;
 let reading='',clockSeconds=-1,wave=null;
+// Give only the unused sign cell back to the track. Don't change the
+// coordinates of a held title, a seek, a coasting strip or an open card.
+function clockHeld(){
+ return contact?.seek||contact?.pan||pan.fling||titlePan.fling||expanded||last<pan.wheelUntil;
+}
+function layoutClock(t){
+ if(clockHeld()){
+  if(t<pan.wheelUntil&&(clockMotion||remaining!==requestedRemaining||clockW!==clockWidths[+remaining]))wakeAt(pan.wheelUntil);
+  clockMotion=null;return;
+ }
+ remaining=requestedRemaining;
+ const goal=clockWidths[+remaining];
+ if((clockMotion?.to??clockW)!==goal){
+  const lag=!clockMotion&&!remaining ? .12 : 0;
+  clockMotion=motion(clockW,goal,t+lag,.2);
+ }
+ if(!clockMotion)return;
+ const next=value(clockMotion,t);
+ if(t>=clockMotion.at+clockMotion.d||reduced.matches)clockMotion=null;
+ if(next===clockW)return;
+ clockW=next;layoutCards();
+ if(mode===2){
+  if(t<pan.until)pan.x=bounded(pan.x,viewport,total);
+  else{pan.x=pan.target=center();pan.move=null}
+  fillEdge=correction=null;
+ }
+}
 function updateClock(t){
  if(reduced.matches||contact?.seek||!mode||transition)wave=null;
  const seconds=Math.floor(time);
@@ -552,7 +593,7 @@ function drawClock(x,big,a){
  if(moving)wake();else wave=null;
 }
 function drawTrack(f,labels,t,dt){
- const offset=(wide+6)*f,x=offset+3,span=area-(area-viewport+wide+6)*f-3;
+ const offset=(wide+Math.min(titleGap,wide))*f,x=offset+axisInset,span=area-(area-viewport)*f-x;
  const px=x+span*time/duration;
  track={x,span};
  font(8);
@@ -564,7 +605,7 @@ function drawTrack(f,labels,t,dt){
   ctx.lineTo(r,12-11*heat((r-x)/span));ctx.lineTo(r,12);ctx.fill();
   box(l,14,r-l,5,2,'#474747');box(l,14,Math.min(r,px)-l,5,2,'#e0e0e0');
   const opacity=i===shown?1-(1-f)*titleAlpha:i===active()?(1-(1-f)*(1-titleAlpha)):1;
-  alpha(opacity,()=>label(name,l,r-l,!!wideMotion||f>0&&f<1));
+  alpha(opacity,()=>label(name,l,r-l,!!wideMotion||!!clockMotion||f>0&&f<1));
  }
  box(clamp(px-3.5,offset,x+span-7),13,7,7,3.5,'white');
  const name=chapters[shown][1];
@@ -654,7 +695,7 @@ function follow(p,target,t){
  if(p.fling){
   const s=p.fling;p.x=coast(s,t);
   if(s.running){wake();return p.x}
-  p.fling=null;p.until=t+1.6;
+  p.fling=null;p.until=t+1.6;wake();
  }
  if(t<p.until){wakeAt(p.until);return p.x}
  if(p.target!==target){p.move=motion(p.x,target,t,.42);p.target=target}
@@ -728,18 +769,18 @@ function paint(){
   time=Math.min(duration,time+dt);
   if(time>=duration)playing=false;else wake();
  }
- updateClock(t);
+ layoutClock(t);updateClock(t);
  const i=active();
  titleAlpha=reduced.matches?1:clamp(titleAlpha+(i===shown?1:-1)*dt/.2);
  if(i!==shown&&(!titleAlpha||reduced.matches)&&contact?.kind!=='title'){
   shown=i;titlePan={x:0};marqueeAt=t;
  }
  if(i!==shown||titleAlpha<1)wake();
- if(contact?.kind!=='track'&&contact?.kind!=='title'){
+ if(!contact?.seek&&!contact?.pan&&!titlePan.fling){
   const dest=targetWidth();
   if((wideMotion?.to??wide)!==dest)wideMotion=motion(wide,dest,t,.38);
   if(wideMotion){wide=value(wideMotion,t);if(wide===dest)wideMotion=null}
- }
+ }else wideMotion=null;
  let f=mode===1?1:0,body=1,labels=1,clockOpacity=mode?1:0,visible=mode;
  if(transition){
   const {from,at,d}=transition,u=clamp((t-at)/d);
@@ -757,6 +798,7 @@ function paint(){
  alpha(body,()=>visible===2?drawCards(t):drawTrack(f,labels,t,dt));
  if(clockOpacity)drawClock(area-1,true,clockOpacity);
  ctx.restore();
+ if(!clockHeld()&&(remaining!==requestedRemaining||(!clockMotion&&clockW!==clockWidths[+remaining])))wake();
  youtube(i);
 }
 function setMode(next){
@@ -835,7 +877,7 @@ function begin(el,e){
  }else if(mode===1&&x<wide){
   if(cards[shown].natural<=wide+.5)return;
   kind='title';
- }else if(x<track.x-3||x>track.x+track.span)return;
+ }else if(x<track.x-axisInset||x>track.x+track.span)return;
  el.setPointerCapture(e.pointerId);
  const c=contact={el,id:e.pointerId,x,at,kind,index,original:time,axis:track,seek:kind==='track'||kind==='graph',moved:false};
  if(kind==='cards'||kind==='title'){
@@ -896,7 +938,7 @@ function finish(e){
   }else if(c.index>=0&&x>=0&&x<viewport)time=chapters[c.index][0];
  }else if(!c.moved){
   if(c.kind==='play')toggle();
-  if(c.kind==='clock'&&x>=area-clockW&&x<area)remaining=!remaining;
+  if(c.kind==='clock'&&x>=area-clockW&&x<area)requestedRemaining=!requestedRemaining;
   if(c.kind==='track'&&held<threshold)time=chapters[active()][0];
  }
  if(!c.moved&&!c.interrupted&&(c.kind==='track'||c.kind==='cards'&&c.index>=0))learn(held);
@@ -938,7 +980,7 @@ for(const el of [graph,$bar]){
   if(contact||e.defaultPrevented||e.isComposing||e.metaKey||e.ctrlKey||e.altKey)return;
   const keys={ArrowLeft:time-5,ArrowRight:time+5,ArrowDown:time-5,ArrowUp:time+5,Home:0,End:duration};
   if(Object.prototype.hasOwnProperty.call(keys,e.key))seek(keys[e.key]);
-  else if(!e.repeat&&e.key.toLowerCase()==='t'&&mode){remaining=!remaining;paint()}
+  else if(!e.repeat&&e.key.toLowerCase()==='t'&&mode){requestedRemaining=!requestedRemaining;paint()}
   else return;
   e.preventDefault();
  };
@@ -953,7 +995,10 @@ $bar.onwheel=e=>{
  e.preventDefault();
  pan.x=panDrag(pan.x,-delta,viewport,total);
  pan.target=pan.move=null;
- releasePan(pan,viewport,total,0,now());wake();
+ // Browsers don't report a final momentum phase. Freeze the viewport
+ // until there is a short gap in the stream of wheel events.
+ const at=now();pan.wheelUntil=at+.1;
+ releasePan(pan,viewport,total,0,at);wake();
 };
 function showPreview(visible){
  visibleStage=visible;

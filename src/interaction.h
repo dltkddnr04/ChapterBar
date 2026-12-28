@@ -139,10 +139,12 @@ static inline double tb_panel_budget(bool emptyEscape,bool tray,bool legacy){
 static inline double tb_panel_expanded_budget(double base,bool compactVerified){
     return compactVerified&&base==676.0?684.0:base;
 }
+// Gutter between adjacent Touch Bar controls, in points.
+#define CB_CONTROL_GAP 8.0
 typedef struct { double buttonWidth,timelineX,timelineWidth; } TBPanelLayout;
 static inline TBPanelLayout tb_panel_layout(double width){
     width=fmax(0,width);
-    double button=fmin(72,fmax(0,width-12)),left=fmin(width,button+8);
+    double button=fmin(72,fmax(0,width-12)),left=fmin(width,button+CB_CONTROL_GAP);
     return (TBPanelLayout){button,left,fmax(0,width-left)};
 }
 static inline double tb_axis_left(void){return 3.0;}

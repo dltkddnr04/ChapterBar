@@ -2,6 +2,23 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    for(int hz=30;hz<=120;hz*=2){
+        CBModeMotion edge={0};
+        double x=cb_clock_width_step(&edge,0,94,0,false,false);
+        assert(x==94);
+        for(int n=1;n<=hz*3;n++){
+            double time=(double)n/hz;
+            double goal=(n/5)%2?103:94;
+            double before=cb_motion_value(edge,time);
+            x=cb_clock_width_step(&edge,x,goal,time,false,false);
+            assert(fabs(x-before)<=.01&&x>=94&&x<=103);
+        }
+        x=cb_clock_width_step(&edge,x,103,4,false,false);
+        assert(cb_clock_width_step(&edge,x,103,5,false,false)==103);
+        // Restart after a near-complete drag interruption.
+        x=cb_clock_width_step(&edge,102.999,103,6,true,false);
+        assert(x==102.999&&cb_clock_width_step(&edge,x,103,7,false,false)==103);
+    }
     CBWideFade fade={0};
     assert(cb_wide_fade_step(&fade,false,0)&&fade.alpha==1&&!cb_wide_fade_active(fade));
     assert(!cb_wide_fade_step(&fade,false,1)&&fade.phase==CB_WIDE_OUT&&fade.alpha==1);
@@ -32,7 +49,13 @@ int main(void){
         assert(l.trackX+l.trackWidth<=l.clockX+1e-8);
         assert(l.titleWidth<=l.trackX+1e-8);
         assert(l.clockX+l.clockWidth<=w+1e-8);
-        if(cb_wide_available(w,clock)>=56)assert(l.trackWidth>=50-1e-8);
+        double content=cb_content_width(w,clock);
+        if(content>=50+cb_wide_title_gap())assert(l.trackWidth>=50-1e-8);
+        assert(fabs(l.trackX+l.trackWidth-content)<1e-8);
+        TBPanelLayout panel=tb_panel_layout(w+80);
+        double gap=panel.timelineX-panel.buttonWidth;
+        if(content>0)assert(fabs(l.clockX-content-gap)<1e-8);
+        if(l.titleWidth>=cb_wide_title_gap())assert(fabs(l.trackX+tb_axis_left()-l.titleWidth-gap)<1e-8);
     }
     for(int v=0;v<700;v+=3)for(int l=0;l<1000;l+=7)for(int c=0;c<=l;c+=19){
         double x=cb_carousel_center(v,l,c);

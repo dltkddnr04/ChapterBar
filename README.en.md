@@ -47,11 +47,21 @@ Example video: [3Blue1Brown — Attention in transformers, step-by-step](https:/
 
 You need **a Mac with a Touch Bar and Safari**. No browser extension or local server is required.
 
+1. [Download the latest ZIP](https://github.com/dltkddnr04/ChapterBar/releases/latest/download/ChapterBar-macOS-universal.zip) and unzip it.
+2. Move **ChapterBar** to **Applications** and double-click it.
+3. ChapterBar is not notarized by Apple. If macOS cannot verify the developer, proceed only if you trust the official release and are sure it has not been tampered with. Dismiss the warning, go to **System Settings → Privacy & Security**, and scroll down to **Security**. Click **Open Anyway** next to ChapterBar, then **Open**. Stop if macOS reports damage or malware. [Apple’s instructions](https://support.apple.com/en-us/102445)
+4. Click the ChapterBar menu bar icon, choose **Settings → Set Up Safari…**, and follow the prompts.
+
+<details>
+<summary>Install with Terminal</summary>
+
 Run this command in Terminal only if you trust the release. `--trust-release` allows the installer to remove the quarantine attribute from ChapterBar. [Review the installer](install.sh)
 
 ```bash
 s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --trust-release
 ```
+
+</details>
 
 <details>
 <summary>Install a prerelease</summary>
@@ -64,19 +74,9 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 
 </details>
 
-<details>
-<summary>Manual installation</summary>
-
-1. Download the ZIP from the [latest release](https://github.com/dltkddnr04/ChapterBar/releases/latest).
-2. Extract it and move ChapterBar to Applications.
-3. Launch ChapterBar.
-4. Select **Set Up Safari…** from the ChapterBar menu bar icon and follow the instructions.
-
-</details>
-
 ### Connect Safari
 
-1. Open the app and follow the setup assistant. To reopen it, choose **ChapterBar → Set Up Safari…** in the menu bar.
+1. Open the app and follow the setup assistant. To reopen it, choose **ChapterBar → Settings → Set Up Safari…** in the menu bar.
 2. In Safari Settings → Developer → Automation, enable **Allow JavaScript from Apple Events**. Older versions use the Develop menu.
 3. Allow ChapterBar to control Safari when macOS asks, then play a YouTube video in Safari.
 
@@ -84,8 +84,8 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 
 - **Playback** — Tap play to pause or resume. Scrubbing restores the previous playback state on release. Seeking in YouTube also moves the Touch Bar.
 - **Time Display** — Tap the clock in Wide or Chapter Carousel to switch all three modes between elapsed and remaining time. You can also choose the format or lock touch switching from the menu bar.
-- **Touch learning** — The hold threshold starts at 176.5 ms and adapts using up to 128 touches from the last seven days. Choose **Reset Touch Learning** to restore the default.
-- **Automatic Updates** — Off by default. When enabled, ChapterBar checks about 20 seconds after launch and every 30 minutes thereafter, then installs while idle.
+- **Touch learning** — The hold threshold starts at 176.5 ms and adapts using up to 128 touches from the last seven days. Choose **Settings → Reset Touch Learning** to restore the default.
+- **Updates → Automatic Updates** — Off by default. When enabled, ChapterBar checks about 20 seconds after launch and every 30 minutes thereafter, then installs while idle.
 
 ChapterBar follows your macOS language preferences and supports English and Korean. If neither is preferred, it uses English. To change only ChapterBar, go to System Settings → General → Language & Region → Applications, add ChapterBar, select a language, and reopen the app.
 
@@ -103,7 +103,7 @@ ChapterBar menu bar icon → **Reopen Touch Bar**.
 <details>
 <summary>Safari connection not working</summary>
 
-ChapterBar menu bar icon → **Set Up Safari…**.
+ChapterBar menu bar icon → **Settings → Set Up Safari…**.
 
 If Automation permission was denied, go to System Settings → Privacy & Security → Automation → ChapterBar and enable Safari.
 
@@ -169,7 +169,9 @@ Rendering has independent static and dynamic planes. Updates use a kernel file l
 
 Offline session soak: `bash tools/soak-session.sh 3600` (not a physical Safari/Touch Bar test). Input, rendering, platform, transport and update code are separate modules.
 
-The playback clock selects its format from the total duration (M:SS, MM:SS, H:MM:SS, HH:MM:SS, etc.). Elapsed and total fields have matching widths throughout playback; existing title collision and fade behavior is preserved.
+The clock uses the total duration to choose a format (M:SS, MM:SS, H:MM:SS, HH:MM:SS, etc.). The slash and total duration stay in place as the digits change.
+
+In Wide, the left edge of the track follows the chapter title. The right edge adjusts to make room for the minus sign when you switch to remaining time. Chapter Carousel uses the same spacing. During scrolling or scrubbing, the clock waits until the gesture and any momentum finish before switching formats, so the controls stay under your finger.
 
 #### Carousel edge fades (v0.3.32)
 Each edge independently fades in when content extends beyond its boundary and fades out upon reaching the endpoint. Opacity depends on elapsed time, not scroll distance, and uses the shared `CB_FADE_IN_SECONDS` / `CB_FADE_OUT_SECONDS` (200 ms each). Reversal preserves the current alpha; a fitting strip has no edge fades.

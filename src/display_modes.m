@@ -106,6 +106,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     self.carouselOffset=0;self.carouselActive=-1;self.carouselBrowseUntil=0;
     self.carouselTracking=NO;self.carouselMoved=NO;self.carouselVideoID=nil;self.carouselDocumentToken=nil;
     self.modeClockTotal=nil;self.modeClockWidth=0;self.modeClockDuration=0;
+    self.modeClockHeld=NO;self.clockMotion=(CBModeMotion){0};
     self.modeNextFrameTime=0;
     [self.modeTitleLines removeAllObjects];[self.modeTitleSizes removeAllObjects];
     [self.modeMarquees removeAllObjects];[self.modeMarqueeVisible removeAllObjects];self.modeMarqueeAnimating=NO;
@@ -168,14 +169,38 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     self.carouselMeasurement=operation;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{[operation start];});
 }
+- (BOOL)holdsClockLayout {
+    if(self.dragging||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue])return YES;
+    if(self.renderedMode==CB_MODE_CAROUSEL)
+        return self.carouselTracking||self.carouselScrubbing||self.carouselPan.running||
+               self.carouselWheel.tracking||self.carouselExpandedIndex>=0;
+    CBTitleScroll title=self.titleScroll;
+    return title.tracking||title.pan.running;
+}
+- (void)updateClockLayoutAt:(double)now duration:(double)d {
+    uint64_t duration=cb_clock_seconds(d);
+    BOOL fresh=!self.modeClockTotal||self.modeClockDuration!=duration;
+    if(fresh){
+        self.modeClockDuration=duration;self.modeClockTotal=CBModeFormat(d,d);
+        self.modeClockWidths=[self clockWidthsForTotal:self.modeClockTotal attributes:CBModeClock()];
+    }
+    CBModeMotion m=self.clockMotion;
+    CBClockWidths widths=self.modeClockWidths;
+    double goal=self.remainingTime?widths.remaining:widths.elapsed;
+    // Ordinary ticks don't have to inspect gestures or change layout state.
+    if(!fresh&&goal==self.modeClockWidth&&goal==m.to){
+        if(self.modeClockHeld)self.modeClockHeld=NO;
+        return;
+    }
+    BOOL hold=!fresh&&[self holdsClockLayout];
+    self.modeClockHeld=hold;
+    self.modeClockWidth=cb_clock_width_step(&m,self.modeClockWidth,goal,now,hold,fresh||self.reduceScrollMotion);
+    self.clockMotion=m;
+}
 - (void)updateAlternateLayoutAt:(double)now time:(double)time {
     double d=[self.state[@"duration"] doubleValue],w=NSWidth(self.bounds),h=NSHeight(self.bounds);
     if(d<=0||w<=0||h<=0)return;
-    uint64_t duration=cb_clock_seconds(d);
-    if(!self.modeClockTotal||self.modeClockDuration!=duration){
-        self.modeClockDuration=duration;self.modeClockTotal=CBModeFormat(d,d);
-        self.modeClockWidth=[self clockWidthForTotal:self.modeClockTotal attributes:CBModeClock()];
-    }
+    [self updateClockLayoutAt:now duration:d];
     double clock=fmin(w,self.modeClockWidth);
     if(self.renderedMode==CB_MODE_WIDE){
         // Exchange only at zero alpha; use the latest request rather than
@@ -190,18 +215,17 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
             [self.modeMarquees removeAllObjects];
         }
         self.wideTitleFade=fade;
-        // Keep both ends of the timeline fixed while scrubbing. Retargeting
-        // the width at each passing chapter can move the playhead against
-        // the pointer and needlessly rebuild every label and segment.
+        // Keep both edges fixed while a seek or a manually scrolled title
+        // owns the coordinates. The title fade above still follows playback.
         if(self.dragging&&!NSIsEmptyRect(self.modeInputRect))return;
-        if(!self.resizingTrack&&!NSIsEmptyRect(self.modeTrackRect)&&
-           ([self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue])){
+        if(!self.resizingTrack&&!NSIsEmptyRect(self.modeTrackRect)&&[self holdsClockLayout]){
             CBModeMotion frozen=self.wideMotion;
             cb_motion_target(&frozen,self.wideRenderedLayout.titleWidth,now,0,true);
             self.wideMotion=frozen;
             return;
         }
-        double desired=cb_wide_title_target(w,clock,[self modeTitleWidth:self.wideShownTitleKey.lastObject]);
+        // A changing clock must not restart the title's easing on every frame.
+        double desired=cb_wide_title_target(w,self.clockMotion.to,[self modeTitleWidth:self.wideShownTitleKey.lastObject]);
         CBModeMotion m=self.wideMotion;cb_motion_target(&m,desired,now,CB_WIDE_RESIZE_SECONDS,self.reduceScrollMotion);self.wideMotion=m;
         CBWideLayout layout=cb_wide_layout(w,clock,cb_motion_value(m,now));self.wideRenderedLayout=layout;
         // Interpolate both edges, then rebuild segments at the live width.
@@ -210,11 +234,17 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
         return;
     }
     if(self.renderedMode!=CB_MODE_CAROUSEL)return;
-    double viewport=cb_wide_available(w,clock);
+    double viewport=cb_content_width(w,clock);
     self.carouselViewport=CBModeRect(0,0,viewport,h);
     NSArray *cs=CBTimelineChapters(self.state);
-    BOOL rebuilt=!self.carouselGeometry||self.carouselChapters!=cs||fabs(self.carouselCachedWidth-viewport)>.001;
-    if(rebuilt){
+    BOOL resized=fabs(self.carouselCachedWidth-viewport)>.001;
+    BOOL changed=!self.carouselGeometry||self.carouselChapters!=cs;
+    // Below the cap a card depends only on its title. If even the widest
+    // card still fits, a clock toggle changes the clip and centering only.
+    double widest=self.carouselMaxTitleWidth;
+    BOOL rebuildCards=changed||(resized&&cb_carousel_card_width(self.carouselCachedWidth,widest)!=
+                                          cb_carousel_card_width(viewport,widest));
+    if(rebuildCards){
         self.carouselWheel=(CBScrollWheel){0};
         if(self.carouselPan.running){
             self.carouselPan=(CBCarouselPan){0};
@@ -232,15 +262,20 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
         const NSSize *sizes=self.carouselTitleSizes.bytes;
         NSMutableData *geometry=[NSMutableData dataWithLength:cs.count*sizeof(CBCardGeometry)];
         CBCardGeometry *cards=geometry.mutableBytes;
-        double x=0;
+        double x=0;widest=0;
         for(NSUInteger i=0;i<cs.count;i++){
-            double width=cb_carousel_card_width(viewport,ceil(sizes[i].width));
+            double natural=ceil(sizes[i].width);
+            widest=fmax(widest,natural);
+            double width=cb_carousel_card_width(viewport,natural);
             cards[i]=(CBCardGeometry){x,width};x+=width+(i+1<cs.count?5:0);
         }
-        self.carouselGeometry=geometry;self.carouselChapters=cs;self.carouselCachedWidth=viewport;self.carouselLength=x;
+        self.carouselGeometry=geometry;self.carouselChapters=cs;self.carouselMaxTitleWidth=widest;self.carouselLength=x;
+    }
+    if(changed||resized){
+        self.carouselCachedWidth=viewport;
         // Clamp the browsed offset to the rebuilt geometry without forcing
         // the active chapter back to center before the user's dwell expires.
-        if(self.carouselBrowseUntil>now){CBModeMotion held=self.carouselMotion;cb_motion_target(&held,cb_carousel_offset(viewport,x,self.carouselOffset),now,0,true);self.carouselMotion=held;}
+        if(self.carouselBrowseUntil>now){CBModeMotion held=self.carouselMotion;cb_motion_target(&held,cb_carousel_offset(viewport,self.carouselLength,self.carouselOffset),now,0,true);self.carouselMotion=held;}
     }
     NSUInteger i=CBChapterIndex(cs,time);const CBCardGeometry *cards=self.carouselGeometry.bytes;
     double desired=cb_carousel_center(viewport,self.carouselLength,cards[i].left+cards[i].width*.5);
@@ -249,7 +284,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     double a=[cs[i][@"start"] doubleValue],b=i+1<cs.count?[cs[i+1][@"start"] doubleValue]:d;
     double edge=cards[i].left+cards[i].width*cb_card_progress(time,a,b);
     CBCarouselFill fill=self.carouselFill;
-    self.carouselFillEdge=cb_carousel_fill_step(&fill,edge,(long)i,now,rebuilt||self.carouselScrubbing||self.carouselExpandedIndex>=0||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue]);
+    self.carouselFillEdge=cb_carousel_fill_step(&fill,edge,(long)i,now,rebuildCards||self.carouselScrubbing||self.carouselExpandedIndex>=0||[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue]);
     self.carouselFill=fill;
     CBModeMotion m=self.carouselMotion;
     CBCarouselPan pan=self.carouselPan;
@@ -276,7 +311,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
         self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,0,true);
     }else if(!self.carouselTracking&&self.carouselExpandedIndex<0){
         if(now>=self.carouselBrowseUntil){
-            self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,CB_CAROUSEL_SLIDE_SECONDS,rebuilt||reduced);
+            self.carouselBrowseUntil=0;cb_motion_target(&m,desired,now,CB_CAROUSEL_SLIDE_SECONDS,changed||resized||reduced);
         }
     }
     self.carouselMotion=m;
@@ -451,6 +486,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
 }
 - (double)wideOffsetForWidth:(double)width natural:(double)natural now:(double)now {
     CBTitleScroll s=self.titleScroll;
+    BOOL coasting=s.pan.running;
     BOOL reduced=self.reduceScrollMotion;
     if(reduced)cb_title_reduce_motion(&s,now);
     if(s.manual&&fabs(width-s.view)>.001){
@@ -465,6 +501,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
         }
     }
     cb_title_step(&s,now);
+    if(coasting&&!s.pan.running)self.modeMarqueeAnimating=YES;
     if(!s.manual&&reduced){
         s=(CBTitleScroll){0};
     }else if(!s.manual){
@@ -496,7 +533,9 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     [NSGraphicsContext saveGraphicsState];NSRectClip(track);
     double x=NSMinX(track)+tb_axis_left(),span=tb_axis_span(NSWidth(track)),y=11,playhead=x+span*time/d;
     NSArray *cs=CBTimelineChapters(self.state);
-    BOOL moving=cb_track_moving(self.resizingTrack,self.wideFraction,self.dragging,self.wideMotion,now);
+    CBModeMotion clock=self.clockMotion;
+    BOOL changingClock=cb_motion_active(clock,now)&&now>=clock.start;
+    BOOL moving=changingClock||cb_track_moving(self.resizingTrack,self.wideFraction,self.dragging,self.wideMotion,now);
     // At a fixed width the two 5 pt bands reduce work from 12 chapters.
     // During a resize a fresh raster would be needed at each intermediate
     // width, so keep the small vector path until the track settles.
@@ -511,8 +550,9 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     NSBezierPath *bars=self.wideGeometryBars,*fill=bars?[NSBezierPath bezierPath]:nil;
     double full=NSWidth(self.bounds),clockWidth=self.modeClockWidth;
     BOOL morph=self.resizingTrack&&self.wideFraction<1;
-    double first=morph?full:cb_wide_layout(full,clockWidth,self.wideMotion.from).trackWidth;
-    double last=cb_wide_layout(full,clockWidth,self.wideMotion.to).trackWidth;
+    double firstTitle=changingClock&&!cb_motion_active(self.wideMotion,now)?l.titleWidth:self.wideMotion.from;
+    double first=morph?full:cb_wide_layout(full,changingClock?clock.from:clockWidth,firstTitle).trackWidth;
+    double last=cb_wide_layout(full,changingClock?clock.to:clockWidth,self.wideMotion.to).trackWidth;
     NSUInteger active=self.resizingTrack?CBChapterIndex(cs,time):NSNotFound;
     BOOL cachedLabels=!moving&&!self.resizingTrack&&[self drawLabelStrip:cs geometry:self.wideGeometrySegments excluding:-1 and:-1];
     for(NSUInteger i=0;i<cs.count;i++){
@@ -538,8 +578,9 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
         [[NSColor colorWithWhite:.28 alpha:1] setFill];[bars fill];
         [[NSColor colorWithWhite:.88 alpha:1] setFill];[fill fill];
     }else{
-        [self drawProgress:self.wideGeometrySegments at:INFINITY];
-        [self drawProgress:self.wideGeometrySegments at:playhead];
+        BOOL transient=moving||self.resizingTrack;
+        [self drawProgress:self.wideGeometrySegments at:INFINITY transient:transient];
+        [self drawProgress:self.wideGeometrySegments at:playhead transient:transient];
     }
     [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:CBModeRect(NSMinX(track)+tb_playhead_left(playhead-NSMinX(track),NSWidth(track)),y-1,7,7)] fill];
     [NSGraphicsContext restoreGraphicsState];
@@ -645,10 +686,16 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     }
     [NSGraphicsContext restoreGraphicsState];
 }
+- (void)drawWaitingLabel {
+    NSDictionary *style=CBModeText(NSColor.whiteColor);
+    NSString *text=CBFitTitle(NSLocalizedString(@"YouTube · waiting",nil),NSWidth(self.bounds),style);
+    CGFloat y=NSMidY(self.bounds)-[text sizeWithAttributes:style].height*.5;
+    [text drawAtPoint:NSMakePoint(0,y) withAttributes:style];
+}
 - (void)drawAlternateMode {
     [[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
     double d=[self.state[@"duration"] doubleValue],w=NSWidth(self.bounds),h=NSHeight(self.bounds);
-    if(w<8||h<=0||d<=0){[self stopTimeFadeTimer];if(w>=8)[NSLocalizedString(@"YouTube · waiting", nil) drawAtPoint:NSMakePoint(8,8) withAttributes:CBModeText(NSColor.whiteColor)];return;}
+    if(w<8||h<=0||d<=0){[self stopTimeFadeTimer];if(w>=8&&h>0)[self drawWaitingLabel];return;}
     double now=CACurrentMediaTime(),t=[self displayTimeAt:now];
     [self updateAlternateLayoutAt:now time:t];
     if(!self.modeMarquees)self.modeMarquees=[NSMutableDictionary dictionary];
@@ -669,13 +716,25 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     // visible cards. Both color passes use the exact same sampled offset.
     for(NSArray *key in self.modeMarquees.allKeys)if(![self.modeMarqueeVisible containsObject:key])[self.modeMarquees removeObjectForKey:key];
     NSString *clock=[self clockAt:t duration:d total:self.modeClockTotal];
-    double cw=fmin(w,self.modeClockWidth);
+    double cw=fmin(w,self.modeClockWidths.host);
     [self drawClockLabel:clock rect:CBModeRect(w-cw,0,cw,h) attributes:CBModeClock() alpha:self.modeLabelAlpha upper:NO];
     BOOL advancing=![self.state[@"paused"] boolValue]&&![self.state[@"seeking"] boolValue]&&(!self.state[@"advancing"]||[self.state[@"advancing"] boolValue])&&[self.state[@"rate"] doubleValue]!=0&&t<d;
     BOOL animate=self.renderedMode==CB_MODE_WIDE?(cb_wide_fade_active(self.wideTitleFade)||(!self.dragging&&cb_motion_active(self.wideMotion,now))):(cb_motion_active(self.carouselMotion,now)||cb_motion_active(self.carouselExpandMotion,now)||cb_carousel_fill_active(self.carouselFill,now)||cb_carousel_edges_active(self.carouselEdgeState));
     // Contact alone is not motion. Input invalidates the view when it moves,
     // and the independent hold timer still activates chapter-local scrubbing.
-    BOOL continuous=self.clockFading||animate||self.carouselPan.running||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
+    // Inertia, an expanding card or a spring may end during this very
+    // frame. Give a pending format change its first free layout pass.
+    BOOL released=self.modeClockHeld&&![self holdsClockLayout];
+    CBModeMotion clockResize=self.clockMotion;
+    BOOL resizingClock=cb_motion_active(clockResize,now);
+    // During the sign's stagger only SwiftUI is moving. Park the track
+    // until its own first frame instead of redrawing the unchanged strip.
+    if(resizingClock&&now<clockResize.start){
+        if(self.modeWakeAt<=0||clockResize.start<self.modeWakeAt)self.modeWakeAt=clockResize.start;
+        resizingClock=NO;
+    }
+    BOOL continuous=self.clockFading||resizingClock||released||
+        animate||self.carouselPan.running||self.modeMarqueeAnimating||tb_scrub_blend_active(self.browserScrubBlend,now);
     if(self.carouselBrowseUntil>now&&(self.modeWakeAt<=0||self.carouselBrowseUntil<self.modeWakeAt))self.modeWakeAt=self.carouselBrowseUntil;
     double speed=0,end=d;
     // A browser preview or pending seek owns the position until playback resumes.

@@ -58,10 +58,9 @@ static CBProbe probeSafari(void){
 @interface CBSetupWizard ()
 @property(nonatomic,readwrite,getter=isRunning) BOOL running;
 @property(strong) NSPanel *panel;
-@property(strong) NSArray<NSButton *> *checks;
-@property(strong) NSArray<NSTextField *> *details;
-@property(strong) NSArray<NSStackView *> *detailRows;
-@property(strong) NSButton *advance,*openSafariButton;
+@property(strong) NSArray<NSImageView *> *markers;
+@property(strong) NSArray<NSTextField *> *steps,*details;
+@property(strong) NSButton *advance,*openSafariButton,*closeButton;
 @property(strong) NSTextField *status;
 @property(strong) NSTimer *timer;
 @property(strong) dispatch_queue_t queue;
@@ -75,14 +74,17 @@ static CBProbe probeSafari(void){
     return self;
 }
 - (void)buildPanel {
-    self.panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,490,370) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    self.panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,490,308) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     self.panel.title=NSLocalizedString(@"Set Up ChapterBar", nil);self.panel.releasedWhenClosed=NO;
     self.panel.delegate=self;self.panel.floatingPanel=YES;self.panel.hidesOnDeactivate=NO;
     NSView *content=self.panel.contentView;
     NSStackView *stack=[NSStackView new];stack.orientation=NSUserInterfaceLayoutOrientationVertical;
-    stack.alignment=NSLayoutAttributeLeading;stack.spacing=10;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    stack.alignment=NSLayoutAttributeLeading;stack.spacing=12;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [content addSubview:stack];
-    [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:22],[stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-22],[stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:20]]];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
+        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:20]]];
     NSTextField *title=[NSTextField labelWithString:NSLocalizedString(@"Connect to Safari", nil)];
     title.font=[NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
     NSImageView *brand=[[NSImageView alloc] initWithFrame:NSZeroRect];
@@ -92,46 +94,81 @@ static CBProbe probeSafari(void){
     NSStackView *header=[NSStackView stackViewWithViews:@[brand,title]];
     header.orientation=NSUserInterfaceLayoutOrientationHorizontal;header.alignment=NSLayoutAttributeCenterY;header.spacing=10;
     [stack addArrangedSubview:header];
-    NSMutableArray *checks=[NSMutableArray array],*details=[NSMutableArray array],*rows=[NSMutableArray array];
+    NSMutableArray *markers=[NSMutableArray array],*details=[NSMutableArray array],*steps=[NSMutableArray array];
     for(NSString *name in @[NSLocalizedString(@"Enable web developer features", nil),NSLocalizedString(@"Allow JavaScript from Apple Events", nil),NSLocalizedString(@"Allow Safari control and verify the connection", nil)]){
-        NSButton *check=[NSButton checkboxWithTitle:name target:nil action:NULL];
-        check.enabled=NO;check.state=NSControlStateValueOff;
-        [stack addArrangedSubview:check];[checks addObject:check];
+        // These rows report Safari's state. Only the footer contains controls.
+        NSImageView *marker=[NSImageView new];
+        marker.imageScaling=NSImageScaleProportionallyUpOrDown;
+        [marker setAccessibilityElement:NO];
+        NSTextField *step=[NSTextField labelWithString:name];
         NSTextField *detail=[NSTextField wrappingLabelWithString:@""];
         detail.font=[NSFont systemFontOfSize:12];detail.textColor=NSColor.secondaryLabelColor;
-        detail.preferredMaxLayoutWidth=416;detail.translatesAutoresizingMaskIntoConstraints=NO;
-        NSStackView *indent=[NSStackView stackViewWithViews:@[detail]];indent.orientation=NSUserInterfaceLayoutOrientationVertical;indent.alignment=NSLayoutAttributeLeading;
-        indent.edgeInsets=NSEdgeInsetsMake(0,22,0,0);
-        [stack addArrangedSubview:indent];
-        [detail.widthAnchor constraintLessThanOrEqualToConstant:416].active=YES;
-        [details addObject:detail];[rows addObject:indent];
+        detail.preferredMaxLayoutWidth=426;
+        NSStackView *text=[NSStackView stackViewWithViews:@[step,detail]];
+        text.orientation=NSUserInterfaceLayoutOrientationVertical;text.alignment=NSLayoutAttributeLeading;text.spacing=4;
+        NSStackView *row=[NSStackView stackViewWithViews:@[marker,text]];
+        row.alignment=NSLayoutAttributeTop;row.spacing=8;
+        [stack addArrangedSubview:row];
+        [NSLayoutConstraint activateConstraints:@[
+            [marker.widthAnchor constraintEqualToConstant:16],[marker.heightAnchor constraintEqualToConstant:16],
+            [text.widthAnchor constraintEqualToAnchor:stack.widthAnchor constant:-24],
+            [detail.widthAnchor constraintLessThanOrEqualToAnchor:text.widthAnchor]]];
+        [markers addObject:marker];[steps addObject:step];[details addObject:detail];
     }
-    self.checks=checks;self.details=details;self.detailRows=rows;
-    self.status=[NSTextField wrappingLabelWithString:NSLocalizedString(@"Checking settings…", nil)];self.status.font=[NSFont systemFontOfSize:11];self.status.textColor=NSColor.secondaryLabelColor;self.status.preferredMaxLayoutWidth=446;
-    [stack addArrangedSubview:self.status];
+    self.markers=markers;self.steps=steps;self.details=details;
+    self.status=[NSTextField wrappingLabelWithString:NSLocalizedString(@"Checking settings…", nil)];
+    self.status.font=[NSFont systemFontOfSize:12];self.status.textColor=NSColor.secondaryLabelColor;
+    self.status.translatesAutoresizingMaskIntoConstraints=NO;
+    [content addSubview:self.status];
     self.openSafariButton=[NSButton buttonWithTitle:NSLocalizedString(@"Open Safari", nil) target:self action:@selector(openSafari:)];
-    self.advance=[NSButton buttonWithTitle:NSLocalizedString(@"I’ve Enabled It", nil) target:self action:@selector(advance:)];
-    NSButton *close=[NSButton buttonWithTitle:NSLocalizedString(@"Later", nil) target:self action:@selector(closeWizard:)];
-    NSStackView *buttons=[NSStackView stackViewWithViews:@[self.openSafariButton,self.advance,close]];
-    buttons.orientation=NSUserInterfaceLayoutOrientationHorizontal;buttons.spacing=8;[stack addArrangedSubview:buttons];
+    self.openSafariButton.translatesAutoresizingMaskIntoConstraints=NO;
+    [content addSubview:self.openSafariButton];
+    self.advance=[NSButton buttonWithTitle:NSLocalizedString(@"Continue",nil) target:self action:@selector(advance:)];
+    self.closeButton=[NSButton buttonWithTitle:NSLocalizedString(@"Later",nil) target:self action:@selector(closeWizard:)];
+    self.advance.keyEquivalent=@"\r";self.closeButton.keyEquivalent=@"\e";
+    NSStackView *buttons=[NSStackView stackViewWithViews:@[self.closeButton,self.advance]];
+    buttons.spacing=8;buttons.translatesAutoresizingMaskIntoConstraints=NO;
+    [content addSubview:buttons];
+    [NSLayoutConstraint activateConstraints:@[
+        [buttons.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor],
+        [buttons.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-20],
+        [self.openSafariButton.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor],
+        [self.openSafariButton.centerYAnchor constraintEqualToAnchor:buttons.centerYAnchor],
+        [self.status.leadingAnchor constraintEqualToAnchor:stack.leadingAnchor],
+        [self.status.trailingAnchor constraintEqualToAnchor:stack.trailingAnchor],
+        [self.status.bottomAnchor constraintEqualToAnchor:buttons.topAnchor constant:-12],
+        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.status.topAnchor constant:-12]]];
 }
 - (CBSetupStage)stage {
     return cb_setup_stage(self.developerHint||self.developerConfirmed,self.jsHint||self.jsConfirmed,self.lastProbe);
 }
 - (void)render {
     CBSetupStage stage=[self stage];BOOL done=stage==CBSetupComplete;
-    for(NSUInteger i=0;i<3;i++){
-        self.checks[i].state=(done||i<(NSUInteger)stage)?NSControlStateValueOn:NSControlStateValueOff;
-        self.detailRows[i].hidden=done||i!=(NSUInteger)stage;
+    for(NSUInteger i=0;i<self.steps.count;i++){
+        BOOL complete=i<(NSUInteger)stage,current=i==(NSUInteger)stage;
+        NSImageView *marker=self.markers[i];
+        NSImage *image=nil;
+        if(@available(macOS 11.0,*)){
+            NSString *symbol=complete?@"checkmark.circle.fill":current?@"largecircle.fill.circle":@"circle";
+            image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+        }
+        marker.image=image?:[NSImage imageNamed:complete?NSImageNameMenuOnStateTemplate:current?NSImageNameStatusPartiallyAvailable:NSImageNameStatusNone];
+        marker.contentTintColor=complete||current?NSColor.controlAccentColor:NSColor.tertiaryLabelColor;
+        NSTextField *step=self.steps[i];
+        step.font=[NSFont systemFontOfSize:13 weight:current?NSFontWeightSemibold:NSFontWeightRegular];
+        step.textColor=current?NSColor.labelColor:NSColor.secondaryLabelColor;
+        step.accessibilityLabel=complete?NSLocalizedString(@"Completed",nil):current?NSLocalizedString(@"Current step",nil):NSLocalizedString(@"Pending",nil);
+        self.details[i].hidden=!current;
     }
     self.details[0].stringValue=NSLocalizedString(@"In Safari, press ⌘, and open Advanced. Select “Show features for web developers.”", nil);
     self.details[1].stringValue=NSLocalizedString(@"In Safari Settings, open Developer → Automation and select “Allow JavaScript from Apple Events.” In older versions, use the Develop menu.", nil);
     self.details[2].stringValue=self.lastProbe==CBProbeNoTab?NSLocalizedString(@"Open a webpage in Safari to check the connection.", nil):self.lastProbe==CBProbeNeedsAutomation?NSLocalizedString(@"Click Check Connection and allow ChapterBar to control Safari. If you denied access, enable it in System Settings → Privacy & Security → Automation.", nil):NSLocalizedString(@"Check that ChapterBar can run JavaScript in Safari.", nil);
-    self.advance.title=stage==CBSetupConnect?NSLocalizedString(@"Check Connection", nil):NSLocalizedString(@"I’ve Enabled It", nil);
+    self.advance.title=stage==CBSetupConnect?NSLocalizedString(@"Check Connection", nil):NSLocalizedString(@"Continue", nil);
+    self.closeButton.title=done?NSLocalizedString(@"Done",nil):NSLocalizedString(@"Later",nil);
     self.advance.hidden=done;self.advance.enabled=!self.probing;
     self.openSafariButton.hidden=done;
     self.openSafariButton.title=self.lastProbe==CBProbeNoTab?NSLocalizedString(@"Open YouTube", nil):NSLocalizedString(@"Open Safari", nil);
-    self.status.stringValue=done?NSLocalizedString(@"Connected", nil):stage<CBSetupConnect?NSLocalizedString(@"Checking automatically. If nothing changes, click I’ve Enabled It.", nil):NSLocalizedString(@"Checking connection…", nil);
+    self.status.stringValue=done?NSLocalizedString(@"Connected", nil):stage<CBSetupConnect?NSLocalizedString(@"If the next step doesn’t appear after you enable the setting, click Continue.", nil):NSLocalizedString(@"Checking connection…", nil);
     if(done){
         [self.timer invalidate];self.timer=nil;
         NSUInteger generation=self.generation;
@@ -148,7 +185,9 @@ static CBProbe probeSafari(void){
         CBProbe probe=probeSafari();
         dispatch_async(dispatch_get_main_queue(),^{
             self.probing=NO;if(!self.running||generation!=self.generation)return;
-            self.developerHint=dev;self.jsHint=js;self.lastProbe=probe;[self render];
+            BOOL changed=dev!=self.developerHint||js!=self.jsHint||probe!=self.lastProbe;
+            self.developerHint=dev;self.jsHint=js;self.lastProbe=probe;
+            if(changed||!self.advance.enabled)[self render];
         });
     }});
 }

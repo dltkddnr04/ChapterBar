@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <math.h>
 #include <stddef.h>
-#include "animation.h"
+#include "interaction.h"
 typedef enum { CB_MODE_TIMELINE=0, CB_MODE_WIDE=1, CB_MODE_CAROUSEL=2 } CBDisplayMode;
 static inline CBDisplayMode cb_display_mode(long value){return value>=0&&value<=2?(CBDisplayMode)value:CB_MODE_TIMELINE;}
 static inline double cb_mode_clamp(double v,double lo,double hi){return fmax(lo,fmin(hi,v));}
@@ -28,19 +28,23 @@ static inline CBBottomLabel cb_bottom_label(double width,double natural,double d
         end,cb_label_ease((natural-width)/6),fmax(0,end-6)};
 }
 typedef struct { double titleX,titleWidth,trackX,trackWidth,clockX,clockWidth; } CBWideLayout;
-static inline double cb_wide_available(double width,double clockWidth){
-    return fmax(0,width-fmin(width,fmax(0,clockWidth))-6);
+// The clock host always accommodates the sign's transition. Only the
+// occupied portion of that host takes space away from the adjacent control.
+typedef struct { double host,elapsed,remaining; } CBClockWidths;
+static inline double cb_content_width(double width,double clockWidth){
+    return fmax(0,width-fmin(width,fmax(0,clockWidth))-CB_CONTROL_GAP);
 }
+static inline double cb_wide_title_gap(void){return CB_CONTROL_GAP-tb_axis_left();}
 static inline double cb_wide_title_target(double width,double clockWidth,double natural){
-    double available=cb_wide_available(width,clockWidth);
-    double cap=fmax(0,fmin(available*.55,available-56));
+    double available=cb_content_width(width,clockWidth);
+    double cap=fmax(0,fmin(available*.55,available-50-cb_wide_title_gap()));
     return cb_mode_clamp(natural,0,cap);
 }
 static inline CBWideLayout cb_wide_layout(double width,double clockWidth,double titleWidth){
     width=fmax(0,width);clockWidth=cb_mode_clamp(clockWidth,0,width);
-    double available=cb_wide_available(width,clockWidth);
+    double available=cb_content_width(width,clockWidth);
     titleWidth=cb_mode_clamp(titleWidth,0,cb_wide_title_target(width,clockWidth,available));
-    double gap=titleWidth>0?fmin(6,titleWidth):0;
+    double gap=fmin(cb_wide_title_gap(),titleWidth);
     return (CBWideLayout){0,titleWidth,titleWidth+gap,fmax(0,available-titleWidth-gap),width-clockWidth,clockWidth};
 }
 static inline double cb_carousel_offset(double viewport,double length,double ideal){
@@ -227,6 +231,22 @@ static inline void cb_motion_target(CBModeMotion *m,double target,double now,dou
     if(fabs(m->to-target)<=.01)return;
     double value=cb_motion_value(*m,now);
     *m=(CBModeMotion){value,target,now,duration,true};
+}
+// The leading title and trailing clock own independent edges. Retarget
+// from the current presentation, or keep the last drawn edge under a finger.
+static inline double cb_clock_width_step(CBModeMotion *m,double displayed,double goal,double now,
+                                         bool hold,bool snap){
+    if(hold&&m->valid){
+        if(m->duration>0)cb_motion_target(m,displayed,now,0,true);
+        return displayed;
+    }
+    // A touch can arrive within a fraction of a pixel of the endpoint.
+    // Don't let the general motion tolerance leave the edge stranded.
+    if(m->valid&&goal!=m->to&&fabs(goal-m->to)<=.01)snap=true;
+    bool departing=m->valid&&goal<m->to&&!snap&&!cb_motion_active(*m,now);
+    cb_motion_target(m,goal,now,CB_CLOCK_RESIZE_SECONDS,snap);
+    if(departing)m->start+=CB_CLOCK_SIGN_LAG_SECONDS;
+    return cb_motion_value(*m,now);
 }
 // Reserve a small glimpse of each adjacent card, including the 5pt gap.
 // The expanded scrub card deliberately still uses the full viewport.

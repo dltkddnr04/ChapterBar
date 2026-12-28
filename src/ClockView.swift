@@ -64,7 +64,7 @@ private struct DigitCell: View {
 struct ClockDigits: View {
     @ObservedObject var model: ClockModel
     let native: Bool
-    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
+    fileprivate static let font = NSFont.monospacedDigitSystemFont(ofSize: 14.5, weight: .regular)
 
     var body: some View {
         let snapshot = model.frame
@@ -101,7 +101,7 @@ struct ClockDigits: View {
 @available(macOS 14.0, *)
 @MainActor final class ClockStrip {
     let root = CALayer()
-    private let font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .regular)
+    fileprivate let font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .regular)
     private var scale: CGFloat = 0
     private var images: [Character: CGImage] = [:]
     private var characters: [Character] = []
@@ -351,6 +351,25 @@ struct ClockDigits: View {
     @objc(readingWidthForTotal:)
     func readingWidth(for total: String) -> CGFloat {
         strip?.readingWidth(for: total, scale: backing) ?? CGFloat(ClockWave.readingWidth(for: total))
+    }
+
+    // Count the empty sign cell and the first glyph's side bearing as
+    // whitespace. Measure a representative zero once per format so the
+    // gutter doesn't breathe when the leading digit rolls over.
+    @objc(readingInsetForRemaining:)
+    func readingInset(remaining: Bool) -> CGFloat {
+        let character: Character = remaining ? "−" : "0"
+        let font = strip?.font ?? ClockDigits.font
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(character),
+                                                                      attributes: [.font: font]))
+        let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+        let width = strip == nil ? ClockWave.width(of: character) : ceil(advance * backing) / backing
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).minX
+        let bearing = max(0, (width - advance) / 2 + ink)
+        // The leading vertical edge of the minus covers its first pixel.
+        if remaining { return floor(bearing * backing) / backing }
+        let sign = strip?.readingWidth(for: "", scale: backing) ?? CGFloat(ClockWave.signWidth)
+        return sign + CGFloat(ClockWave.offset(bearing, scale: backing))
     }
 
     @objc(updateReading:elapsed:remaining:animate:)

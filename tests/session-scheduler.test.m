@@ -37,6 +37,9 @@ NSString *CBRunSafariCommand(CBBootstrap bootstrap,BOOL *error,NSString *doc,BOO
     if(wait)waitForGate();
     return [NSString stringWithFormat:@"{\"result\":\"ok\",\"state\":%@,\"evidence\":{\"observed\":true}}",state()];
 }
+@interface Delegate (AlertTest)
+- (NSAlert *)updateAlert:(NSString *)title detail:(NSString *)detail diagnostic:(NSString *)diagnostic;
+@end
 @interface SchedulerProbe:Delegate
 @property NSUInteger ticks,accepted;
 @end
@@ -60,6 +63,14 @@ int main(void){@autoreleasepool{
     [NSApplication sharedApplication];
     gate=dispatch_semaphore_create(0);
     SchedulerProbe *d=[SchedulerProbe new];
+    NSString *log=[@"Launch failed" stringByPaddingToLength:4096 withString:@"\nDiagnostic output" startingAtIndex:0];
+    NSAlert *alert=[d updateAlert:@"Update" detail:@"Try again." diagnostic:log];
+    NSScrollView *scroll=(NSScrollView *)alert.accessoryView;
+    assert([scroll isKindOfClass:NSScrollView.class]&&NSHeight(scroll.frame)<100);
+    NSTextView *text=scroll.documentView;
+    assert(!text.editable&&text.selectable&&[text.string isEqual:log]);
+    assert([alert.informativeText isEqual:@"Try again."]);
+    assert(![d updateAlert:@"Update" detail:@"OK" diagnostic:nil].accessoryView);
     d.queue=dispatch_queue_create("local.chapterbar.session-test",DISPATCH_QUEUE_SERIAL);
     d.stateJS=d.sessionJS=d.scrubJS=d.combinedJS=d.bridgeOwner=@"test";
     Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];

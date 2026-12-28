@@ -70,6 +70,7 @@ static const CGFloat CBMenuRowHeight=24;
 
 @interface CBStatusMenu ()
 @property(strong) NSTimer *rowCheck;
+@property BOOL hasChoices;
 @end
 
 @implementation CBStatusMenu
@@ -79,12 +80,17 @@ static const CGFloat CBMenuRowHeight=24;
     [self addItem:item];
     return item;
 }
+- (NSMenuItem *)addChoice:(NSString *)title target:(id)target action:(SEL)action {
+    // Reserve the same leading column when every toggle is off.
+    self.hasChoices=YES;
+    return [self addCommand:title target:target action:action];
+}
 - (NSMenuItem *)firstVisibleRow {
     for(NSMenuItem *item in self.itemArray)if(!item.hidden&&!item.separatorItem)return item;
     return nil;
 }
 - (void)useCompactRowsWithWidth:(CGFloat)width {
-    BOOL stateColumn=NO;
+    BOOL stateColumn=self.hasChoices;
     NSFont *font=[NSFont menuFontOfSize:0];
     for(NSMenuItem *item in self.itemArray){
         if(!item.hidden&&item.state!=NSControlStateValueOff)stateColumn=YES;

@@ -26,7 +26,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 - (void)drawClockLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha upper:(BOOL)upper;
 - (void)selectRemainingTime:(BOOL)remaining;
 - (NSString *)clockAt:(double)time duration:(double)duration total:(NSString *)label;
-- (CGFloat)clockWidthForTotal:(NSString *)total attributes:(NSDictionary *)attributes;
+- (CBClockWidths)clockWidthsForTotal:(NSString *)total attributes:(NSDictionary *)attributes;
 @property(nonatomic) CBDisplayMode renderedMode;
 @property(nonatomic) BOOL resizingTrack;
 @property(nonatomic) double wideFraction, resizeProgress, contentFade;
@@ -49,13 +49,16 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @property CBWideFade wideTitleFade;
 @property(copy) NSArray *wideShownTitleKey;
 @property double modeClockWidth,modeClockDuration;
+@property CBClockWidths modeClockWidths;
+@property CBModeMotion clockMotion;
+@property BOOL modeClockHeld;
 @property(copy) NSString *modeClockTotal;
 @property(copy) NSArray *carouselChapters;
 @property(copy) NSData *carouselGeometry;
 @property(weak) NSArray *measuredChapters;
 @property(strong) NSData *carouselTitleSizes;
 @property(strong) NSOperation *carouselMeasurement;
-@property double carouselLength,carouselCachedWidth,carouselOffset,carouselOriginX,carouselOriginOffset,carouselBrowseUntil;
+@property double carouselLength,carouselCachedWidth,carouselMaxTitleWidth,carouselOffset,carouselOriginX,carouselOriginOffset,carouselBrowseUntil;
 @property NSInteger carouselActive;
 @property BOOL carouselTracking,carouselMoved;
 @property(copy) NSString *carouselVideoID,*carouselDocumentToken;
@@ -109,7 +112,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 - (void)drawHeatInRect:(NSRect)rect;
 - (void)drawWideHeatInRect:(NSRect)rect moving:(BOOL)moving;
 - (void)drawStatic;
-- (void)drawProgress:(NSData *)geometry at:(CGFloat)playhead;
+- (void)drawProgress:(NSData *)geometry at:(CGFloat)playhead transient:(BOOL)transient;
 - (void)drawDynamic;
 - (BOOL)drawLabelStrip:(NSArray *)chapters geometry:(NSData *)geometry excluding:(long)first and:(long)second;
 - (BOOL)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths;
@@ -121,6 +124,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @end
 @interface Timeline (DisplayModes)
 @property(readonly) BOOL reduceScrollMotion;
+- (void)drawWaitingLabel;
 - (void)resetModeLayout;
 - (void)drawAlternateMode;
 - (void)prepareCarouselTitles;

@@ -39,10 +39,28 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     NSString *version=CBUpdateVersion();
     return version.length?[NSString stringWithFormat:@"ChapterBar v%@",version]:@"ChapterBar";
 }
+- (NSAlert *)updateAlert:(NSString *)title detail:(NSString *)detail diagnostic:(NSString *)diagnostic {
+    NSAlert *alert=[NSAlert new];alert.messageText=title;alert.informativeText=detail?:@"";
+    [alert addButtonWithTitle:NSLocalizedString(@"OK", nil)];
+    if(diagnostic.length){
+        // Keep technical output selectable without letting a long path or
+        // a multiline download error determine the alert's dimensions.
+        NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,320,76)];
+        scroll.borderType=NSBezelBorder;scroll.hasVerticalScroller=YES;scroll.autohidesScrollers=YES;
+        NSTextView *text=[[NSTextView alloc] initWithFrame:(NSRect){NSZeroPoint,scroll.contentSize}];
+        text.editable=NO;text.selectable=YES;text.richText=NO;text.verticallyResizable=YES;
+        text.autoresizingMask=NSViewWidthSizable;text.textContainer.widthTracksTextView=YES;
+        text.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
+        text.textContainerInset=NSMakeSize(4,5);
+        text.accessibilityLabel=NSLocalizedString(@"Update details",nil);
+        text.string=diagnostic;
+        scroll.documentView=text;alert.accessoryView=scroll;
+    }
+    return alert;
+}
 - (void)updateNotice:(NSString *)title detail:(NSString *)detail {
     [NSApp activateIgnoringOtherApps:YES];
-    NSAlert *alert=[NSAlert new];alert.messageText=title;alert.informativeText=detail?:@"";
-    [alert addButtonWithTitle:NSLocalizedString(@"OK", nil)];[alert runModal];
+    [[self updateAlert:title detail:detail diagnostic:nil] runModal];
 }
 - (void)scheduleAutoUpdate {
     [self.autoUpdateTimer invalidate];self.autoUpdateTimer=nil;
@@ -61,11 +79,17 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     self.updateMenuItem.view.needsDisplay=YES;
     [self scheduleAutoUpdate];
 }
-- (void)updateFailed:(NSString *)title detail:(NSString *)detail automatic:(BOOL)automatic {
+- (void)updateFailed:(NSString *)title detail:(NSString *)detail diagnostic:(NSString *)diagnostic automatic:(BOOL)automatic {
     self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_CHECK_SECONDS;
     [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;
-    if(automatic)NSLog(@"Automatic update: %@ — %@",title,detail?:@"");
-    else [self updateNotice:title detail:detail];
+    if(automatic)NSLog(@"Automatic update: %@ — %@",title,diagnostic?:detail?:@"");
+    else {
+        [NSApp activateIgnoringOtherApps:YES];
+        [[self updateAlert:title detail:detail diagnostic:diagnostic] runModal];
+    }
+}
+- (void)updateFailed:(NSString *)title detail:(NSString *)detail automatic:(BOOL)automatic {
+    [self updateFailed:title detail:detail diagnostic:nil automatic:automatic];
 }
 - (void)discardUpdateStage:(NSString *)stage {
     NSString *script=CBUpdateScript(),*app=NSBundle.mainBundle.bundlePath;
@@ -207,7 +231,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
                 [self setUpdateBusy:NO title:nil];self.autoUpdateIdleSince=-1;
             }else{
                 if(stopped)[self discardUpdateStage:stage];
-                [self updateFailed:NSLocalizedString(@"Couldn’t Prepare Installation", nil) detail:log automatic:automatic];
+                [self updateFailed:NSLocalizedString(@"Couldn’t Prepare Installation", nil)
+                            detail:NSLocalizedString(@"The installer didn’t start. Check for updates again.",nil)
+                        diagnostic:automatic?log:nil automatic:automatic];
             }
         }
     }];
@@ -217,7 +243,14 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
     NSString *script=CBUpdateScript(),*app=NSBundle.mainBundle.bundlePath;
     [self setUpdateBusy:YES title:NSLocalizedString(@"Downloading and Verifying…", nil)];
     runUpdateTask(script,@[@"prepare",app,current,target,CBUpdatePID()],^(int result,NSString *stage){
-        if(result!=0||!CBValidStage(stage,app)){[self updateFailed:NSLocalizedString(@"Couldn’t Prepare Update", nil) detail:stage automatic:automatic];return;}
+        if(result!=0||!CBValidStage(stage,app)){
+            NSString *summary=[stage containsString:@"Install to /Applications"]?
+                NSLocalizedString(@"Make sure ChapterBar is in Applications and you can write to that folder.",nil):
+                NSLocalizedString(@"The update couldn’t be prepared or verified. Your installed app hasn’t changed.",nil);
+            [self updateFailed:NSLocalizedString(@"Couldn’t Prepare Update", nil) detail:summary
+                    diagnostic:stage automatic:automatic];
+            return;
+        }
         if(automatic){
             if(!self.autoUpdateEnabled){[self discardUpdateStage:stage];[self setUpdateBusy:NO title:nil];return;}
             self.autoUpdateStage=stage;self.autoUpdateTarget=target;self.autoUpdatePreparedAt=CACurrentMediaTime();self.autoUpdateIdleSince=-1;
@@ -236,7 +269,9 @@ static BOOL CBApproveUpdate(NSString *stage,NSString *receipt){
             // Retain the verified download, but never approve it while
             // release metadata is unconfirmed. Retry independently of dwell.
             self.autoUpdateMetadataUnconfirmed=YES;
-            [self updateFailed:NSLocalizedString(@"Couldn’t Check for Updates", nil) detail:output automatic:automatic];
+            [self updateFailed:NSLocalizedString(@"Couldn’t Check for Updates", nil)
+                        detail:NSLocalizedString(@"ChapterBar couldn’t verify the latest release on GitHub. Try again later.",nil)
+                    diagnostic:output automatic:automatic];
             self.autoUpdateNextCheck=CACurrentMediaTime()+CB_AUTO_UPDATE_METADATA_RETRY_SECONDS;
             [self scheduleAutoUpdate];
             return;

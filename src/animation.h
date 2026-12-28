@@ -7,6 +7,9 @@
 #define CB_FADE_OUT_SECONDS 0.200
 #define CB_FADE_IN_SECONDS 0.200
 #define CB_WIDE_RESIZE_SECONDS 0.38
+#define CB_CLOCK_RESIZE_SECONDS 0.20
+// A departing minus can start after the last changed digit in the wave.
+#define CB_CLOCK_SIGN_LAG_SECONDS 0.12
 #define CB_CAROUSEL_SLIDE_SECONDS 0.42
 #define CB_CAROUSEL_EXPAND_SECONDS 0.24
 #define CB_CAROUSEL_BROWSE_SECONDS 1.6

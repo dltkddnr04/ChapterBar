@@ -29,6 +29,11 @@
 "v%@ → v%@\nChapterBar will restart automatically." = "v%@ → v%@\nChapterBar will restart automatically.";
 "Update" = "Update";
 "Couldn’t Prepare Update" = "Couldn’t Prepare Update";
+"Update details" = "Update details";
+"The installer didn’t start. Check for updates again." = "The installer didn’t start. Check for updates again.";
+"Make sure ChapterBar is in Applications and you can write to that folder." = "Make sure ChapterBar is in Applications and you can write to that folder.";
+"The update couldn’t be prepared or verified. Your installed app hasn’t changed." = "The update couldn’t be prepared or verified. Your installed app hasn’t changed.";
+"ChapterBar couldn’t verify the latest release on GitHub. Try again later." = "ChapterBar couldn’t verify the latest release on GitHub. Try again later.";
 "The staged update is invalid." = "The staged update is invalid.";
 "Couldn’t Start Update" = "Couldn’t Start Update";
 "Preparing to Install…" = "Preparing to Install…";
@@ -50,7 +55,11 @@
 "Allow Safari control and verify the connection" = "Allow Safari control and verify the connection";
 "Checking settings…" = "Checking settings…";
 "Open Safari" = "Open Safari";
-"I’ve Enabled It" = "I’ve Enabled It";
+"Continue" = "Continue";
+"Done" = "Done";
+"Completed" = "Completed";
+"Current step" = "Current step";
+"Pending" = "Pending";
 "Later" = "Later";
 "In Safari, press ⌘, and open Advanced. Select “Show features for web developers.”" = "In Safari, press ⌘, and open Advanced. Select “Show features for web developers.”";
 "In Safari Settings, open Developer → Automation and select “Allow JavaScript from Apple Events.” In older versions, use the Develop menu." = "In Safari Settings, open Developer → Automation and select “Allow JavaScript from Apple Events.” In older versions, use the Develop menu.";
@@ -60,7 +69,7 @@
 "Check Connection" = "Check Connection";
 "Open YouTube" = "Open YouTube";
 "Connected" = "Connected";
-"Checking automatically. If nothing changes, click I’ve Enabled It." = "Checking automatically. If nothing changes, click I’ve Enabled It.";
+"If the next step doesn’t appear after you enable the setting, click Continue." = "If the next step doesn’t appear after you enable the setting, click Continue.";
 "Checking connection…" = "Checking connection…";
 "YouTube · waiting" = "YouTube · waiting";
 "Video" = "Video";
