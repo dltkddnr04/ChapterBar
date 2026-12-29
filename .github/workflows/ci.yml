@@ -29,6 +29,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 tests/ci-promotion.test.py
+      - run: python3 tests/runner-retry.test.py
       - name: Find verified identical source
         id: plan
         env:
@@ -136,10 +137,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # A Pages-only push has no app version to publish. Keep native
+          # Workflow, docs and Pages-only pushes have no app version to publish. Keep native
           # validation and the immutable release checks for all app changes.
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             before=$(jq -r '.before' "$GITHUB_EVENT_PATH")
+            if git diff --quiet "$before" "$GITHUB_SHA" -- . \
+                 ':(exclude).github/workflows/ci.yml' ':(exclude).github/workflows/retry-runner.yml' \
+                 ':(exclude)tools/retry_runner.py' ':(exclude)tests/runner-retry.test.py' &&
+               ! git diff --quiet "$before" "$GITHUB_SHA" -- .github/workflows/retry-runner.yml tools/retry_runner.py tests/runner-retry.test.py; then
+              echo "Runner retry changes only; no application release."
+              exit 0
+            fi
             if git diff --quiet "$before" "$GITHUB_SHA" -- . ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude).github/workflows/ci.yml' &&
                ! git diff --quiet "$before" "$GITHUB_SHA" -- README.md README.en.md; then
               echo "README only; no application release."
