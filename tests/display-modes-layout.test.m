@@ -1023,6 +1023,7 @@ static void test_wide_title_scroll(void){
 }
 @interface ClockProbe : NSView
 @property NSInteger updates;
+@property BOOL animated;
 @property(copy) NSString *reading;
 @end
 @implementation ClockProbe
@@ -1031,7 +1032,7 @@ static void test_wide_title_scroll(void){
 - (double)signTransitionDuration { return .24; }
 - (void)resetReading { self.reading=nil; }
 - (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate {
-    self.updates++;self.reading=text;
+    self.updates++;self.reading=text;self.animated=animate;
 }
 @end
 static void test_clock_delivery(void){
@@ -1071,10 +1072,22 @@ static void test_clock_delivery(void){
     draw(215,1);
     assert(probe.updates==13 && !probe.hidden && !duration.hidden);
     draw(215,1);
-    v.clockMotion=cb_motion_between(widths.remaining,widths.elapsed,12,CB_CLOCK_RELEASE_SECONDS,0);
-    v.remainingTime=NO;draw(215,1);
-    assert(v.clockMotion.duration==.24);
-    v.remainingTime=YES;draw(215,1);
+    // A headless runner can have Reduce Motion enabled. Verify the host
+    // policy first, then exercise the opposite delivery path on this view.
+    BOOL hostRolls=!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    for(NSNumber *roll in @[@(hostRolls),@(!hostRolls)]){
+        v.clockMotion=cb_motion_between(widths.remaining,widths.elapsed,12,CB_CLOCK_RELEASE_SECONDS,0);
+        v.remainingTime=NO;
+        NSString *label=[v clockAt:215 duration:300 total:@"5:00"];
+        assert([[v valueForKey:@"readingCanRoll"] boolValue]==hostRolls);
+        if(roll.boolValue!=hostRolls)[v setValue:roll forKey:@"readingCanRoll"];
+        [v drawClockLabel:label rect:NSMakeRect(555-clockWidth,0,clockWidth,30) attributes:font alpha:1 upper:NO];
+        assert(probe.animated==roll.boolValue);
+        // Only a rolling clock supplies a sign duration. A disabled wave
+        // must leave the supplied layout motion untouched.
+        assert(v.clockMotion.duration==(roll.boolValue?.24:CB_CLOCK_RELEASE_SECONDS));
+        v.remainingTime=YES;draw(215,1);
+    }
     v.resizingTrack=YES;v.dragging=YES;
     draw(220,.86);
     assert([probe.reading isEqual:@"−1:20"]&&![[v valueForKey:@"sentAnimate"] boolValue]);
