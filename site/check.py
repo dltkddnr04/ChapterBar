@@ -51,6 +51,10 @@ try {
     // The 7 pt playhead covers the short buffer on the narrowest Wide tracks.
     if(track.span>=115)check(grayAt(1228)===148,'buffered color');
     check(grayAt(1336)===0,'chapter gap');
+    seek(800);settle();
+    if(track.span>=115)check(grayAt(1228)===71,'detached buffer stays dark after a backward seek');
+    seek(1163);settle();
+    if(track.span>=115)check(grayAt(1228)===148,'buffer returns when playhead reenters the range');
   }
   for(const lang of ['ko','en']){
     ko=lang==='ko';language();

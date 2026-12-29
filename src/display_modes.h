@@ -18,6 +18,24 @@ static inline double cb_mode_label_alpha(double phase){
     double side=.5*(1-CB_ANIMATION_FRAME_INTERVAL/CB_WIDE_RESIZE_SECONDS);
     return cb_label_ease((phase-(1-side))/side);
 }
+// In the original 30 pt layout, the 7 pt thumb spans y=10...17. Label ink
+// starts at y=1 and the heatmap ends at y=29. Keep that one-point inset at
+// both edges when a heatmap can use the space vacated by the labels.
+enum { CB_TRACK_HEIGHT=30, CB_HEAT_HEIGHT=11, CB_HEAT_EXPANSION=9 };
+static inline double cb_track_lift(bool labels,bool heat,double wideLabelAlpha){
+    if(heat)return labels?0:-CB_HEAT_EXPANSION;
+    if(!labels)return CB_TRACK_HEIGHT*.5-13.5;
+    // Timeline keeps its upper text. Use the free space only as the Wide
+    // labels fade in, after Timeline's header has fully disappeared.
+    return (CB_TRACK_HEIGHT*.5-(1+17)*.5)*wideLabelAlpha;
+}
+typedef struct { double lift,heatHeight; } CBTrackLayout;
+static inline CBTrackLayout cb_track_layout(double lift,double height,double scale){
+    double inset=(height-CB_TRACK_HEIGHT)*.5;
+    double y=lift+inset,top=CB_HEAT_HEIGHT+inset;
+    if(scale>0){y=round(y*scale)/scale;top=round(top*scale)/scale;}
+    return (CBTrackLayout){y,cb_mode_clamp(top-y,1,CB_HEAT_HEIGHT+CB_HEAT_EXPANSION)};
+}
 // Wide and Carousel share a clock. A third request can change the clock's
 // destination in mid-fade. Bring both levels to zero together without
 // dropping the clock or restarting the content at full opacity.

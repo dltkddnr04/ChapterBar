@@ -81,6 +81,9 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
 @property(copy) NSString *heatImageKey;
+@property(nonatomic,readonly) BOOL trackHasLabels;
+- (void)measureTrackLabels:(NSArray *)chapters geometry:(NSData *)geometry moving:(BOOL)moving;
+- (CBTrackLayout)trackLayout;
 @property(copy) void (^command)(NSString *,double,NSString *);
 @property(copy) NSString *scrubGesture;
 @property double received;
@@ -114,7 +117,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 - (void)drawHeatInRect:(NSRect)rect;
 - (void)drawWideHeatInRect:(NSRect)rect resizingClock:(BOOL)resizingClock;
 - (void)drawStatic;
-- (void)drawTrackInRect:(NSRect)band geometry:(NSData *)geometry bars:(NSBezierPath *)bars transient:(BOOL)transient;
+- (void)drawTrackInRect:(NSRect)band geometry:(NSData *)geometry bars:(NSBezierPath *)bars time:(double)time transient:(BOOL)transient;
 - (void)drawProgress:(NSData *)geometry at:(CGFloat)playhead transient:(BOOL)transient;
 - (void)drawDynamic;
 - (BOOL)drawLabelStrip:(NSArray *)chapters geometry:(NSData *)geometry excluding:(long)first and:(long)second;

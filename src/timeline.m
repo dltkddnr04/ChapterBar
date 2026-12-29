@@ -124,6 +124,22 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
             withAttributes:self.attributes];
 }
 @end
+// Safari can retain disconnected ranges after a seek. Keep those ranges for
+// local scrubbing, but only display the one containing the visible playhead.
+typedef struct { double start,end; } CBTrackBuffer;
+static CBTrackBuffer CBBufferAt(NSArray *ranges,double time){
+    NSUInteger lo=0,count=ranges.count/2,hi=count;
+    // Validated ranges are sorted, non-overlapping [start,end) pairs.
+    while(lo<hi){
+        NSUInteger mid=lo+(hi-lo)/2;
+        if([ranges[2*mid+1] doubleValue]<=time)lo=mid+1;else hi=mid;
+    }
+    if(lo==count||[ranges[2*lo] doubleValue]>time)return (CBTrackBuffer){0};
+    CBTrackBuffer span={[ranges[2*lo] doubleValue],[ranges[2*lo+1] doubleValue]};
+    // A touching pair is continuous. Never bridge even a short real gap.
+    while(++lo<count&&[ranges[2*lo] doubleValue]==span.end)span.end=[ranges[2*lo+1] doubleValue];
+    return span;
+}
 @interface Timeline ()
 @property(strong) CADisplayLink *frameLink API_AVAILABLE(macos(14.0));
 @property(strong) NSBitmapImageRep *labelStrip,*suffixStrip;
@@ -172,6 +188,11 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
 @property BOOL modeFading,modeNeedsFrames;
 @property CBModeFade modeFade;
 @property double heatFadeLast,heatPhase;
+@property CBModeMotion trackReflow;
+@property CGFloat trackCorrection,paintedTrackLift;
+@property CBTrackBuffer paintedBuffer;
+@property(strong) NSArray *trackLabelChapters;
+@property(weak) NSData *trackLabelGeometry;
 @end
 @implementation Timeline
 - (void)selectRemainingTime:(BOOL)remaining {
@@ -333,9 +354,27 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
     }
     [NSGraphicsContext restoreGraphicsState];
 }
+// During a drag or a pending seek the visible playhead can cross a range
+// boundary without a new Safari response. Leave the static plane alone
+// while the same range remains selected, including updates to distant data.
+- (BOOL)bufferChanged {
+    NSArray *ranges=_state[@"buffered"];
+    if(!ranges.count)return _paintedBuffer.end>0;
+    CBTrackBuffer next=CBBufferAt(ranges,[self displayTimeAt:CACurrentMediaTime()]);
+    return next.start!=_paintedBuffer.start||next.end!=_paintedBuffer.end;
+}
+- (void)invalidateBufferIfNeeded {
+    if(_staticView&&[self bufferChanged])
+        [_staticView setNeedsDisplayInRect:NSMakeRect(0,11+_paintedTrackLift,NSWidth(self.bounds),5)];
+}
 // The input surface has no drawRect: override. An empty implementation
 // gives it a third backing image that AppKit updates on every invalidation.
-- (void)setNeedsDisplay:(BOOL)flag{[super setNeedsDisplay:flag];if(flag)self.dynamicView.needsDisplay=YES;}
+- (void)setNeedsDisplay:(BOOL)flag{
+    [super setNeedsDisplay:flag];
+    if(!flag)return;
+    if(_renderedMode==CB_MODE_TIMELINE)[self invalidateBufferIfNeeded];
+    self.dynamicView.needsDisplay=YES;
+}
 - (void)setFrameSize:(NSSize)size{
     if(!NSEqualSizes(size,self.frame.size)&&self.renderedMode!=CB_MODE_TIMELINE){
         if(self.clockTracking||self.dragging||self.carouselTracking||self.titleScroll.manual)[self cancelInput];
@@ -343,8 +382,14 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
     }
     [super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
 - (BOOL)modeTransitionActive {return _resizingTrack||_modeFading;}
+- (void)stopTrackReflow {
+    _trackCorrection=0;_trackReflow=(CBModeMotion){0};
+}
 - (void)showMode:(CBDisplayMode)mode {
     if(self.renderedMode==mode)return;
+    [self stopTrackReflow];
+    _trackLabelGeometry=nil;
+    if(mode==CB_MODE_CAROUSEL)_trackLabelChapters=nil;
     _wideHeatStrip=nil;
     if(mode==CB_MODE_TIMELINE)[self resetReadingSurface];
     BOOL shared=_renderedMode!=CB_MODE_TIMELINE&&mode!=CB_MODE_TIMELINE;
@@ -447,6 +492,11 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
         if(self.renderedMode==CB_MODE_CAROUSEL||_heatPhase>=1||self.reduceScrollMotion)[self stopHeatFade];
         [self invalidateHeatLayer];
     }
+    if(_trackReflow.valid){
+        if(self.reduceScrollMotion||!cb_motion_active(_trackReflow,now))[self stopTrackReflow];
+        else _trackCorrection=cb_motion_value(_trackReflow,now);
+        if(_renderedMode==CB_MODE_TIMELINE)self.staticView.needsDisplay=YES;
+    }
     // A layer-only fade can reuse both backing stores until the swap.
     if(!_modeFading||_resizingTrack||_modeNeedsFrames||_contentFade>0)self.needsDisplay=YES;
 }
@@ -532,6 +582,7 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
             self.modeWakeAt=now+CB_ANIMATION_FRAME_INTERVAL;
         continuous=NO;
     }
+    continuous=continuous||_trackReflow.valid;
     _modeNeedsFrames=continuous||speed>0||self.modeWakeAt>0||self.heatPrevious!=nil;
     continuous=continuous||self.modeTransitionActive||self.heatPrevious!=nil;
     if(!continuous&&speed>0){
@@ -563,6 +614,7 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
 }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
+    [self stopTrackReflow];
     [self resetReadingSurface];
     if(@available(macOS 14.0,*)){
         if(self.window&&!self.readingSurface&&![NSProcessInfo.processInfo.arguments containsObject:@"--legacy-clock"]){
@@ -588,12 +640,16 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
     [super viewDidChangeBackingProperties];
     // Bitmap cells and optical insets are rounded on the destination grid.
     self.modeClockTotal=nil;
-    self.needsDisplay=YES;
+    self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (BOOL)pendingSeek{return cb_seek_pending(self.seekState);}
 - (void)finishSeek:(CBSeekState)result {BOOL wasPending=self.pendingSeek;self.seekState=result;self.pendingVideoID=nil;if(wasPending)self.needsDisplay=YES;}
 - (void)clearPending {[self finishSeek:CB_SEEK_CANCELLED];}
 - (void)clearState {
+    [self stopTrackReflow];
+    _paintedBuffer=(CBTrackBuffer){0};
+    _trackHasLabels=NO;
+    _trackLabelGeometry=nil;_trackLabelChapters=nil;
     [self resetReadingSurface];
     self.clockFading=NO;
     [self finishModeTransition];
@@ -639,6 +695,59 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
     for(NSString *key in fields)if(!CBFieldEqual(previous,sample,key))return NO;
     NSDictionary *before=previous[@"diagnostics"],*after=sample[@"diagnostics"];
     return CBFieldEqual(before,after,@"activeIndex")&&CBFieldEqual(before,after,@"activeTitle");
+}
+// Translate the entire local drawing coordinate system. Cached masks, bands
+// and label strips stay reusable, and all horizontal gesture geometry stays put.
+- (double)targetTrackLift {
+    double wide=_renderedMode==CB_MODE_WIDE?self.modeLabelAlpha:0;
+    return cb_track_lift(_trackHasLabels,_heatImage!=nil,wide);
+}
+- (CBTrackLayout)trackLayout {
+    double lift=[self targetTrackLift]+_trackCorrection,height=NSHeight(self.bounds);
+    if(lift==0&&height==CB_TRACK_HEIGHT)return (CBTrackLayout){0,CB_HEAT_HEIGHT};
+    CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
+    CGFloat scale=ctx?fabs(CGContextConvertSizeToDeviceSpace(ctx,CGSizeMake(0,1)).height):0;
+    return cb_track_layout(lift,height,scale);
+}
+- (void)reflowTrackFrom:(double)oldLift {
+    // A raster can decode before the first draw. There is no previous
+    // position to animate from until the title row has been measured.
+    if(!_trackLabelChapters||_renderedMode==CB_MODE_CAROUSEL)return;
+    double delta=oldLift-[self targetTrackLift];
+    [self stopTrackReflow];
+    if(fabs(delta)>.01&&self.window&&!self.reduceScrollMotion&&!self.modeTransitionActive){
+        _trackCorrection=delta;
+        _trackReflow=cb_motion_between(delta,0,CACurrentMediaTime(),CB_FADE_IN_SECONDS,0);
+        [self updateFrameDriver:YES];
+    }
+    if(_renderedMode==CB_MODE_TIMELINE)self.staticView.needsDisplay=YES;
+    self.needsDisplay=YES;
+}
+// A boundary need not have a title, and a dense track may not fit even one
+// grapheme. Check once per settled geometry. Keep the row stable while the
+// clock or title animates, including the frame when labels have zero alpha.
+- (void)measureTrackLabels:(NSArray *)chapters geometry:(NSData *)geometry moving:(BOOL)moving {
+    if(_trackLabelGeometry==geometry||(moving&&_trackLabelChapters==chapters))return;
+    const TBSegment *segments=geometry.bytes;
+    NSCharacterSet *ink=NSCharacterSet.whitespaceAndNewlineCharacterSet.invertedSet;
+    BOOL visible=NO;
+    // A single Timeline title always lives in the header. With several
+    // chapters reserve the row across seeks, even when the only known
+    // title happens to be active and is temporarily drawn above.
+    NSUInteger count=(_renderedMode==CB_MODE_TIMELINE&&chapters.count==1)?0:chapters.count;
+    for(NSUInteger i=0;i<count;i++){
+        NSString *title=chapters[i][@"title"];
+        if(!title.length||segments[i].width<=0||[title rangeOfCharacterFromSet:ink].location==NSNotFound)continue;
+        NSString *first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
+        if([self bottomPrefixWidths:first].width<=segments[i].width){visible=YES;break;}
+    }
+    if(visible!=_trackHasLabels){
+        double oldLift=[self targetTrackLift]+_trackCorrection;
+        _trackHasLabels=visible;
+        if(!visible){_returningLabels=nil;_otherLabelScale=1;}
+        [self reflowTrackFrom:oldLift];
+    }
+    _trackLabelGeometry=geometry;_trackLabelChapters=chapters;
 }
 - (void)invalidateHeatLayer {
     if(!self.heatImage||_wideHeatSource!=self.heatImage)_wideHeatStrip=nil;
@@ -745,9 +854,11 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
                         [view.state[@"heatToken"] isEqual:token]){
                         if(raster){
                             NSImage *prior=view.heatImage;
+                            double oldLift=[view targetTrackLift]+view.trackCorrection;
                             view.heatImage=[[NSImage alloc] initWithCGImage:raster size:NSMakeSize(CGImageGetWidth(raster),CGImageGetHeight(raster))];
                             view.heatImageKey=token;
                             if(prior)[view startHeatFade:prior];
+                            else [view reflowTrackFrom:oldLift];
                             [view invalidateHeatLayer];
                         }else view.heatDecodeRetryAt=CACurrentMediaTime()+2;
                     }
@@ -765,11 +876,14 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
     }
     BOOL redraw=![self canReusePlaybackFrame:obj];
     self.state=obj;self.received=now;
+    if(same&&oldHeat&&!self.heatImage){
+        double wide=_renderedMode==CB_MODE_WIDE?self.modeLabelAlpha:0;
+        [self reflowTrackFrom:cb_track_lift(_trackHasLabels,true,wide)+_trackCorrection];
+    }
     if(self.renderedMode==CB_MODE_TIMELINE){
         if(previous!=obj[@"chapters"]||durationChanged)self.staticView.needsDisplay=YES;
-        else if(!CBFieldEqual(oldState,obj,@"buffered"))
-            [self.staticView setNeedsDisplayInRect:NSMakeRect(0,11,NSWidth(self.bounds),5)];
-    }else if(self.renderedMode==CB_MODE_WIDE&&!redraw)redraw=!CBFieldEqual(oldState,obj,@"buffered");
+        else if(!redraw)[self invalidateBufferIfNeeded];
+    }else if(self.renderedMode==CB_MODE_WIDE&&!redraw)redraw=[self bufferChanged];
     if(oldHeat!=self.heatImage)[self invalidateHeatLayer];
     if(redraw)self.needsDisplay=YES;
 }
@@ -804,7 +918,7 @@ static NSBezierPath *CBHeatMask(NSData *geometry){
     NSBezierPath *mask=[NSBezierPath bezierPath];
     for(NSUInteger i=0;i<geometry.length/sizeof(TBSegment);i++){
         TBSegment seg=segments[i];
-        if(seg.width>0)[mask appendBezierPathWithRect:NSMakeRect(seg.left,18,seg.width,11)];
+        if(seg.width>0)[mask appendBezierPathWithRect:NSMakeRect(seg.left,18,seg.width,CB_HEAT_HEIGHT+CB_HEAT_EXPANSION)];
     }
     return mask;
 }
@@ -816,6 +930,7 @@ static NSBezierPath *CBHeatMask(NSData *geometry){
         self.geometrySegments=CBTrackSegments(cs,tb_axis_left(),tb_axis_span(w),d,self.geometryTrack);
         self.geometryChapters=cs;self.geometryWidth=w;self.geometryDuration=d;self.geometryMask=nil;
     }
+    [self measureTrackLabels:cs geometry:self.geometrySegments moving:NO];
     return cs;
 }
 - (void)stopHeatFade {self.heatPrevious=nil;}
@@ -835,13 +950,14 @@ static NSBezierPath *CBHeatMask(NSData *geometry){
     if(alpha>0)[image drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:alpha respectFlipped:YES hints:nil];
 }
 // A large resize changes the sampling ratio every frame. Hand the compositor
-// only the final 11 pt strip, sampled once from the original at backing scale.
+// only the final strip, sampled once from the original at backing scale.
 // A sign-cell resize is small enough for Core Graphics to reuse its sampler.
 - (void)drawWideHeatInRect:(NSRect)rect resizingClock:(BOOL)resizingClock {
     if(!self.wideGeometryMask)self.wideGeometryMask=CBHeatMask(self.wideGeometrySegments);
     CGFloat scale=CGContextConvertSizeToDeviceSpace(NSGraphicsContext.currentContext.CGContext,CGSizeMake(1,0)).width;
-    if(!resizingClock&&!self.heatPrevious&&scale>=1&&scale<=4&&floor(scale)==scale){
-        if(!_wideHeatStrip||_wideHeatSource!=self.heatImage||_wideHeatMask!=self.wideGeometryMask||_wideHeatScale!=scale){
+    if(!resizingClock&&!self.heatPrevious&&!_trackReflow.valid&&scale>=1&&scale<=4&&floor(scale)==scale){
+        if(!_wideHeatStrip||_wideHeatSource!=self.heatImage||_wideHeatMask!=self.wideGeometryMask||
+           _wideHeatScale!=scale||_wideHeatStrip.size.height!=NSHeight(rect)){
             _wideHeatStrip=CBRenderStrip(NSMakeSize(NSWidth(self.bounds),NSHeight(rect)),scale,^{
                 CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext,0,-NSMinY(rect));
                 [self.wideGeometryMask addClip];
@@ -851,8 +967,9 @@ static NSBezierPath *CBHeatMask(NSData *geometry){
         }
         if(_wideHeatStrip){
             NSRect dest=NSMakeRect(0,NSMinY(rect),_wideHeatStrip.size.width,_wideHeatStrip.size.height);
-            if([_wideHeatStrip drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
-                              fraction:1 respectFlipped:YES hints:nil])return;
+            // The complete bitmap already matches the backing grid. Draw it
+            // directly like the label strip, without another source crop.
+            if([_wideHeatStrip drawInRect:dest])return;
         }
     }
     [NSGraphicsContext saveGraphicsState];[self.wideGeometryMask addClip];
@@ -950,24 +1067,23 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     CBPaintBand(segments,count,lo,11,scale,playhead,separate);
     [NSGraphicsContext restoreGraphicsState];
 }
-- (void)drawTrackInRect:(NSRect)band geometry:(NSData *)geometry bars:(NSBezierPath *)bars transient:(BOOL)transient {
-    NSArray *ranges=self.state[@"buffered"];
+- (void)drawTrackInRect:(NSRect)band geometry:(NSData *)geometry bars:(NSBezierPath *)bars time:(double)time transient:(BOOL)transient {
+    _paintedBuffer=CBBufferAt(self.state[@"buffered"],time);
     // Wide paints on a transparent plane. Isolate only the 5 pt track on
     // Timeline's opaque plane so source-atop preserves every gap and corner.
-    NSUInteger count=ranges.count;
-    CGContextRef layer=count&&self.renderedMode==CB_MODE_TIMELINE?NSGraphicsContext.currentContext.CGContext:NULL;
+    CGContextRef layer=_paintedBuffer.end>0&&self.renderedMode==CB_MODE_TIMELINE?NSGraphicsContext.currentContext.CGContext:NULL;
     if(layer)CGContextBeginTransparencyLayerWithRect(layer,band,NULL);
     if(bars){[[NSColor colorWithWhite:.28 alpha:1] setFill];[bars fill];}
     else [self drawProgress:geometry at:INFINITY transient:transient];
     // Leave the cached track and played strips independent of buffer changes.
-    if(count){
+    if(_paintedBuffer.end>0){
         double scale=NSWidth(band)/[self.state[@"duration"] doubleValue];
         [[NSColor colorWithWhite:.58 alpha:1] setFill];
-        for(NSUInteger i=0;i+1<count;i+=2){
-            double a=[ranges[i] doubleValue],b=[ranges[i+1] doubleValue];
-            NSRect r=NSMakeRect(NSMinX(band)+scale*a,NSMinY(band),scale*(b-a),NSHeight(band));
-            NSRectFillUsingOperation(r,NSCompositingOperationSourceAtop);
-        }
+        // The played fill covers the part before the head, so this band
+        // remains reusable while playback advances within the range.
+        double a=_paintedBuffer.start,b=_paintedBuffer.end;
+        NSRect r=NSMakeRect(NSMinX(band)+scale*a,NSMinY(band),scale*(b-a),NSHeight(band));
+        NSRectFillUsingOperation(r,NSCompositingOperationSourceAtop);
     }
     if(layer)CGContextEndTransparencyLayer(layer);
 }
@@ -977,7 +1093,11 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue],x=tb_axis_left(),span=tb_axis_span(w),y=11;
     if(w<8||d<=0)return;
     [self prepareGeometry];
-    NSRect heatRect=NSMakeRect(x,y+7,span,11);
+    CBTrackLayout rows=self.trackLayout;
+    _paintedTrackLift=rows.lift;
+    CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
+    if(_paintedTrackLift){CGContextSaveGState(ctx);CGContextTranslateCTM(ctx,0,_paintedTrackLift);}
+    NSRect heatRect=NSMakeRect(x,y+7,span,rows.heatHeight);
     if(self.heatImage&&NSIntersectsRect(heatRect,CGContextGetClipBoundingBox(NSGraphicsContext.currentContext.CGContext))){
         [NSGraphicsContext saveGraphicsState];
         if(!self.geometryMask)self.geometryMask=CBHeatMask(self.geometrySegments);
@@ -985,7 +1105,9 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         [self drawHeatInRect:heatRect];
         [NSGraphicsContext restoreGraphicsState];
     }
-    [self drawTrackInRect:NSMakeRect(x,y,span,5) geometry:self.geometrySegments bars:self.geometryTrack transient:self.resizingTrack];
+    [self drawTrackInRect:NSMakeRect(x,y,span,5) geometry:self.geometrySegments bars:self.geometryTrack
+                     time:[self displayTimeAt:CACurrentMediaTime()] transient:self.resizingTrack];
+    if(_paintedTrackLift)CGContextRestoreGState(ctx);
 }
 - (CGFloat)cachedTitleWidth:(NSString *)title attributes:(NSDictionary *)attributes {
     if(!title.length)return 0;
@@ -1255,6 +1377,9 @@ static NSDictionary *CBBottomText(void){
         id title=self.state[@"diagnostics"][@"activeTitle"];
         if([title isKindOfClass:NSString.class])activeChapter=title;
     }
+    CGFloat lift=header?0:self.trackLayout.lift;
+    CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
+    if(lift){CGContextSaveGState(ctx);CGContextTranslateCTM(ctx,0,lift);}
     if(!header&&!self.geometryTrack)[self drawProgress:self.geometrySegments at:activeCenter transient:self.resizingTrack];
     else if(!header){
         [[NSColor colorWithWhite:.88 alpha:1] setFill];
@@ -1279,9 +1404,10 @@ static NSDictionary *CBBottomText(void){
         self.otherChapterTitle=activeChapter;
     }
     if(!header){
-        [self drawChapterRow:cs before:before now:frameNow];
+        if(_trackHasLabels)[self drawChapterRow:cs before:before now:frameNow];
         [NSColor.whiteColor setFill];
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(tb_playhead_left(activeCenter,w),y-1,7,7)] fill];
+        if(lift)CGContextRestoreGState(ctx);
     }
     NSString *visibleTitle=self.shownChapterTitle?:@"";
     CGFloat titleWidth=[self cachedTitleWidth:visibleTitle attributes:white];

@@ -2,6 +2,18 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    // Original 30 pt composition, free space reclaimed at the bottom,
+    // centered thumb and a centered two-row Wide track, respectively.
+    assert(cb_track_lift(true,true,1)==0&&cb_track_layout(0,30,2).heatHeight==11);
+    double expanded=cb_track_lift(false,true,1);
+    assert(10+expanded==1&&cb_track_layout(expanded,30,2).heatHeight==20);
+    for(int scale=1;scale<=3;scale++)for(int h=30;h<=36;h++){
+        CBTrackLayout bare=cb_track_layout(1.5,h,scale),heat=cb_track_layout(expanded,h,scale);
+        assert(fabs(13.5+bare.lift-h*.5)<=.500001/scale);
+        assert(heat.heatHeight==20&&fabs((18+heat.lift+heat.heatHeight)-(h*.5+14))<=.500001/scale);
+    }
+    assert(13.5+cb_track_lift(false,false,1)==15);
+    assert((1+17)*.5+cb_track_lift(true,false,1)==15);
     for(int hz=30;hz<=120;hz*=2){
         CBModeMotion edge={0};
         double x=cb_clock_width_step(&edge,0,94,0,false,false);
@@ -22,6 +34,10 @@ int main(void){
     for(int i=0;i<=1000;i++){
         double p=i/1000.;
         assert(cb_mode_label_alpha(p)*cb_mode_label_alpha(1-p)==0);
+        double visible=cb_mode_label_alpha(p);
+        assert(cb_track_lift(true,true,visible)==0&&cb_track_lift(false,true,visible)==expanded);
+        assert(cb_track_lift(false,false,visible)==1.5);
+        if(cb_mode_label_alpha(1-p)>0)assert(cb_track_lift(true,false,visible)==0);
         if(p<=.47)assert(cb_mode_label_alpha(1-p)>0);
         if(p>=.53)assert(cb_mode_label_alpha(p)>0);
     }

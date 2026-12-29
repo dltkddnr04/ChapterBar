@@ -18,7 +18,9 @@ Try all three modes in the browser, even without a Touch Bar. Drag either the pr
 
 Choose **ChapterBar → Display Mode** in the menu bar. ChapterBar remembers your selection across launches.
 
-In Timeline and Wide, white marks what you’ve played, medium gray shows what Safari has buffered, and dark gray shows what hasn’t loaded yet.
+In Timeline and Wide, white marks what you’ve played. Medium gray shows how far Safari has buffered continuously ahead of the playhead. The rest stays dark gray, even if Safari still holds data from an earlier seek.
+
+The track adapts to each video. When there are no chapter names to show below it, the heatmap grows taller. If the heatmap is also missing, the track sits in the vertical center. Gaps between chapters remain visible whenever their start times are known.
 
 ### Timeline · Default
 

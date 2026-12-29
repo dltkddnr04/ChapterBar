@@ -623,6 +623,9 @@ typedef struct {NSSize widths;CGFloat minimum;} CBWideLabelRange;
         self.wideGeometryMask=nil;
         self.wideGeometryRect=track;self.wideGeometryDuration=d;self.wideGeometryChapters=cs;
     }else if(cacheBars&&self.wideGeometryBars)self.wideGeometryBars=nil;
+    [self measureTrackLabels:cs geometry:self.wideGeometrySegments moving:moving||self.resizingTrack];
+    CBTrackLayout rows=self.trackLayout;
+    if(rows.lift)CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext,0,rows.lift);
     const TBSegment *segments=self.wideGeometrySegments.bytes;
     NSBezierPath *bars=self.wideGeometryBars,*fill=bars?[NSBezierPath bezierPath]:nil;
     double full=NSWidth(self.bounds),clockWidth=self.modeClockWidth;
@@ -630,9 +633,10 @@ typedef struct {NSSize widths;CGFloat minimum;} CBWideLabelRange;
     double firstTitle=changingClock&&!cb_motion_active(self.wideMotion,now)?l.titleWidth:self.wideMotion.from;
     double first=morph?full:cb_wide_layout(full,changingClock?clock.from:clockWidth,firstTitle).trackWidth;
     double last=cb_wide_layout(full,changingClock?clock.to:clockWidth,self.wideMotion.to).trackWidth;
-    const CBWideLabelRange *ranges=moving?[self labelRangesFor:cs duration:d spans:NSMakeSize(tb_axis_span(first),tb_axis_span(last))].bytes:NULL;
+    BOOL labels=self.trackHasLabels;
+    const CBWideLabelRange *ranges=labels&&moving?[self labelRangesFor:cs duration:d spans:NSMakeSize(tb_axis_span(first),tb_axis_span(last))].bytes:NULL;
     NSUInteger active=self.resizingTrack?CBChapterIndex(cs,time):NSNotFound;
-    BOOL cachedLabels=!moving&&!self.resizingTrack&&[self drawLabelStrip:cs geometry:self.wideGeometrySegments excluding:-1 and:-1];
+    BOOL cachedLabels=!labels||(!moving&&!self.resizingTrack&&[self drawLabelStrip:cs geometry:self.wideGeometrySegments excluding:-1 and:-1]);
     for(NSUInteger i=0;i<cs.count;i++){
         TBSegment seg=segments[i];
         if(cachedLabels&&(!fill||seg.left>playhead))break;
@@ -650,9 +654,9 @@ typedef struct {NSSize widths;CGFloat minimum;} CBWideLabelRange;
             [self drawBottomLabel:CBCardTitle(cs,i,NO) inRect:CBModeRect(seg.left,0,seg.width,10) alpha:alpha moving:moving widths:widths];
         }
     }
-    if(self.heatImage)[self drawWideHeatInRect:CBModeRect(x,y+7,span,11) resizingClock:changingClock&&!self.resizingTrack];
+    if(self.heatImage)[self drawWideHeatInRect:CBModeRect(x,y+7,span,rows.heatHeight) resizingClock:changingClock&&!self.resizingTrack];
     BOOL transient=moving||self.resizingTrack;
-    [self drawTrackInRect:CBModeRect(x,y,span,5) geometry:self.wideGeometrySegments bars:bars transient:transient];
+    [self drawTrackInRect:CBModeRect(x,y,span,5) geometry:self.wideGeometrySegments bars:bars time:time transient:transient];
     if(fill){
         [[NSColor colorWithWhite:.88 alpha:1] setFill];[fill fill];
     }else{

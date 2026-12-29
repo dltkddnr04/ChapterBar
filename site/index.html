@@ -620,7 +620,7 @@ function drawClock(x,big,a){
 function drawTrack(f,phase,t,dt){
  const offset=(wide+Math.min(titleGap,wide))*f,x=offset+axisInset,span=area-(area-viewport)*f-x;
  const px=x+span*time/duration;
- const a=x+span*bufferedRange[0]/duration,b=x+span*bufferedRange[1]/duration;
+ const buffered=time>=bufferedRange[0]&&time<bufferedRange[1],b=x+span*bufferedRange[1]/duration;
  const bottom=modeAlpha(phase);
  track={x,span};
  font(8);
@@ -631,8 +631,8 @@ function drawTrack(f,phase,t,dt){
   for(let j=l;j<r;j+=.7)ctx.lineTo(j,12-11*heat((j-x)/span));
   ctx.lineTo(r,12-11*heat((r-x)/span));ctx.lineTo(r,12);ctx.fill();
   shape(l,14,r-l,5,2);ctx.fillStyle='#474747';ctx.fill();
-  if(r>a&&l<b){
-   ctx.save();ctx.clip();ctx.fillStyle='#949494';ctx.fillRect(a,14,b-a,5);ctx.restore();
+  if(buffered&&r>px&&l<b){
+   ctx.save();ctx.clip();ctx.fillStyle='#949494';ctx.fillRect(px,14,b-px,5);ctx.restore();
   }
   box(l,14,Math.min(r,px)-l,5,2,'#e0e0e0');
   const opacity=i===shown?1-(1-bottom)*titleAlpha:i===active()?1-(1-bottom)*(1-titleAlpha):1;

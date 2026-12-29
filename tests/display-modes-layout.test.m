@@ -40,9 +40,10 @@ static void test_chapter_lookup(void){
 @end
 @interface PlaybackProbe : ScrollProbe
 @property NSUInteger repaints;
+@property BOOL useDisplayClock;
 @end
 @implementation PlaybackProbe
-- (double)displayTimeAt:(double)now { return [self.state[@"time"] doubleValue]; }
+- (double)displayTimeAt:(double)now { return self.useDisplayClock?[super displayTimeAt:now]:[self.state[@"time"] doubleValue]; }
 - (void)setNeedsDisplay:(BOOL)flag {
     if(flag)self.repaints++;
     [super setNeedsDisplay:flag];
@@ -219,17 +220,18 @@ static void test_label_strip(void){
             v.displayMode=mode;[v acceptState:state(chapters,22)];
         }
         for(int scale=1;scale<=3;scale++){
-            NSData *reference=bottomRow(direct,scale);
-            assert([bottomRow(cached,scale) isEqual:reference]);
+            // The complete Wide row can move above the bottom 10 pt.
+            NSData *reference=modePixels(direct,scale,NO);
+            assert([modePixels(cached,scale,NO) isEqual:reference]);
             NSBitmapImageRep *strip=[cached valueForKey:@"labelStrip"];
             assert(strip.pixelsWide==555*scale && strip.pixelsHigh==10*scale);
-            assert([bottomRow(cached,scale) isEqual:reference]);
+            assert([modePixels(cached,scale,NO) isEqual:reference]);
             assert([cached valueForKey:@"labelStrip"]==strip);
         }
         NSBitmapImageRep *before=[cached valueForKey:@"labelStrip"];
         NSMutableArray *changed=[chapters mutableCopy];changed[2]=ch(90,@"New label");
         for(Timeline *v in @[cached,direct])[v acceptState:state(changed,22)];
-        assert([bottomRow(cached,3) isEqual:bottomRow(direct,3)]);
+        assert([modePixels(cached,3,NO) isEqual:modePixels(direct,3,NO)]);
         assert([cached valueForKey:@"labelStrip"]!=before);
         [cached clearState];assert(![cached valueForKey:@"labelStrip"]);
     }
@@ -370,10 +372,16 @@ static void test_progress_strip(void){
     CGContextEndTransparencyLayer(ctx);
 }
 @end
+// The buffered fixtures below have no heat. Empty chapter lists leave
+// only the centered thumb. Every non-empty fixture has visible labels.
+static double bufferedBandY(Timeline *v,int scale){
+    if(![v.state[@"chapters"] count])return round(12.5*scale)/scale;
+    return v.renderedMode==CB_MODE_WIDE?11+round(6*v.modeLabelAlpha*scale)/scale:11;
+}
 static int bandPixel(Timeline *v,NSData *pixels,int scale,double time){
     NSRect track=v.renderedMode==CB_MODE_TIMELINE?v.bounds:v.modeTrackRect;
     double x=NSMinX(track)+tb_axis_left()+tb_axis_span(NSWidth(track))*time/300;
-    NSUInteger height=NSHeight(v.bounds)*scale,stride=pixels.length/(4*height),row=height-1-floor(13.5*scale);
+    NSUInteger height=NSHeight(v.bounds)*scale,stride=pixels.length/(4*height),row=height-1-floor((bufferedBandY(v,scale)+2.5)*scale);
     NSUInteger index=4*(row*stride+(NSUInteger)floor(x*scale));
     assert(index+3<pixels.length);
     const unsigned char *p=(const unsigned char *)pixels.bytes+index;
@@ -396,7 +404,7 @@ static void test_buffered_track(void){
         sample[@"buffered"]=@[@0,@110,@140,@217];
         [v acceptState:sample.copy];
         assert((v.repaints!=0)==(mode==CB_MODE_WIDE));
-        assert(NSEqualRects(back.dirty,mode==CB_MODE_TIMELINE?NSMakeRect(0,11,604,5):NSZeroRect));
+        assert(NSEqualRects(back.dirty,mode==CB_MODE_TIMELINE?NSMakeRect(0,bufferedBandY(v,scale),604,5):NSZeroRect));
         NSData *paint=modePixels(v,scale,NO);
         assert([v valueForKey:@"trackStrip"]==strip);
         if(mode==CB_MODE_CAROUSEL){
@@ -407,10 +415,11 @@ static void test_buffered_track(void){
         int dark=bandPixel(v,paint,scale,123.75);
         assert(white==bandPixel(v,plain,scale,33.75)&&dark==bandPixel(v,plain,scale,93.75));
         assert(white>gray+45&&gray>dark+45&&abs(2*gray-white-dark)<12);
-        assert(bandPixel(v,paint,scale,168.75)==gray&&bandPixel(v,paint,scale,243.75)==dark);
+        assert(bandPixel(v,paint,scale,168.75)==dark&&bandPixel(v,paint,scale,243.75)==dark);
         if(count.intValue)assert(bandPixel(v,paint,scale,150)==0);
         v.repaints=0;back.dirty=NSZeroRect;
-        sample[@"buffered"]=[sample[@"buffered"] mutableCopy];
+        // Changes to disconnected data must not trigger either render plane.
+        sample[@"buffered"]=@[@0,@110,@140,@226];
         [v acceptState:sample.copy];
         assert(!v.repaints&&NSIsEmptyRect(back.dirty));
         if(mode==CB_MODE_WIDE){
@@ -422,15 +431,65 @@ static void test_buffered_track(void){
             if(count.intValue)assert(bandPixel(v,mid,scale,150)==0);
             v.resizingTrack=NO;v.wideFraction=1;v.resizeProgress=1;
         }
+        sample[@"time"]=@110;
+        [v acceptState:sample.copy];
+        assert(bandPixel(v,modePixels(v,scale,NO),scale,168.75)==dark);
+        sample[@"time"]=@140;
+        [v acceptState:sample.copy];
+        assert(bandPixel(v,modePixels(v,scale,NO),scale,168.75)==gray);
         sample[@"time"]=@195;
         [v acceptState:sample.copy];
         assert(bandPixel(v,modePixels(v,scale,NO),scale,168.75)==white);
         sample[@"time"]=@60;
+        sample[@"buffered"]=@[@0,@110,@110,@217];
+        [v acceptState:sample.copy];
+        assert(bandPixel(v,modePixels(v,scale,NO),scale,168.75)==gray);
+        sample[@"buffered"]=@[@0,@110,@110.001,@217];
+        [v acceptState:sample.copy];
+        assert(bandPixel(v,modePixels(v,scale,NO),scale,168.75)==dark);
         sample[@"buffered"]=@[];
         [v acceptState:sample.copy];
         assert(bandPixel(v,modePixels(v,scale,NO),scale,93.75)==dark);
     }
-    puts("PASS: buffered islands, gaps, cache reuse and paused updates on both tracks, unchanged carousel");
+    puts("PASS: only continuous forward buffer, exact boundaries, real gaps, inactive updates and unchanged carousel");
+}
+static void test_buffered_scrub(void){
+    for(int mode=CB_MODE_TIMELINE;mode<=CB_MODE_WIDE;mode++)@autoreleasepool{
+        TrackFrame *v=[[TrackFrame alloc] initWithFrame:NSMakeRect(0,0,604,30)];
+        v.useDisplayClock=YES;v.reduced=YES;v.displayMode=mode;
+        NSMutableDictionary *s=[state(@[],60) mutableCopy];
+        s[@"buffered"]=@[@0,@110,@140,@217];
+        [v acceptState:s.copy];
+        NSData *original=modePixels(v,2,NO);
+        int gray=bandPixel(v,original,2,95),dark=bandPixel(v,original,2,175);
+        assert(gray>dark+45);
+        TrackDamage *back=[[TrackDamage alloc] initWithFrame:v.bounds];v.staticView=back;
+        NSRect track=mode==CB_MODE_TIMELINE?v.bounds:v.modeTrackRect;
+        double (^x)(double)=^double(double t){return NSMinX(track)+tb_axis_left()+tb_axis_span(NSWidth(track))*t/300;};
+        // Move the Touch Bar playhead without another media sample.
+        [v beginX:x(60) at:1];assert(v.dragging);
+        back.dirty=NSZeroRect;
+        [v updateDragX:x(72)];assert(NSIsEmptyRect(back.dirty));
+        [v updateDragX:x(125)];
+        if(!mode)assert(NSEqualRects(back.dirty,NSMakeRect(0,12.5,604,5)));
+        assert(bandPixel(v,modePixels(v,2,NO),2,175)==dark);
+        back.dirty=NSZeroRect;
+        [v updateDragX:x(153)];
+        if(!mode)assert(!NSIsEmptyRect(back.dirty));
+        assert(bandPixel(v,modePixels(v,2,NO),2,175)==gray);
+        [v updateDragX:x(65)];
+        NSData *backwards=modePixels(v,2,NO);
+        assert(bandPixel(v,backwards,2,95)==gray&&bandPixel(v,backwards,2,175)==dark);
+        [v cancelInput];
+        s[@"scrubbing"]=@YES;s[@"scrubTime"]=@150;
+        [v acceptState:s.copy];
+        assert(bandPixel(v,modePixels(v,2,NO),2,175)==gray);
+        s[@"scrubbing"]=@NO;s[@"scrubSettling"]=@YES;s[@"scrubTime"]=@125;
+        [v acceptState:s.copy];
+        assert(bandPixel(v,modePixels(v,2,NO),2,175)==dark);
+        [v clearState];
+    }
+    puts("PASS: continuous buffer follows Touch Bar and Safari previews without stale remote segments");
 }
 static void test_wide_band_threshold(void){
     for(NSNumber *count in @[@11,@12,@14,@23,@24,@537]){
@@ -476,7 +535,113 @@ static id frameDriver(Timeline *view){
 @interface Timeline (TransitionTests)
 - (void)animateFrameAt:(double)now;
 - (void)startHeatFade:(NSImage *)prior;
+- (CBModeMotion)trackReflow;
 @end
+static NSString *encodedHeat(void){
+    NSBitmapImageRep *png=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:8 bitsPerPixel:32];
+    memset(png.bitmapData,255,16);
+    return [[png representationUsingType:NSBitmapImageFileTypePNG properties:@{}] base64EncodedStringWithOptions:0];
+}
+static void waitForHeat(Timeline *v){
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
+    while(!v.heatImage&&deadline.timeIntervalSinceNow>0)
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+    assert(v.heatImage);
+}
+static void test_track_rows(void){
+    NSImage *red=[NSImage imageWithSize:NSMakeSize(200,30) flipped:NO drawingHandler:^BOOL(NSRect rect){
+        [NSColor.redColor setFill];NSRectFill(rect);return YES;
+    }];
+    NSArray *cases=@[@[],@[ch(0,@""),ch(150,@" \t")],@[ch(0,@"처음"),ch(150,@"끝")],@[ch(0,@"한 장")],
+                     // The only known label cannot fit even one character.
+                     @[ch(0,@"가"),ch(.1,@""),ch(150,@"")]];
+    for(int mode=CB_MODE_TIMELINE;mode<=CB_MODE_WIDE;mode++)
+    for(int scale=1;scale<=3;scale++)for(int heat=0;heat<=1;heat++)
+    for(NSUInteger k=0;k<cases.count;k++)@autoreleasepool{
+        TrackFrame *v=[[TrackFrame alloc] initWithFrame:NSMakeRect(0,0,604,30)];
+        v.reduced=YES;v.displayMode=mode;
+        NSMutableDictionary *s=[state(cases[k],60) mutableCopy];
+        s[@"buffered"]=@[@40,@240];
+        if(heat)s[@"heatToken"]=@"mask";
+        [v acceptState:s.copy];
+        if(heat){v.heatImage=red;v.heatImageKey=@"mask";}
+        NSData *pixels=modePixels(v,scale,NO);
+        BOOL labels=k==2||(k==3&&mode==CB_MODE_WIDE);
+        assert(v.trackHasLabels==labels);
+        int bar=labels?(mode==CB_MODE_WIDE&&!heat?17:11)*scale:heat?2*scale:(int)round(12.5*scale);
+        int heatBase=(labels?18:9)*scale;
+        NSRect track=mode==CB_MODE_TIMELINE?v.bounds:v.modeTrackRect;
+        double left=NSMinX(track)+tb_axis_left(),span=tb_axis_span(NSWidth(track));
+        int x=floor((left+span*.63)*scale),boundary=floor((left+span*.5)*scale);
+        int stride=(int)(pixels.length/(30*scale));
+        // Read actual pixels away from text, the thumb and end caps.
+        // A name can be unknown even when there is an exact chapter break.
+        for(int y=0;y<30*scale;y++){
+            const unsigned char *row=(const unsigned char *)pixels.bytes+(30*scale-1-y)*stride;
+            const unsigned char *p=row+x*4,*gap=row+boundary*4;
+            BOOL buffered=y>=bar&&y<bar+5*scale,hot=heat&&y>=heatBase&&y<29*scale;
+            assert((p[0]>=146&&p[0]<=150&&p[0]==p[1]&&p[1]==p[2])==buffered);
+            assert((p[0]>240&&p[1]<10&&p[2]<10)==hot);
+            if(buffered||hot)assert((gap[0]<10)==([cases[k] count]>1));
+        }
+        if(mode==CB_MODE_WIDE&&heat){
+            NSBitmapImageRep *strip=[v valueForKey:@"wideHeatStrip"];
+            assert(strip.pixelsHigh==(labels?11:20)*scale);
+            (void)modePixels(v,scale,NO);
+            assert([v valueForKey:@"wideHeatStrip"]==strip);
+        }else if(mode==CB_MODE_TIMELINE){
+            TrackDamage *back=[[TrackDamage alloc] initWithFrame:v.bounds];v.staticView=back;
+            s[@"buffered"]=@[@80,@145];[v acceptState:s.copy];
+            assert(NSEqualRects(back.dirty,NSMakeRect(0,(double)bar/scale,604,5)));
+        }
+    }
+    puts("PASS: track, buffered band, heat and chapter gaps align in all row combinations at 1x, 2x and 3x");
+}
+static void test_track_reflow(void){
+    for(int mode=CB_MODE_TIMELINE;mode<=CB_MODE_WIDE;mode++)@autoreleasepool{
+        TrackFrame *v=[[TrackFrame alloc] initWithFrame:NSMakeRect(0,0,604,30)];
+        NSWindow *window=[[NSWindow alloc] initWithContentRect:v.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        v.displayMode=mode;window.contentView=v;
+        NSMutableDictionary *s=[state(@[ch(0,@"A"),ch(150,@"B")],60) mutableCopy];
+        s[@"heatToken"]=@"heat";s[@"heatImage"]=encodedHeat();
+        [v acceptState:s.copy];waitForHeat(v);
+        // A cached raster may arrive before the first layout.
+        (void)modePixels(v,2,NO);
+        assert(!v.trackReflow.valid&&v.trackLayout.lift==0);
+        [v clearState];s[@"chapters"]=@[];
+        NSDictionary *bare=state(@[],60);
+        [v acceptState:bare];(void)modePixels(v,2,NO);
+        assert(v.trackLayout.lift==1.5&&!frameDriver(v));
+        [v acceptState:s.copy];waitForHeat(v);
+        CBModeMotion entry=v.trackReflow;
+        assert(entry.valid&&frameDriver(v));
+        [v animateFrameAt:entry.start+entry.duration*.5];(void)modePixels(v,2,NO);
+        double middle=v.trackLayout.lift;
+        assert(middle<1.5&&middle> -9);
+        [v acceptState:bare];
+        CBModeMotion reverse=v.trackReflow;
+        assert(reverse.valid&&fabs(v.trackLayout.lift-middle)<.001);
+        [v animateFrameAt:reverse.start+reverse.duration+.01];(void)modePixels(v,2,NO);
+        assert(v.trackLayout.lift==1.5&&!frameDriver(v));
+        v.reduced=YES;[v acceptState:s.copy];waitForHeat(v);
+        (void)modePixels(v,2,NO);
+        assert(v.trackLayout.lift==-9&&!frameDriver(v));
+        // Titles arriving for the same raster shrink the heatmap without
+        // moving its top edge or rebuilding the decoded image.
+        NSImage *image=v.heatImage;
+        v.reduced=NO;s[@"chapters"]=@[ch(0,@"A"),ch(150,@"B")];
+        [v acceptState:s.copy];(void)modePixels(v,2,NO);
+        CBModeMotion titles=v.trackReflow;
+        assert(titles.valid&&v.trackLayout.lift==-9);
+        [v animateFrameAt:titles.start+titles.duration*.5];(void)modePixels(v,2,NO);
+        CBTrackLayout rows=v.trackLayout;
+        assert(rows.lift> -9&&rows.lift<0&&rows.lift+rows.heatHeight==11);
+        assert(v.heatImage==image);
+        [v clearState];
+        assert(!v.trackReflow.valid&&!frameDriver(v));
+    }
+    puts("PASS: first and late heat, smooth reversal, reduced motion and no residual frame driver");
+}
 static unsigned long visibleInk(NSData *pixelData){
     const unsigned char *bytes=pixelData.bytes;
     unsigned long sum=0;
@@ -1243,6 +1408,9 @@ int main(void){@autoreleasepool{
     test_wide_heat_strip();
     test_progress_strip();
     test_buffered_track();
+    test_buffered_scrub();
+    test_track_rows();
+    test_track_reflow();
     test_wide_band_threshold();
     test_animated_labels();
     test_carousel_text();
@@ -1491,17 +1659,13 @@ int main(void){@autoreleasepool{
     assert(v.state!=nil&&v.displayMode==CB_MODE_TIMELINE&&!v.carouselTracking);
     // Asynchronous raster completion must never replace a new video's image.
     Timeline *rasterView=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
-    NSBitmapImageRep *png=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:8 bitsPerPixel:32];
-    memset(png.bitmapData,255,16);
-    NSString *encoded=[[png representationUsingType:NSBitmapImageFileTypePNG properties:@{}] base64EncodedStringWithOptions:0];
+    NSString *encoded=encodedHeat();
     NSMutableDictionary *old=[state(chapters,1) mutableCopy];old[@"heatToken"]=@"old";old[@"heatImage"]=encoded;
     [rasterView acceptState:old];
     assert(rasterView.heatImage==nil);
     NSMutableDictionary *fresh=[state(chapters,2) mutableCopy];fresh[@"documentToken"]=@"new-doc";fresh[@"heatSource"]=@"server-markers";fresh[@"heatToken"]=@"new";fresh[@"heatImage"]=encoded;
     [rasterView acceptState:fresh];
-    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
-    while(!rasterView.heatImage&&deadline.timeIntervalSinceNow>0)
-        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    waitForHeat(rasterView);
     assert(rasterView.heatImage&&[rasterView.heatImageKey isEqual:@"new"]);
     // A malformed replacement must not blank the fallback. Retry the same
     // token after the decode backoff, then drop it on a real video switch.
@@ -1511,7 +1675,7 @@ int main(void){@autoreleasepool{
     [rasterView acceptState:upgrade];
     assert([rasterView.heatImageKey isEqual:@"new"]);
     NSMutableDictionary *retry=[upgrade mutableCopy];retry[@"heatImage"]=encoded;
-    deadline=[NSDate dateWithTimeIntervalSinceNow:6];
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:6];
     while(![rasterView.heatImageKey isEqual:@"curve"]&&deadline.timeIntervalSinceNow>0){
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
         [rasterView acceptState:retry];
