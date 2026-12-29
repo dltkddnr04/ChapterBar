@@ -188,6 +188,33 @@ console.log('PASS: document presentation revision across fullscreen and tab leav
 }
 console.log('PASS: compact full and delta diagnostics keep title, chapter selection and heat raster');
 
+{
+  const ranges=pairs=>({length:pairs.length,start:i=>pairs[i][0],end:i=>pairs[i][1]});
+  const env={},v={...video,paused:true,buffered:ranges([[-1,73.25],[140.5,200],[289,310]])};
+  const initial=run({v,windowState:env,detailed:false,data:overlay([manual])});
+  assert.deepEqual(initial.buffered,[0,73.25,140.5,200,289,300]);
+  const sample=fast=>{
+    const result=env.__chapterBarStateReaderV5('',fast,initial.metadataToken,true);
+    assert.equal(Object.hasOwn(result,'chapters'),false);
+    return Array.from(result.buffered);
+  };
+  v.buffered=ranges([[42,45.25],[250,269]]);
+  assert.deepEqual(sample(true),[42,45.25,250,269]);
+  v.buffered=ranges([]);
+  assert.deepEqual(sample(true),[]);
+  v.buffered=ranges([[NaN,10],[10,Infinity],[20,20],[35,25],[48,72]]);
+  assert.deepEqual(sample(false),[48,72]);
+  v.buffered=ranges(Array.from({length:2049},(_,i)=>[i/10,(i+.5)/10]));
+  assert.equal(sample(true).length,2*2048);
+  v.buffered={length:2,start:i=>i*10,end:i=>{if(i)throw Error('detached');return 5;}};
+  assert.deepEqual(sample(true),[]);
+  delete v.buffered;
+  assert.deepEqual(sample(true),[]);
+  Object.defineProperty(v,'buffered',{get(){throw Error('unavailable');}});
+  assert.deepEqual(sample(true),[]);
+}
+console.log('PASS: full and fast reads preserve buffered gaps, eviction and unavailable media while paused');
+
 const metaWindow={},metaOpts={windowState:metaWindow,data:overlay([manual])};
 const metaFull=run(metaOpts);
 assert.ok(metaFull.metadataToken&&metaFull.chapters.length);

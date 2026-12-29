@@ -241,7 +241,20 @@
   // only the live fields. Full scans still run periodically and on identity changes.
   const playback=window.__chapterBarPlaybackV2;
   const playbackState=playback&&playback.id===id&&playback.video===v&&playback.player===p?{request:playback.request,desiredPaused:playback.desiredPaused,status:playback.status}:null;
-  const live={playback:playbackState,presentationRevision:window.__chapterBarPresentationV1.value,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
+  // A seek can leave separate islands, and eviction can shrink them even
+  // while paused. Keep start/end seconds live on both full and delta reads.
+  const buffered=[];
+  try {
+    const ranges=v.buffered;
+    const count=Math.min(ranges?.length||0,2048);
+    for(let i=0;i<count;i++){
+      const a=ranges.start(i),b=ranges.end(i);
+      if(!Number.isFinite(a)||!Number.isFinite(b))continue;
+      const start=Math.max(0,a),end=Math.min(v.duration,b);
+      if(start<end&&(!buffered.length||start>=buffered[buffered.length-1]))buffered.push(start,end);
+    }
+  } catch {buffered.length=0;}
+  const live={playback:playbackState,presentationRevision:window.__chapterBarPresentationV1.value,time:Math.max(0,Math.min(v.duration,v.currentTime)),duration:v.duration,buffered,paused:!!(v.paused||v.ended),seeking:!!v.seeking,...position,advancing:!v.paused&&!v.ended&&!v.seeking&&(v.readyState==null||v.readyState>=3),rate:v.playbackRate};
   const snapshot=window.__chapterBarStateSnapshot;
   // Even if native polling stays on the fast path, revisit the actual SVG
   // at least every two seconds of active polling. A missing graph must not

@@ -353,6 +353,11 @@ struct ClockDigits: View {
         strip?.readingWidth(for: total, scale: backing) ?? CGFloat(ClockWave.readingWidth(for: total))
     }
 
+    // The sign follows only the digits that changed in this particular wave.
+    @objc var signTransitionDuration: Double {
+        ClockWave.duration + (model.frame.signDelay ?? 0)
+    }
+
     // Count the empty sign cell and the first glyph's side bearing as
     // whitespace. Measure a representative zero once per format so the
     // gutter doesn't breathe when the leading digit rolls over.

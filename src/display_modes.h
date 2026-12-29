@@ -12,6 +12,34 @@ static inline double cb_label_ease(double x){
     x=cb_mode_clamp(x,0,1);
     return x*x*(3-2*x);
 }
+// The track keeps moving. Give the two label groups one clear frame
+// between them, in either direction, without a stationary middle phase.
+static inline double cb_mode_label_alpha(double phase){
+    double side=.5*(1-CB_ANIMATION_FRAME_INTERVAL/CB_WIDE_RESIZE_SECONDS);
+    return cb_label_ease((phase-(1-side))/side);
+}
+// Wide and Carousel share a clock. A third request can change the clock's
+// destination in mid-fade. Bring both levels to zero together without
+// dropping the clock or restarting the content at full opacity.
+typedef struct { double body,clock; } CBModeFade;
+static inline bool cb_mode_fade_step(CBModeFade *f,bool outgoing,bool shared,double elapsed){
+    double step=fmax(0,elapsed)/CB_SWAP_FADE_SECONDS;
+    if(!outgoing){
+        f->body=fmin(1,f->body+step);
+        f->clock=fmin(1,f->clock+step);
+        if(f->body<1-1e-8)return false;
+        f->body=f->clock=1;
+        return true;
+    }
+    if(shared){
+        f->body=f->body>step+1e-8?f->body-step:0;
+        f->clock=fmin(1,f->clock+step);
+    }else{
+        double ratio=f->clock>step+1e-8?1-step/f->clock:0;
+        f->body*=ratio;f->clock*=ratio;
+    }
+    return f->body==0&&(shared||f->clock==0);
+}
 // Derive the mask from the current segment, so reversing a resize needs no timer.
 // Keep the fade inside the actual range, even if only a fraction of a point is missing.
 static inline double cb_dots_alpha(double width,double natural,double a,double b){
@@ -207,30 +235,40 @@ static inline CBCarouselEdges cb_carousel_edges(CBCarouselEdgeState *s,double vi
     double right=cb_edge_fade_step(&s->right,offset>viewport-length,now);
     return (CBCarouselEdges){width,left,right};
 }
-typedef struct { double from,to,start,duration; bool valid; } CBModeMotion;
+// Normalized initial tangent of a cubic Hermite curve. A fresh move uses
+// smoothstep. An interrupted move can inherit speed without overshooting.
+typedef struct { double from,to,start,duration; bool valid; double slope; } CBModeMotion;
 static inline double cb_motion_value(CBModeMotion m,double now){
     if(!m.valid)return 0;
     double u=m.duration>0?cb_mode_clamp((now-m.start)/m.duration,0,1):1;
     // Land exactly at the endpoints, including fractional-point geometry.
     if(u<=0)return m.from;
     if(u>=1)return m.to;
-    double ease=u*u*(3-2*u);
+    double ease=u*u*(3-2*u)+m.slope*u*(1-u)*(1-u);
     return m.from+(m.to-m.from)*ease;
+}
+static inline double cb_motion_velocity(CBModeMotion m,double now){
+    if(!m.valid||m.duration<=0||now<m.start||now>=m.start+m.duration)return 0;
+    double u=(now-m.start)/m.duration;
+    return (m.to-m.from)*(1-u)*(6*u+m.slope*(1-3*u))/m.duration;
+}
+static inline CBModeMotion cb_motion_between(double a,double b,double now,double duration,double velocity){
+    double slope=a==b?0:cb_mode_clamp(velocity*duration/(b-a),0,3);
+    return (CBModeMotion){a,b,now,duration,true,slope};
 }
 static inline bool cb_motion_active(CBModeMotion m,double now){
     return m.valid&&fabs(m.to-m.from)>.01&&now<m.start+m.duration;
 }
-// Label fades at the endpoints do not move the track.
 static inline bool cb_track_moving(bool resizing,double fraction,bool dragging,CBModeMotion title,double now){
     if(dragging)return false;
     if(resizing&&fraction<1)return fraction>0;
     return cb_motion_active(title,now);
 }
 static inline void cb_motion_target(CBModeMotion *m,double target,double now,double duration,bool instant){
-    if(!m->valid||instant){*m=(CBModeMotion){target,target,now,0,true};return;}
+    if(!m->valid||instant){*m=(CBModeMotion){target,target,now,0,true,0};return;}
     if(fabs(m->to-target)<=.01)return;
     double value=cb_motion_value(*m,now);
-    *m=(CBModeMotion){value,target,now,duration,true};
+    *m=cb_motion_between(value,target,now,duration,cb_motion_velocity(*m,now));
 }
 // The leading title and trailing clock own independent edges. Retarget
 // from the current presentation, or keep the last drawn edge under a finger.
@@ -243,9 +281,8 @@ static inline double cb_clock_width_step(CBModeMotion *m,double displayed,double
     // A touch can arrive within a fraction of a pixel of the endpoint.
     // Don't let the general motion tolerance leave the edge stranded.
     if(m->valid&&goal!=m->to&&fabs(goal-m->to)<=.01)snap=true;
-    bool departing=m->valid&&goal<m->to&&!snap&&!cb_motion_active(*m,now);
-    cb_motion_target(m,goal,now,CB_CLOCK_RESIZE_SECONDS,snap);
-    if(departing)m->start+=CB_CLOCK_SIGN_LAG_SECONDS;
+    double duration=m->valid&&goal<m->to?CB_CLOCK_RELEASE_SECONDS:CB_CLOCK_RESIZE_SECONDS;
+    cb_motion_target(m,goal,now,duration,snap);
     return cb_motion_value(*m,now);
 }
 // Reserve a small glimpse of each adjacent card, including the 5pt gap.
@@ -257,28 +294,34 @@ static inline double cb_carousel_card_width(double viewport,double natural){
     return fmin(viewport-2*reserve,fmax(42,natural+16));
 }
 // Reveal the title in reading order at a constant point velocity.
-// Hold the first and last positions, then jump directly back to the start.
-
-typedef struct {double offset,last,holdUntil;bool atEnd,valid;} CBMarquee;
+// Hold both endpoints, then reset to the beginning only at zero opacity.
+typedef struct {double offset,last,holdUntil,phase;bool atEnd,valid;} CBMarquee;
+static inline double cb_marquee_alpha(CBMarquee m){
+    return m.atEnd?cb_label_ease(fabs(m.phase)):1;
+}
 static inline double cb_marquee_step(CBMarquee *m,double natural,double width,double now){
     double overflow=fmax(0,natural-width);
     if(width<=0||overflow<=.5||!isfinite(now)){*m=(CBMarquee){0};return 0;}
-    if(!m->valid||now<m->last||(now-m->last>.5&&m->last>=m->holdUntil&&!m->atEnd)){
+    if(!m->valid||now<m->last){
         *m=(CBMarquee){.last=now,.holdUntil=now+CB_MARQUEE_DWELL,.valid=true};return 0;
     }
     double dt=fmax(0,now-fmax(m->last,m->holdUntil));
     m->last=now;m->offset=cb_mode_clamp(m->offset,0,overflow);
     if(m->atEnd){
         // A changing viewport can uncover more text during the end dwell.
-        if(m->offset<overflow-1e-8){m->atEnd=false;m->holdUntil=now;return m->offset;}
-        if(now+1e-8<m->holdUntil)return m->offset;
-        m->offset=0;m->atEnd=false;m->holdUntil=now+CB_MARQUEE_DWELL;
+        if(m->phase==-1&&m->offset<overflow-1e-8){m->atEnd=false;m->holdUntil=now;return m->offset;}
+        m->phase=cb_swap_step(m->phase,dt,CB_SWAP_FADE_SECONDS);
+        if(m->phase<0)return m->offset;
+        m->offset=0;
+        if(m->phase<1)return 0;
+        m->atEnd=false;m->holdUntil=now+CB_MARQUEE_DWELL;
         return 0;
     }
-    if(dt<=0)return m->offset;
+    // A suspended display should resume where the reader left off.
+    if(dt<=0||dt>.5)return m->offset;
     m->offset=cb_mode_clamp(m->offset+CB_MARQUEE_SPEED*dt,0,overflow);
     if(m->offset>=overflow-1e-8){
-        m->offset=overflow;m->atEnd=true;m->holdUntil=now+CB_MARQUEE_DWELL;
+        m->offset=overflow;m->atEnd=true;m->phase=-1;m->holdUntil=now+CB_MARQUEE_DWELL;
     }
     return m->offset;
 }
@@ -304,7 +347,7 @@ static inline bool cb_title_begin(CBTitleScroll *s,double view,double length,dou
     double x=s->x;
     double anchor=cb_carousel_offset(view,length,x);
     CBMarquee saved=s->saved;
-    if(s->manual||!saved.valid){
+    if(s->manual||!saved.valid||cb_marquee_alpha(saved)<1){
         saved=(CBMarquee){.valid=true,.offset=-anchor,.last=now,.holdUntil=now};
     }
     *s=(CBTitleScroll){.anchor=anchor,.saved=saved,.pausedAt=now,.x=x,.origin=x,.finger=finger,.view=view,.length=length,
@@ -333,7 +376,7 @@ static inline void cb_title_step(CBTitleScroll *s,double now){
     }
     if(now<s->returnAt)return;
     s->anchor=cb_carousel_offset(s->view,s->length,s->anchor);
-    CBModeMotion home={s->origin,s->anchor,s->returnAt,CB_CAROUSEL_SLIDE_SECONDS,true};
+    CBModeMotion home={s->origin,s->anchor,s->returnAt,CB_CAROUSEL_SLIDE_SECONDS,true,0};
     if(s->reduced||!cb_motion_active(home,now)){
         CBMarquee resume=s->saved;
         resume.offset=-s->anchor;
@@ -358,6 +401,8 @@ static inline bool cb_wide_fade_step(CBWideFade *f,bool same,double now){
         return false;
     }
     if(f->phase==CB_WIDE_IN){
+        // A new seek at the clear frame supersedes a still-invisible title.
+        if(!same&&f->alpha==0)return true;
         f->alpha=cb_fade_alpha_step(f->alpha,dt,true);
         if(f->alpha>=1-1e-9){f->alpha=1;f->phase=CB_WIDE_STABLE;}
     }
@@ -386,7 +431,8 @@ static inline double cb_carousel_fill_step(CBCarouselFill *f,double target,long 
         // Retarget from the last painted edge even when the previous slide
         // was interrupted. The correction decays on the same easing curve
         // as the carousel; live playback can advance the true target.
-        f->correction=(CBModeMotion){f->rendered-target,0,now,CB_CAROUSEL_SLIDE_SECONDS,true};
+        f->correction=cb_motion_between(f->rendered-target,0,now,CB_CAROUSEL_SLIDE_SECONDS,
+                                        cb_motion_velocity(f->correction,now));
         f->chapter=chapter;
     }
     f->rendered=target+cb_motion_value(f->correction,now);
@@ -405,6 +451,16 @@ static inline size_t cb_first_card_after(const CBCardGeometry *cards,size_t n,do
         else hi=mid;
     }
     return lo;
+}
+// A changed clock can resize capped cards anywhere in the strip. Follow
+// the same point in the same card (or gap), even after a long prefix.
+static inline double cb_card_reflow(const CBCardGeometry *before,const CBCardGeometry *after,size_t n,double x){
+    if(!n||before==after)return x;
+    size_t i=cb_first_card_after(before,n,x);
+    if(i==n)return after[n-1].left+after[n-1].width;
+    double delta=x-before[i].left;
+    if(delta>0&&before[i].width>0)delta*=after[i].width/before[i].width;
+    return after[i].left+delta;
 }
 static inline long cb_card_at(const CBCardGeometry *cards,size_t n,double position){
     size_t i=cb_first_card_after(cards,n,position);

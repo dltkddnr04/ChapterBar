@@ -4,6 +4,7 @@
 #import "adaptive_touch.h"
 #import "request_state.h"
 #import "display_modes.h"
+FOUNDATION_EXPORT void CBDrawTextRun(NSCache *lines,NSString *text,NSDictionary *attributes,NSSize size,NSPoint origin);
 FOUNDATION_EXPORT NSString *CBFitTitle(NSString *title,CGFloat width,NSDictionary *font);
 // Verified chapters are sorted and start at zero. Use the same boundary rule
 // for drawing, hit testing and release, including the exact end of a video.
@@ -31,7 +32,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @property(nonatomic) BOOL resizingTrack;
 @property(nonatomic) double wideFraction, resizeProgress, contentFade;
 @property(nonatomic,readonly) double modeLabelAlpha;
-@property(nonatomic,strong) NSTimer *modeTransitionTimer;
+@property(nonatomic,readonly) BOOL modeTransitionActive;
 @property CBModeMotion wideMotion,carouselMotion,carouselExpandMotion;
 @property CBCarouselPan carouselPan;
 @property CBScrollWheel carouselWheel;
@@ -68,11 +69,12 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @property(strong) NSMutableSet<NSArray *> *modeMarqueeVisible;
 @property BOOL modeMarqueeAnimating;
 @property double modeWakeAt,modeScheduledWakeAt;
-// Media-time interval covered by the last frame while its one-shot timer is armed.
+// Last painted media time and next playback boundary (zero without a playback wake).
 @property double modeFrameTime,modeNextFrameTime;
 @property(strong) NSTimer *modeWakeTimer;
 @property(copy) NSArray *wideGeometryChapters;
-@property(copy) NSData *wideGeometrySegments;
+@property(copy) NSData *wideGeometrySegments,*wideLabelRanges;
+@property NSSize wideLabelSpans;
 @property(strong) NSBezierPath *wideGeometryMask,*wideGeometryBars;
 @property NSRect wideGeometryRect;
 @property double wideGeometryDuration;
@@ -99,7 +101,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @property TBChapterFade chapterFade;
 @property(copy) NSString *shownChapterTitle;
 @property(copy) NSString *otherChapterTitle;
-@property(strong) NSTimer *timeFadeTimer;
+@property(strong) NSTimer *frameTimer;
 @property(copy) NSArray *geometryChapters;
 @property double geometryWidth,geometryDuration;
 @property(strong) NSData *geometrySegments;
@@ -108,16 +110,18 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 - (void)finishSeek:(CBSeekState)result;
 - (void)clearState;
 - (void)acceptState:(NSDictionary *)obj;
-- (void)stopTimeFadeTimer;
+- (void)stopFrameDriver;
 - (void)drawHeatInRect:(NSRect)rect;
-- (void)drawWideHeatInRect:(NSRect)rect moving:(BOOL)moving;
+- (void)drawWideHeatInRect:(NSRect)rect resizingClock:(BOOL)resizingClock;
 - (void)drawStatic;
+- (void)drawTrackInRect:(NSRect)band geometry:(NSData *)geometry bars:(NSBezierPath *)bars transient:(BOOL)transient;
 - (void)drawProgress:(NSData *)geometry at:(CGFloat)playhead transient:(BOOL)transient;
 - (void)drawDynamic;
 - (BOOL)drawLabelStrip:(NSArray *)chapters geometry:(NSData *)geometry excluding:(long)first and:(long)second;
+- (NSSize)bottomPrefixWidths:(NSString *)first;
 - (BOOL)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths;
 - (void)scheduleFrameAt:(double)now continuous:(BOOL)continuous time:(double)t pointsPerSecond:(double)speed chapterEnd:(double)end;
-- (void)updateTimeFadeTimer:(BOOL)needed;
+- (void)updateFrameDriver:(BOOL)needed;
 - (double)displayTimeAt:(double)now;
 - (void)setDisplayMode:(CBDisplayMode)displayMode;
 @property(strong) NSView *staticView,*dynamicView;
@@ -126,6 +130,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @property(readonly) BOOL reduceScrollMotion;
 - (void)drawWaitingLabel;
 - (void)resetModeLayout;
+- (void)resetModeLayoutKeepingClock:(BOOL)keep;
 - (void)drawAlternateMode;
 - (void)prepareCarouselTitles;
 - (void)updateAlternateLayoutAt:(double)now time:(double)time;

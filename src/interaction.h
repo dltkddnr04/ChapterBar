@@ -283,15 +283,26 @@ static inline void tb_chapter_reset(TBChapterFade *f){*f=(TBChapterFade){0};}
 static inline bool tb_chapter_step(TBChapterFade *f,TBChapterKey desired,double now){
     if(!f->initialized){*f=(TBChapterFade){desired,desired,TB_CHAPTER_STABLE,1,now,true};return false;}
     double dt=fmax(0,now-f->last);f->last=now;
-    // Complete the current exchange. Rapid seeks coalesce to the most recent desired key.
+    // Don't play a queue of old titles after a fast seek. Reverse from the
+    // current opacity if we came back, or switch to the latest title at zero.
     if(f->phase==TB_CHAPTER_OUT){
         f->alpha=cb_fade_alpha_step(f->alpha,dt,false);
-        if(f->alpha<=1e-9){TBChapterKey old=f->shown;f->shown=f->other;f->other=old;f->alpha=0;f->phase=TB_CHAPTER_IN;}
+        if(tb_chapter_equal(f->shown,desired))f->phase=TB_CHAPTER_IN;
+        else{
+            f->other=desired;
+            if(f->alpha<=1e-9){f->other=f->shown;f->shown=desired;f->alpha=0;f->phase=TB_CHAPTER_IN;}
+        }
     }else if(f->phase==TB_CHAPTER_IN){
+        // No incoming frame has been painted yet. Do not flash a stale
+        // title if a second seek arrives while both labels are hidden.
+        if(f->alpha==0&&!tb_chapter_equal(f->shown,desired)){
+            f->other=f->shown;f->shown=desired;
+            return true;
+        }
         f->alpha=cb_fade_alpha_step(f->alpha,dt,true);
         if(f->alpha>=1-1e-9){f->alpha=1;f->phase=TB_CHAPTER_STABLE;}
     }
-    if(f->phase==TB_CHAPTER_STABLE&&!tb_chapter_equal(f->shown,desired)){
+    if(f->phase!=TB_CHAPTER_OUT&&!tb_chapter_equal(f->shown,desired)){
         f->other=desired;f->phase=TB_CHAPTER_OUT;
     }
     return f->phase!=TB_CHAPTER_STABLE;

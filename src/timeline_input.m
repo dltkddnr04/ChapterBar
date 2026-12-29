@@ -46,7 +46,7 @@
 }
 - (void)beginX:(CGFloat)x {[self beginX:x at:CACurrentMediaTime()];}
 - (void)beginX:(CGFloat)x at:(double)timestamp {
-    if(self.modeTransitionTimer||self.titleScroll.tracking)return;
+    if(self.modeTransitionActive||self.titleScroll.tracking)return;
     if([NSProcessInfo.processInfo.arguments containsObject:@"--verbose"])os_log(OS_LOG_DEFAULT,"input began mode=%ld x=%.1f width=%.1f browser=%d settling=%d",(long)self.displayMode,x,self.bounds.size.width,[self.state[@"scrubbing"] boolValue],[self.state[@"scrubSettling"] boolValue]);
     if([self.state[@"duration"] doubleValue]<=0||self.bounds.size.width<8||!isfinite(x)||[self.state[@"scrubbing"] boolValue])return;
     if(self.displayMode!=CB_MODE_TIMELINE){
@@ -140,7 +140,7 @@
     if(!self.touchIdentity)[self moveInputToX:[self convertPoint:e.locationInWindow fromView:nil].x at:e.timestamp];
 }
 - (void)scrollWheel:(NSEvent *)event {
-    if(self.modeTransitionTimer)return;
+    if(self.modeTransitionActive)return;
     if(self.displayMode!=CB_MODE_CAROUSEL){[super scrollWheel:event];return;}
     if(self.carouselTracking||self.carouselExpandedIndex>=0||[self.state[@"scrubbing"] boolValue])return;
     BOOL momentum=event.momentumPhase!=NSEventPhaseNone;
@@ -166,7 +166,7 @@
     self.carouselWheel=wheel;self.carouselPan=pan;
     CBModeMotion motion=self.carouselMotion;cb_motion_target(&motion,self.carouselOffset,now,0,true);self.carouselMotion=motion;
     self.carouselBrowseUntil=pan.running?0:now+CB_CAROUSEL_BROWSE_SECONDS;
-    self.needsDisplay=YES;[self updateTimeFadeTimer:YES];
+    self.needsDisplay=YES;[self updateFrameDriver:YES];
 }
 - (void)mouseUp:(NSEvent *)e {if(!self.touchIdentity)[self endX:[self convertPoint:e.locationInWindow fromView:nil].x at:e.timestamp];}
 

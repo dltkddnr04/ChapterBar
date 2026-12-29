@@ -66,6 +66,7 @@ if [[ $(uname -s) == Darwin ]]; then
       -framework Cocoa -framework CoreText -framework QuartzCore -framework ImageIO -o "$tmp/display-modes-layout"
   "$tmp/display-modes-layout"
   "$tmp/display-modes-layout" --legacy-clock
+  "$tmp/display-modes-layout" --bitmap-clock
   xcrun clang -fobjc-arc -fblocks -framework Cocoa -framework CoreText -framework QuartzCore -framework ImageIO -framework AVKit -framework ApplicationServices \
       tests/session-scheduler.test.m src/{app_update,session_controller,status_menu,setup_wizard,update_task,platform,timeline,timeline_input,display_modes}.m -o "$tmp/session-scheduler"
   "$tmp/session-scheduler"

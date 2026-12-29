@@ -340,8 +340,11 @@ $('#long').onchange=()=>{
  time=1410;shown=10;titleAlpha=1;resize();
 };
 const duration=1569, end=i=>chapters[i+1]?.[0]??duration;
+// A fixed sample range for the simulated player. It never requests media.
+const bufferedRange=[1159,1250];
 const peaks=[1,5,3,5,6,5,6,6,6,4,6,8,8,5,3,5,8,8,7,6,9,9,11,11,11,11,11,9,11,16,20,21,18,16,16,16,16,16,15,12,9,9,9,12,11,7,8,10,8,8,11,13,13,13,12,12,9,8,10,9,16,16,15,17,18,17,16,15,13,11,10,9,9,8,7,8,9,9,8,7,6,7,7,9,10,9,8,7,7,6,6,6,6,6,7,7,7,7,8,8,6,5,5,6,5,5,5,6,6,6,6,7,6,5,4,4,4,5,5,4,4];
-const $bar=$('#demo'),ctx=$bar.getContext('2d'),graph=$('.graph'),pin=$('#pin'),modes=all('.modes button');
+const $bar=$('#demo'),graph=$('.graph'),pin=$('#pin'),modes=all('.modes button');
+const ctx=$bar.getContext('2d');
 if(!ctx){$('.stage').hidden=true;return}
 const clamp=(x,l=0,h=1)=>Math.min(h,Math.max(l,x)),ease=x=>clamp(x)**2*(3-2*clamp(x));
 const now=()=>performance.now()/1000, reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -405,7 +408,10 @@ let time=1163,mode=0,playing=false,remaining=false,frame=0,last=now(),transition
 let width,scale,left,playW,area,clockW,viewport,cards,total,track,contact=null,expanded=null;
 const controlGap=8,axisInset=3,titleGap=controlGap-axisInset;
 let clockWidths,clockMotion=null,requestedRemaining=false;
-let shown=8,titleAlpha=1,wide=0,wideMotion=null,clockSide=1,clockAlpha=1,fillEdge,correction;
+const fadeSeconds=.12,resizeSeconds=.38;
+const labelSide=(1-1/(60*resizeSeconds))/2;
+const modeAlpha=p=>ease((p-(1-labelSide))/labelSide);
+let shown=8,titleAlpha=1,wide=0,wideMotion=null,clockSide=1,clockAlpha=1,fillEdge,fillChapter=-1,correction;
 function active(){
  for(let i=chapters.length-1;i>0;i--)if(chapters[i][0]<=time)return i;
  return 0;
@@ -435,10 +441,21 @@ function edges(x,w,l,r){
   ctx.fillStyle=g;ctx.fillRect(Math.min(a,b),0,n,30);
  }
 }
-const motion=(from,to,at,d)=>({from,to,at,d:reduced.matches?0:d});
+const motion=(from,to,at,d,v=0)=>({from,to,at,d:reduced.matches?0:d,v});
+function slope(m,t){
+ if(!m||!m.d||t>=m.at+m.d||reduced.matches)return 0;
+ const u=clamp((t-m.at)/m.d);
+ return ((m.to-m.from)*6*u*(1-u)+(m.v||0)*m.d*(3*u*u-4*u+1))/m.d;
+}
 function value(m,t){
  if(!m.d||m.from===m.to||t>=m.at+m.d||reduced.matches)return m.to;
- wake();return m.from+(m.to-m.from)*ease((t-m.at)/m.d);
+ const u=clamp((t-m.at)/m.d);
+ wake();return m.from+(m.to-m.from)*ease(u)+(m.v||0)*m.d*u*(1-u)*(1-u);
+}
+function retarget(m,position,target,t,d){
+ const v=slope(m,t),from=m?value(m,t):position,delta=target-from;
+ const tangent=v*delta>0?Math.sign(delta)*Math.min(Math.abs(v),3*Math.abs(delta)/d):0;
+ return motion(from,target,t,d,tangent);
 }
 function resize(){
  cancel();
@@ -472,7 +489,7 @@ function layoutCards(){
 }
 function targetWidth(){
  const room=area-(clockMotion?.to??clockW)-controlGap;
- return clamp(cards[shown].natural,0,Math.max(0,Math.min(room*.55,room-50-titleGap)));
+ return clamp(cards[active()].natural,0,Math.max(0,Math.min(room*.55,room-50-titleGap)));
 }
 function drawControlStrip(){
  box(0,0,width,30,0,'#000');box(0,0,playW,30,6,'#373737');
@@ -537,18 +554,23 @@ function layoutClock(t){
  remaining=requestedRemaining;
  const goal=clockWidths[+remaining];
  if((clockMotion?.to??clockW)!==goal){
-  const lag=!clockMotion&&!remaining ? .12 : 0;
-  clockMotion=motion(clockW,goal,t+lag,.2);
+  clockMotion=retarget(clockMotion,clockW,goal,t,goal>clockW ? .20 : .32);
  }
  if(!clockMotion)return;
  const next=value(clockMotion,t);
  if(t>=clockMotion.at+clockMotion.d||reduced.matches)clockMotion=null;
  if(next===clockW)return;
+ const oldCenter=mode===2?center():0;
  clockW=next;layoutCards();
  if(mode===2){
-  if(t<pan.until)pan.x=bounded(pan.x,viewport,total);
-  else{pan.x=pan.target=center();pan.move=null}
-  fillEdge=correction=null;
+  // Translate the in-flight presentation with its changing destination.
+  const dest=center(),shift=dest-oldCenter;
+  if(t>=(pan.until||0)){
+   pan.x+=shift;
+   if(pan.move){pan.move.from+=shift;pan.move.to+=shift}
+   if(pan.target!=null)pan.target+=shift;
+  }
+  pan.x=bounded(pan.x,viewport,total);
  }
 }
 function updateClock(t){
@@ -565,7 +587,10 @@ function updateClock(t){
   for(let j=next.length-1;j>0;j--){
    if(reading[j]!==next[j]){delays[j]=delay;delay+=.04}
   }
-  if(toggle)delays[0]=Math.max(0,delay-.04);
+  if(toggle){
+   delays[0]=Math.max(0,delay-.04);
+   if(!remaining&&clockMotion?.at===t)clockMotion.d=.2+delays[0];
+  }
   wave={from:reading,at:t,delays,direction:remaining?-1:1};
  }
  reading=next;clockSeconds=seconds;
@@ -592,9 +617,11 @@ function drawClock(x,big,a){
  ctx.restore();
  if(moving)wake();else wave=null;
 }
-function drawTrack(f,labels,t,dt){
+function drawTrack(f,phase,t,dt){
  const offset=(wide+Math.min(titleGap,wide))*f,x=offset+axisInset,span=area-(area-viewport)*f-x;
  const px=x+span*time/duration;
+ const a=x+span*bufferedRange[0]/duration,b=x+span*bufferedRange[1]/duration;
+ const bottom=modeAlpha(phase);
  track={x,span};
  font(8);
  for(let i=0;i<chapters.length;i++){
@@ -603,26 +630,35 @@ function drawTrack(f,labels,t,dt){
   ctx.fillStyle='#858585';ctx.beginPath();ctx.moveTo(l,12);
   for(let j=l;j<r;j+=.7)ctx.lineTo(j,12-11*heat((j-x)/span));
   ctx.lineTo(r,12-11*heat((r-x)/span));ctx.lineTo(r,12);ctx.fill();
-  box(l,14,r-l,5,2,'#474747');box(l,14,Math.min(r,px)-l,5,2,'#e0e0e0');
-  const opacity=i===shown?1-(1-f)*titleAlpha:i===active()?(1-(1-f)*(1-titleAlpha)):1;
+  shape(l,14,r-l,5,2);ctx.fillStyle='#474747';ctx.fill();
+  if(r>a&&l<b){
+   ctx.save();ctx.clip();ctx.fillStyle='#949494';ctx.fillRect(a,14,b-a,5);ctx.restore();
+  }
+  box(l,14,Math.min(r,px)-l,5,2,'#e0e0e0');
+  const opacity=i===shown?1-(1-bottom)*titleAlpha:i===active()?1-(1-bottom)*(1-titleAlpha):1;
   alpha(opacity,()=>label(name,l,r-l,!!wideMotion||!!clockMotion||f>0&&f<1));
  }
  box(clamp(px-3.5,offset,x+span-7),13,7,7,3.5,'white');
  const name=chapters[shown][1];
- if(f===0){
+ if(phase<labelSide){
+  const a=modeAlpha(1-phase);
   font(9,500);const w=Math.min(span,measure(name)),tx=clamp(px-w/2,x,x+span-w);
   const cw=measure('−26:09 / 26:09')+2;
-  const side=tx+w+6<=area-cw?1:tx>=x+cw+6?-1:0;
+  const side=tx+w+6<=x+span-cw?1:tx>=x+cw+6?-1:0;
   clockAlpha=clamp(clockAlpha+(side===clockSide?1:-1)*dt/.2);
   if(!clockAlpha)clockSide=side;
   if(clockAlpha<1&&side||clockSide!==side)wake();
-  if(clockSide)drawClock(clockSide>0?area-1:x+cw,false,labels*clockAlpha);
-  font(9,500);clip(tx,w);alpha(labels*titleAlpha,()=>text(name,tx,6.5,'white','left'));ctx.restore();
- }else if(f===1){
+  if(clockSide)drawClock(clockSide>0?x+span-1:x+cw,false,a*clockAlpha);
+  font(9,500);clip(tx,w);alpha(a*titleAlpha,()=>text(name,tx,6.5,'white','left'));ctx.restore();
+ }
+ if(bottom>0){
+  const a=bottom*titleAlpha;
+  const origin=offset-wide-Math.min(titleGap,wide);
   font(15,600);const overflow=cards[shown].natural-wide;
-  const pos=titlePosition(t,overflow);
-  clip(0,wide);alpha(labels*titleAlpha,()=>text(name,pos,15.5,'white','left'));
-  edges(0,wide,pos<-.5,pos+overflow>.5);ctx.restore();
+  const mq=titlePosition(t,overflow,dt);
+  clip(origin,wide);
+  alpha(a*mq.alpha,()=>text(name,origin+mq.x,15.5,'white','left'));
+  edges(origin,wide,mq.x<-.5,mq.x+overflow>.5);ctx.restore();
  }
 }
 // Same units and analytic fling / critically damped spring as display_modes.h.
@@ -698,33 +734,43 @@ function follow(p,target,t){
   p.fling=null;p.until=t+1.6;wake();
  }
  if(t<p.until){wakeAt(p.until);return p.x}
- if(p.target!==target){p.move=motion(p.x,target,t,.42);p.target=target}
- if(p.move)p.x=value(p.move,t);
+ if(p.target!==target){p.move=retarget(p.move,p.x,target,t,.42);p.target=target}
+ if(p.move){p.x=value(p.move,t);if(p.x===p.move.to)p.move=null}
  return p.x;
 }
-function marquee(t,overflow){
- if(overflow<=.5||reduced.matches)return 0;
- const cycle=6+overflow/15,phase=t%cycle;
+// Hide the old end completely before revealing the beginning.
+function marquee(t,overflow,dt=0){
+ if(overflow<=.5||reduced.matches)return {x:0,alpha:1};
+ const travel=overflow/15,hold=6+travel,cycle=hold+2*fadeSeconds,phase=Math.max(0,t)%cycle;
  if(phase<3)wakeAt(last+3-phase);
- else if(phase>=cycle-3)wakeAt(last+cycle-phase);
+ else if(phase<3+travel)wake();
+ else if(phase<hold)wakeAt(last+hold-phase);
  else wake();
- return -clamp((phase-3)*15,0,overflow);
+ const level=(phase-hold)/fadeSeconds-1;
+ if(level<0)return {x:-clamp((phase-3)*15,0,overflow),alpha:ease(-level)};
+ return {x:0,alpha:level*fadeSeconds<dt?0:ease(level)};
 }
-function titlePosition(t,overflow){
+function titlePosition(t,overflow,dt){
  const p=titlePan;
  if(p.manual){
   follow(p,p.anchor,t);
   if(!p.held&&!p.fling&&t>=p.until&&p.x===p.anchor){
    p.manual=false;marqueeAt=t+(p.x/15)-3;wake();
   }
- }else p.x=marquee(t-marqueeAt,overflow);
- return p.x;
+  return {x:p.x,alpha:1};
+ }
+ const mq=marquee(t-marqueeAt,overflow,dt);
+ p.x=mq.x;return mq;
 }
-function drawCards(t){
+function drawCards(t,dt){
  const offset=follow(pan,center(),t),i=active(),c=cards[i];
  const target=c.x+c.w*(time-chapters[i][0])/(end(i)-chapters[i][0]);
- if(expanded||contact?.kind==='graph')correction=null;
- else if(fillEdge!=null&&Math.abs(target-fillEdge)>2&&!correction)correction=motion(fillEdge-target,0,t,.42);
+ if(expanded||contact?.kind==='graph'||reduced.matches)correction=null;
+ else if(fillEdge!=null&&fillChapter!==i){
+  const from=fillEdge-target,v=slope(correction,t);
+  correction=motion(from,0,t,.42,v*from<0?Math.sign(v)*Math.min(Math.abs(v),3*Math.abs(from)/.42):0);
+ }
+ fillChapter=i;
  fillEdge=target+(correction?value(correction,t):0);
  if(correction&&t>=correction.at+correction.d)correction=null;
  const e=expanded?value(expanded.move,t):0;
@@ -733,10 +779,12 @@ function drawCards(t){
   if(x+w<=0||x>=viewport)return;
   ctx.save();shape(x,3,w,24,5);ctx.clip();
   const room=w-16,dist=cards[i].natural-room;
-  const pos=dist>0?marquee(t-carouselAt,dist):-dist/2;
+  const mq=dist>0?marquee(t-carouselAt,dist,dt):{x:-dist/2,alpha:1};
   function layer(bg,fg){
    ctx.fillStyle=bg;ctx.fillRect(x,3,w,24);
-   clip(x+8,room);text(chapters[i][1],x+8+pos,15.5,fg,'left');ctx.restore();
+   clip(x+8,room);
+   alpha(mq.alpha,()=>text(chapters[i][1],x+8+mq.x,15.5,fg,'left'));
+   ctx.restore();
   }
   layer('#383838','#fff');
   if(fill>0){clip(x,fill);layer('#f0f0f0','#141414');ctx.restore()}
@@ -762,66 +810,101 @@ function wakeAt(t){
  delayed=setTimeout(()=>{due=Infinity;wake()},Math.max(0,Math.ceil((t-now())*1000)));
 }
 function wake(){if(visibleStage&&!frame)frame=requestAnimationFrame(()=>{frame=0;paint()})}
+function showMode(next){
+ mode=next;
+ if(next!==1&&$('#long').checked){
+  $('#long').checked=false;chapters[10][1]=originalTitle;
+  font(15,600);cards[10].natural=measure(originalTitle);layoutCards();
+ }
+ resetPan();expanded=null;correction=fillEdge=null;
+}
+function advanceMode(t){
+ const m=transition;if(!m)return;
+ if(m.swap){
+  const step=Math.max(0,t-m.at)/fadeSeconds;
+  m.at=t;
+  if(m.target!==mode||m.phase!==mode){
+   const shared=mode!==0&&m.target!==0&&m.phase===mode;
+   if(shared){
+    m.level=m.level>step+1e-8?m.level-step:0;
+    m.clock=Math.min(1,m.clock+step);
+   }else{
+    const ratio=m.clock>step+1e-8?1-step/m.clock:0;
+    m.level*=ratio;m.clock*=ratio;
+   }
+   if(!m.level&&(shared||!m.clock)){showMode(m.target);m.phase=mode}
+  }else{
+   m.level=Math.min(1,m.level+step);m.clock=Math.min(1,m.clock+step);
+   if(m.level>=1-1e-8)transition=null;
+  }
+ }else{
+  const u=m.d?clamp((t-m.at)/m.d):1;
+  m.phase=m.from+(mode-m.from)*u;
+  m.clock=m.level=clamp(m.initial+(t-m.at)/fadeSeconds);
+  if(u===1&&m.level===1)transition=null;
+ }
+ if(transition)wake();
+}
 function paint(){
  if(!cards)return;
  const t=now(),dt=Math.max(0,t-last);last=t;
+ advanceMode(t);
  if(playing&&!contact?.seek){
   time=Math.min(duration,time+dt);
   if(time>=duration)playing=false;else wake();
  }
  layoutClock(t);updateClock(t);
  const i=active();
- titleAlpha=reduced.matches?1:clamp(titleAlpha+(i===shown?1:-1)*dt/.2);
- if(i!==shown&&(!titleAlpha||reduced.matches)&&contact?.kind!=='title'){
+ const readingTitle=titlePan.held||titlePan.fling;
+ titleAlpha=reduced.matches?1:clamp(titleAlpha+(i===shown||readingTitle?1:-1)*dt/.2);
+ if(i!==shown&&(!titleAlpha||reduced.matches)&&!readingTitle){
   shown=i;titlePan={x:0};marqueeAt=t;
  }
- if(i!==shown||titleAlpha<1)wake();
+ if(i!==shown&&!readingTitle||titleAlpha<1)wake();
  if(!contact?.seek&&!contact?.pan&&!titlePan.fling){
   const dest=targetWidth();
-  if((wideMotion?.to??wide)!==dest)wideMotion=motion(wide,dest,t,.38);
+  if((wideMotion?.to??wide)!==dest)wideMotion=retarget(wideMotion,wide,dest,t,resizeSeconds);
   if(wideMotion){wide=value(wideMotion,t);if(wide===dest)wideMotion=null}
  }else wideMotion=null;
- let f=mode===1?1:0,body=1,labels=1,clockOpacity=mode?1:0,visible=mode;
- if(transition){
-  const {from,at,d}=transition,u=clamp((t-at)/d);
-  if(from!==2&&mode!==2){
-   const p=from===0?u:1-u;
-   f=ease((p-.25)*2);labels=Math.max(0,1-p*4,p*4-3);
-   clockOpacity=p>=.75?labels:0;
-  }else{
-   visible=u<.5?from:mode;body=Math.abs(1-2*u);f=visible===1?1:0;
-   clockOpacity=from&&mode?1:visible?body:0;
-  }
-  if(u===1)transition=null;else wake();
- }
- drawControlStrip();ctx.save();ctx.translate(left,0);
- alpha(body,()=>visible===2?drawCards(t):drawTrack(f,labels,t,dt));
- if(clockOpacity)drawClock(area-1,true,clockOpacity);
- ctx.restore();
+ const phase=transition?.phase??mode;
+ const body=ease(transition?.level??1),clock=ease(transition?.clock??1);
+ drawControlStrip();ctx.save();ctx.translate(left,0);clip(0,area);
+ const f=ease(phase);
+ if(mode===2)drawCards(t,dt);else drawTrack(f,phase,t,dt);
+ if(body<1)alpha(1-body,()=>box(0,0,area,30,0,'#000'));
+ const clockOpacity=clock*(mode===2?1:modeAlpha(phase));
+ if(clockOpacity)drawClock(area-1+(mode===2?0:(area-viewport)*(1-f)),true,clockOpacity);
+ ctx.restore();ctx.restore();
  if(!clockHeld()&&(remaining!==requestedRemaining||(!clockMotion&&clockW!==clockWidths[+remaining])))wake();
  youtube(i);
 }
 function setMode(next){
  cancel();
- if(mode!==next){
-  last=now();transition=reduced.matches?null:{from:mode,at:now(),d:(next===2||mode===2) ? .24 : .44};
-  if(next!==1&&$('#long').checked){$('#long').checked=false;chapters[10][1]=originalTitle;resize()}
-  mode=next;resetPan();expanded=null;correction=fillEdge=null;
+ if((transition?.target??mode)!==next){
+  last=now();
+  const from=transition?.phase??mode;
+  if(reduced.matches){transition=null;showMode(next)}
+  else if(next===2||mode===2||(transition?.swap&&from===mode)){
+   transition={swap:true,target:next,at:last,phase:from,clock:transition?.clock??1,level:transition?.level??1};
+  }else{
+   transition={from,phase:from,at:last,initial:transition?.level??1,d:resizeSeconds*Math.abs(next-from)};
+   showMode(next);
+  }
  }
- $('#longOption').hidden=mode!==1;
- modes.forEach((b,i)=>b.setAttribute('aria-pressed',mode===i));
+ $('#longOption').hidden=next!==1;
+ modes.forEach((b,i)=>b.setAttribute('aria-pressed',next===i));
  $('#hint').textContent=[
   tr('Tap a chapter to jump. Hold or drag for precise seeking.','챕터를 누르면 시작점으로, 길게 누르거나 드래그하면 원하는 시점으로 이동합니다.'),
   tr('Drag a long title to read it. Tap the clock to switch to remaining time.','긴 제목은 좌우로 밀어 읽고, 시간을 누르면 남은 시간으로 전환할 수 있습니다.'),
   tr('Swipe to browse, tap to jump, or hold a card and drag within that chapter.','좌우로 밀어 탐색하고, 카드를 길게 누른 채 드래그하면 해당 챕터 안에서 이동합니다.')
- ][mode];
+ ][next];
  paint();
 }
 refreshDemo=()=>{
  graph.setAttribute('aria-label',tr('YouTube preview timeline','유튜브 미리보기 재생바'));
  $bar.setAttribute('aria-label',tr('Touch Bar preview. Space to play, arrows to seek, T to toggle time in wide or carousel.','터치바 미리보기. 스페이스로 재생, 방향키로 탐색, 와이드와 캐러셀에서 T로 시간 전환'));
  if($('#long').checked){updateExample();resize()}
- setMode(mode);
+ setMode(transition?.target??mode);
 };
 modes.forEach((b,i)=>b.onclick=()=>setMode(i));
 // Session-local equivalent of adaptive_touch.h. No touch history is uploaded.
@@ -932,7 +1015,8 @@ function finish(e){
  if(c.pan){
   const p=c.pan;p.held=false;
   if(c.seek){
-   expanded.move=motion(value(expanded.move,displayed),0,displayed,.24);
+   const amount=value(expanded.move,displayed);
+   expanded.move=motion(amount,0,displayed,.24*Math.sqrt(amount));
   }else if(c.moved||c.interrupted||c.kind==='title'){
    releasePan(p,c.view,c.len,c.v*ease((.09-(at-c.sample))/.06),displayed);
   }else if(c.index>=0&&x>=0&&x<viewport)time=chapters[c.index][0];
@@ -988,7 +1072,7 @@ for(const el of [graph,$bar]){
 // Let vertical scrolling reach the installation guide. The browser supplies
 // trackpad inertia, so only add the spring if that input crosses an edge.
 $bar.onwheel=e=>{
- if(mode!==2||contact||expanded||total<=viewport||e.ctrlKey||e.metaKey)return;
+ if(mode!==2||transition||contact||expanded||total<=viewport||e.ctrlKey||e.metaKey)return;
  if(!e.shiftKey&&Math.abs(e.deltaY)>=Math.abs(e.deltaX))return;
  const delta=(e.deltaX||e.deltaY)*(e.deltaMode===1?16:e.deltaMode===2?viewport:1);
  if(!delta)return;
@@ -1015,7 +1099,9 @@ if('IntersectionObserver' in window)new IntersectionObserver(([entry])=>{
 }).observe($('.stage'));
 document.addEventListener('visibilitychange',()=>showPreview(!document.hidden&&inView));
 if(reduced.addEventListener)reduced.addEventListener('change',()=>{
- if(reduced.matches)transition=null;
+ if(reduced.matches&&transition){
+  const next=transition.target??mode;transition=null;showMode(next);
+ }
  cancel();resize();
 });
 refreshDemo();resize();window.addEventListener('resize',resize);
@@ -1024,4 +1110,3 @@ if(document.fonts)document.fonts.ready.then(resize);
 </script>
 </body>
 </html>
-

@@ -204,7 +204,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.playButton.accessibilityLabel=NSLocalizedString(@"Play", nil);
     PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
     panel.widthBudget=600;
-    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){d.presentationRetries=0;if(d.transitionStartedAt>0&&d.lastShowAt>=d.transitionStartedAt&&d.timeline.state){NSLog(@"transition %lu panel attached: request-to-attach=%.1fms total=%.1fms",(unsigned long)d.transitionSequence,(CACurrentMediaTime()-d.lastShowAt)*1000,(CACurrentMediaTime()-d.transitionStartedAt)*1000);d.transitionStartedAt=0;d.transitionUntil=0;}}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopTimeFadeTimer];}}};
+    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){d.presentationRetries=0;if(d.transitionStartedAt>0&&d.lastShowAt>=d.transitionStartedAt&&d.timeline.state){NSLog(@"transition %lu panel attached: request-to-attach=%.1fms total=%.1fms",(unsigned long)d.transitionSequence,(CACurrentMediaTime()-d.lastShowAt)*1000,(CACurrentMediaTime()-d.transitionStartedAt)*1000);d.transitionStartedAt=0;d.transitionUntil=0;}}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopFrameDriver];}}};
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.
@@ -368,7 +368,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 - (void)quit:(id)sender {[NSApp terminate:nil];}
 - (void)applicationWillTerminate:(NSNotification *)n {
     [self stopAutoUpdater];self.enabled=NO;self.presentationEpoch++;self.pendingCommand=nil;
-    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];if(self.sessionTimer)dispatch_source_cancel(self.sessionTimer);self.sessionTimer=nil;[self.timeline stopTimeFadeTimer];[self hide];if(self.tray){CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"removeSystemTrayItem:"),@[self.tray]);CBTrayPresence(trayID,NO);}
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];if(self.sessionTimer)dispatch_source_cancel(self.sessionTimer);self.sessionTimer=nil;[self.timeline stopFrameDriver];[self hide];if(self.tray){CBVoidCall(NSTouchBarItem.class,NSSelectorFromString(@"removeSystemTrayItem:"),@[self.tray]);CBTrayPresence(trayID,NO);}
     CBCloseBox(YES);
 }
 @end

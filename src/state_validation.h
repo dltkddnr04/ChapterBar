@@ -8,6 +8,22 @@ static inline BOOL tb_finite_number(id value) {
 static inline BOOL tb_boolean_number(id value) {
     return tb_finite_number(value)&&([value doubleValue]==0||[value doubleValue]==1);
 }
+// Flat pairs of media seconds, bounded just like the TimeRanges reader.
+static inline BOOL tb_valid_buffered(NSArray *ranges,double duration) {
+    if(!ranges)return YES;
+    if(![ranges isKindOfClass:NSArray.class]||ranges.count>2*2048||ranges.count%2)return NO;
+    double previous=0;
+    for(NSUInteger i=0;i<ranges.count;i+=2){
+        NSNumber *a=ranges[i],*b=ranges[i+1];
+        if(!tb_finite_number(a)||!tb_finite_number(b)||
+           CFGetTypeID((__bridge CFTypeRef)a)==CFBooleanGetTypeID()||
+           CFGetTypeID((__bridge CFTypeRef)b)==CFBooleanGetTypeID())return NO;
+        double start=a.doubleValue,end=b.doubleValue;
+        if(start<previous||start>=end||end>duration)return NO;
+        previous=end;
+    }
+    return YES;
+}
 // The bridge is an untrusted JSON boundary. Reject invalid shape before using
 // numeric selectors or indexed subscripting in the AppKit drawing code.
 static inline BOOL tb_valid_state_reusing(id payload,NSDictionary *verified) {
@@ -23,6 +39,7 @@ static inline BOOL tb_valid_state_reusing(id payload,NSDictionary *verified) {
     for(NSString *k in @[@"duration",@"time",@"rate",@"paused",@"seeking"])if(!tb_finite_number(s[k]))return NO;
     double d=[s[@"duration"] doubleValue],t=[s[@"time"] doubleValue];
     if(d<=0||d>1e12||t<0||t>d||fabs([s[@"rate"] doubleValue])>64)return NO;
+    if(!tb_valid_buffered(s[@"buffered"],d))return NO;
     if(!tb_boolean_number(s[@"paused"])||!tb_boolean_number(s[@"seeking"]))return NO;
     if(s[@"scrubbing"]&&!tb_boolean_number(s[@"scrubbing"]))return NO;
     if(s[@"scrubSettling"]&&!tb_boolean_number(s[@"scrubSettling"]))return NO;

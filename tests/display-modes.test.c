@@ -19,6 +19,27 @@ int main(void){
         x=cb_clock_width_step(&edge,102.999,103,6,true,false);
         assert(x==102.999&&cb_clock_width_step(&edge,x,103,7,false,false)==103);
     }
+    for(int i=0;i<=1000;i++){
+        double p=i/1000.;
+        assert(cb_mode_label_alpha(p)*cb_mode_label_alpha(1-p)==0);
+        if(p<=.47)assert(cb_mode_label_alpha(1-p)>0);
+        if(p>=.53)assert(cb_mode_label_alpha(p)>0);
+    }
+    // One visible mode at a time. Retarget exactly when only the shared
+    // clock remains, and make sure even a late frame stops at zero.
+    CBModeFade modeFade={1,1};
+    assert(cb_mode_fade_step(&modeFade,true,true,.3)&&modeFade.body==0&&modeFade.clock==1);
+    assert(!cb_mode_fade_step(&modeFade,true,false,.06)&&modeFade.body==0&&fabs(modeFade.clock-.5)<1e-8);
+    assert(cb_mode_fade_step(&modeFade,true,false,.2)&&modeFade.body==0&&modeFade.clock==0);
+    assert(cb_mode_fade_step(&modeFade,false,false,.3)&&modeFade.body==1&&modeFade.clock==1);
+    for(int i=1;i<=10000;i++){
+        bool out=(i/9)%2,shared=(i/5)%3==1;
+        CBModeFade was=modeFade;
+        bool done=cb_mode_fade_step(&modeFade,out,shared,(i%37+1)/1200.);
+        assert(modeFade.body>=0&&modeFade.body<=modeFade.clock&&modeFade.clock<=1);
+        assert(out?modeFade.body<=was.body:modeFade.body>=was.body);
+        if(done)assert(out?modeFade.body==0&&(shared||modeFade.clock==0):modeFade.body==1);
+    }
     CBWideFade fade={0};
     assert(cb_wide_fade_step(&fade,false,0)&&fade.alpha==1&&!cb_wide_fade_active(fade));
     assert(!cb_wide_fade_step(&fade,false,1)&&fade.phase==CB_WIDE_OUT&&fade.alpha==1);
@@ -32,6 +53,8 @@ int main(void){
     assert(!cb_wide_fade_step(&fade,true,2+CB_FADE_OUT_SECONDS*.5)&&fade.phase==CB_WIDE_IN);
     assert(!cb_wide_fade_step(&fade,false,2+CB_FADE_OUT_SECONDS*.5)&&fabs(fade.alpha-.5)<1e-8);
     assert(cb_wide_fade_step(&fade,false,2+CB_FADE_OUT_SECONDS)&&fade.alpha==0);
+    assert(cb_wide_fade_step(&fade,false,2.42)&&fade.phase==CB_WIDE_IN&&fade.alpha==0);
+    assert(!cb_wide_fade_step(&fade,true,2.52)&&fabs(fade.alpha-.5)<1e-8);
     int shown=0;fade=(CBWideFade){0};
     for(int i=0;i<5000;i++){
         int requested=(i/7)%13;bool initial=!fade.valid;
@@ -80,23 +103,31 @@ int main(void){
     }
     assert(fabs(shortText.offset-75)<1e-8&&shortText.atEnd);
     for(int i=33;i<44;i++)assert(fabs(cb_marquee_step(&shortText,175,100,i*.25)-75)<1e-8);
-    // End dwell expires at 11s: reset in one frame, no reverse motion.
-    assert(cb_marquee_step(&shortText,175,100,11)==0&&!shortText.atEnd);
+    // The end must disappear completely before a single pixel of the
+    // beginning returns, even if the compositor misses the midpoint.
+    assert(cb_marquee_step(&shortText,175,100,11)==75&&cb_marquee_alpha(shortText)==1);
+    assert(cb_marquee_step(&shortText,175,100,11.06)==75&&fabs(cb_marquee_alpha(shortText)-.5)<1e-8);
+    assert(cb_marquee_step(&shortText,175,100,11.12)==0&&cb_marquee_alpha(shortText)==0);
+    assert(cb_marquee_step(&shortText,175,100,11.18)==0&&fabs(cb_marquee_alpha(shortText)-.5)<1e-8);
+    assert(cb_swap_step(-.3,.2,CB_SWAP_FADE_SECONDS)==0);
+    assert(cb_marquee_step(&shortText,175,100,11.24)==0&&!shortText.atEnd);
     for(int i=45;i<=56;i++)assert(cb_marquee_step(&shortText,175,100,i*.25)<1e-8);
-    assert(fabs(cb_marquee_step(&shortText,175,100,14.25)-3.75)<1e-8);
+    assert(fabs(cb_marquee_step(&shortText,175,100,14.49)-3.75)<1e-8);
     assert(cb_marquee_step(&shortText,150,200,14.5)==0&&!shortText.valid);
     CBMarquee sleeping={0};assert(cb_marquee_step(&sleeping,175,100,0)==0);
     assert(cb_marquee_step(&sleeping,175,100,3)==0);assert(fabs(cb_marquee_step(&sleeping,175,100,3.1)-1.5)<1e-8);
+    assert(fabs(cb_marquee_step(&sleeping,175,100,42)-1.5)<1e-8);
+    assert(fabs(cb_marquee_step(&sleeping,175,100,42.1)-3)<1e-8);
     // Different overflow lengths still produce the same point velocity.
     CBMarquee loop={0};double prev=0;int jumps=0;
     for(int i=0;i<=3600;i++){
         double now=i/60.0,x=cb_marquee_step(&loop,176,100,now);
-        if(x<prev-1e-8){assert(x==0&&fabs(prev-76)<1e-8);jumps++;}
+        if(x<prev-1e-8){assert(x==0&&fabs(prev-76)<1e-8&&cb_marquee_alpha(loop)==0);jumps++;}
         else assert(x-prev<=CB_MARQUEE_SPEED/60.0+1e-8);
         prev=x;
     }
     assert(jumps>=3);
-    puts("PASS: carousel neighbor peek, one-way constant speed marquee, endpoint dwell and instantaneous reset");
+    puts("PASS: carousel neighbor peek, one-way constant speed marquee, endpoint dwell and sequential fade");
     assert(cb_carousel_center(200,500,20)==0);
     assert(cb_carousel_center(200,500,480)==-300);
     assert(cb_carousel_center(200,500,250)==-150);
@@ -169,6 +200,23 @@ int main(void){
     double at=cb_motion_value(m,1.2);cb_motion_target(&m,40,1.2,CB_WIDE_RESIZE_SECONDS,false);
     assert(fabs(cb_motion_value(m,1.2)-at)<1e-8&&cb_motion_value(m,2)==40);
     assert(!cb_motion_active(m,2));
+    // Same-direction changes maintain velocity. Even a tiny remaining
+    // distance or rapid reversal cannot overshoot the new destination.
+    m=cb_motion_between(0,120,0,.4,0);
+    double v=cb_motion_velocity(m,.2);
+    cb_motion_target(&m,240,.2,.4,false);
+    assert(fabs(v-450)<1e-8&&fabs(cb_motion_velocity(m,.2)-v)<1e-8);
+    for(int i=1;i<200;i++){
+        double t=.2+i*.013,from=cb_motion_value(m,t),to=from+(i%3==0?-.22:11);
+        cb_motion_target(&m,to,t,.38,false);
+        assert(fabs(cb_motion_value(m,t)-from)<1e-8);
+        double last=from;
+        for(int j=1;j<=100;j++){
+            double p=cb_motion_value(m,t+.0038*j);
+            assert((p-last)*(to-from)>=-1e-8&&p>=fmin(from,to)-1e-8&&p<=fmax(from,to)+1e-8);
+            last=p;
+        }
+    }
     CBCardGeometry cards[]={{0,40},{46,54},{106,30}};
     assert(cb_card_at(cards,3,39)==0&&cb_card_at(cards,3,43)==-1&&cb_card_at(cards,3,46)==1);
     assert(cb_first_card_after(NULL,0,0)==0&&cb_card_at(NULL,0,0)==-1);

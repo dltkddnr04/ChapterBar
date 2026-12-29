@@ -18,6 +18,8 @@ Try all three modes in the browser, even without a Touch Bar. Drag either the pr
 
 Choose **ChapterBar → Display Mode** in the menu bar. ChapterBar remembers your selection across launches.
 
+In Timeline and Wide, white marks what you’ve played, medium gray shows what Safari has buffered, and dark gray shows what hasn’t loaded yet.
+
 ### Timeline · Default
 
 The screenshot above shows the entire video, split into chapters with a replay heatmap. Tap a chapter to jump to its start, or press and hold, then drag to find a specific moment.

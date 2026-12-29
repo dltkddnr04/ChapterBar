@@ -85,6 +85,9 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
     [NSGraphicsContext restoreGraphicsState];
     return strip;
 }
+@interface Timeline (FrameDriver)
+- (void)animateFrameAt:(double)now;
+@end
 @interface CBRenderPlane:NSView
 @property(weak) Timeline *owner;
 @property BOOL staticPlane;
@@ -93,17 +96,18 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
 - (BOOL)isOpaque{return self.staticPlane;}
 - (NSView *)hitTest:(NSPoint)point{return nil;}
 - (void)drawRect:(NSRect)dirty{if(self.staticPlane)[self.owner drawStatic];else [self.owner drawDynamic];}
-- (void)scrollFrame:(CADisplayLink *)link API_AVAILABLE(macos(14.0)){
+- (void)displayFrame:(CADisplayLink *)link API_AVAILABLE(macos(14.0)){
     // A display link retains its target. The plane only holds a weak owner.
     Timeline *view=self.owner;
     if(!view.window){[link invalidate];return;}
-    view.needsDisplay=YES;
+    [view animateFrameAt:CACurrentMediaTime()];
 }
 @end
 // Only a small, display-only interface crosses the Swift/AppKit boundary.
 @protocol CBReadingSurface
 - (CGFloat)readingWidthForTotal:(NSString *)total;
 - (CGFloat)readingInsetForRemaining:(BOOL)remaining;
+- (double)signTransitionDuration;
 - (void)updateReading:(NSString *)text elapsed:(NSInteger)seconds remaining:(BOOL)remaining animate:(BOOL)animate;
 - (void)resetReading;
 @end
@@ -121,7 +125,7 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
 }
 @end
 @interface Timeline ()
-@property(strong) CADisplayLink *scrollLink API_AVAILABLE(macos(14.0));
+@property(strong) CADisplayLink *frameLink API_AVAILABLE(macos(14.0));
 @property(strong) NSBitmapImageRep *labelStrip,*suffixStrip;
 @property(copy) NSString *suffixText;
 @property NSRect suffixRect;
@@ -148,20 +152,26 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
 @property(strong) NSView<CBReadingSurface> *readingSurface;
 @property NSInteger readingSeconds;
 @property BOOL readingCanRoll;
-@property double clockFrom,clockStarted,clockPhase;
+@property double clockLast,clockPhase;
 @property BOOL displayedRemaining;
 @property uint64_t clockTotalSeconds;
 @property(copy) NSString *clockTotalLabel;
 @property CGFloat clockReservedWidth;
-@property(strong) NSCache<NSString *,NSNumber *> *titleWidths,*bottomWidths,*firstGlyphWidths;
+@property(strong) NSCache<NSString *,NSNumber *> *titleWidths,*bottomWidths;
+@property(strong) NSCache<NSString *,NSValue *> *firstGlyphWidths;
 @property(strong) NSCache<NSString *,NSArray *> *bottomFits;
+@property(strong) NSCache<NSString *,id> *bottomLines;
+@property(strong) NSMutableDictionary<NSNumber *,NSNumber *> *returningLabels;
+@property double otherLabelScale;
 @property(strong) NSOperationQueue *heatDecodeQueue;
 @property(copy) NSString *heatDecodeToken;
 @property NSUInteger heatDecodeGeneration;
 @property double heatDecodeRetryAt;
 @property(strong) NSImage *heatPrevious;
-@property(strong) NSTimer *heatFadeTimer;
-@property double heatFadeStart;
+@property double modeStart,modeDuration,modeOrigin,modeFadeLast;
+@property BOOL modeFading,modeNeedsFrames;
+@property CBModeFade modeFade;
+@property double heatFadeLast,heatPhase;
 @end
 @implementation Timeline
 - (void)selectRemainingTime:(BOOL)remaining {
@@ -176,14 +186,18 @@ static NSBitmapImageRep *CBRenderStrip(NSSize size,CGFloat scale,void (^draw)(vo
     // Continue showing each new time, then apply only the latest format.
     BOOL remaining=_modeClockHeld&&_cachedClock?_displayedRemaining:_remainingTime;
     if(remaining!=_displayedRemaining){
-        double now=CACurrentMediaTime();
-        _clockFrom=_clockFading?cb_clock_phase(_clockFrom,_displayedRemaining,now-_clockStarted):(_displayedRemaining?1:-1);
-        _clockStarted=now;
+        if(!_clockFading)_clockPhase=_displayedRemaining?1:-1;
+        _clockLast=CACurrentMediaTime();
         _clockFading=(_renderedMode==CB_MODE_TIMELINE||!_readingSurface)&&_cachedClock&&self.window&&!self.reduceScrollMotion;
         _displayedRemaining=remaining;
     }
     double target=remaining?1:-1;
-    self.clockPhase=self.clockFading?cb_clock_phase(self.clockFrom,remaining,CACurrentMediaTime()-self.clockStarted):target;
+    if(_clockFading&&self.reduceScrollMotion)_clockFading=NO;
+    if(_clockFading){
+        double now=CACurrentMediaTime();
+        _clockPhase=cb_clock_phase(_clockPhase,remaining,now-_clockLast);
+        _clockLast=now;
+    }else _clockPhase=target;
     if(self.clockPhase==target)self.clockFading=NO;
     BOOL shown=self.clockPhase>0;
     if(self.readingSurface && self.renderedMode!=CB_MODE_TIMELINE){
@@ -250,14 +264,17 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
     drawUpperLabel(suffix,rect,attr,alpha);
 }
 - (void)drawClockLabel:(NSString *)label rect:(NSRect)rect attributes:(NSDictionary *)attributes alpha:(CGFloat)alpha upper:(BOOL)upper {
-    if(alpha<=0||NSWidth(rect)<=0){[self resetReadingSurface];return;}
+    if(alpha<=0||NSWidth(rect)<=0){if(!upper)[self resetReadingSurface];return;}
     if(!upper && _readingSurface && label==_cachedClock){
         NSView<CBReadingSurface> *surface=_readingSurface;
         CGFloat visibility=alpha*fabs(_clockPhase);
-        BOOL animate=_readingCanRoll&&!surface.hidden&&!_clockFading&&visibility==1;
         BOOL remaining=_clockPhase>0;
-        BOOL update=surface.hidden || _sentReading!=_cachedReading || _sentSeconds!=_readingSeconds ||
-                    _sentRemaining!=remaining || _sentAnimate!=animate;
+        BOOL changed=surface.hidden||_sentReading!=_cachedReading||_sentSeconds!=_readingSeconds||_sentRemaining!=remaining;
+        // A moving label only changes position and opacity. Keep its live
+        // digits instead of creating a scrub atlas to repaint the same time.
+        BOOL continuing=_resizingTrack&&_sentAnimate&&!changed;
+        BOOL animate=_readingCanRoll&&!surface.hidden&&!_clockFading&&(visibility==1||continuing);
+        BOOL update=changed||_sentAnimate!=animate;
         if(!update && !_clockFading && _sentAlpha==alpha && NSEqualRects(_sentRect,rect) &&
            _sentAttributes==attributes)return;
         _sentAlpha=alpha;_sentRect=rect;_sentAttributes=attributes;
@@ -280,6 +297,12 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
         if(surface.alphaValue!=visibility)surface.alphaValue=visibility;
         if(update){
             [surface updateReading:_cachedReading elapsed:_readingSeconds remaining:remaining animate:animate];
+            // Layout and the Swift wave start in this same frame. End the
+            // expansion with the departing sign, even on a one-digit wave.
+            if(animate&&_sentRemaining&&!remaining&&_clockMotion.from>_clockMotion.to&&
+               _clockMotion.duration==CB_CLOCK_RELEASE_SECONDS){
+                _clockMotion.duration=surface.signTransitionDuration;
+            }
             _sentReading=_cachedReading;_sentSeconds=_readingSeconds;
             _sentRemaining=remaining;_sentAnimate=animate;
         }
@@ -319,89 +342,118 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
         self.modeTrackRect=NSZeroRect;self.carouselViewport=NSZeroRect;
     }
     [super setFrameSize:size];self.staticView.frame=self.bounds;self.dynamicView.frame=self.bounds;self.staticView.needsDisplay=YES;self.dynamicView.needsDisplay=YES;}
+- (BOOL)modeTransitionActive {return _resizingTrack||_modeFading;}
 - (void)showMode:(CBDisplayMode)mode {
     if(self.renderedMode==mode)return;
     _wideHeatStrip=nil;
     if(mode==CB_MODE_TIMELINE)[self resetReadingSurface];
-    [self stopTimeFadeTimer];self.renderedMode=mode;
-    [self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];
+    BOOL shared=_renderedMode!=CB_MODE_TIMELINE&&mode!=CB_MODE_TIMELINE;
+    self.renderedMode=mode;
+    [self resetModeLayoutKeepingClock:shared];
+    if(!self.resizingTrack){tb_time_fade_reset(&_timeFade);[self resetChapterFade];}
     self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
-// Fade labels at the two endpoints. Only the track moves in between.
+// Move over the full interval. Each set of labels follows its edge while
+// there is room, so neither endpoint needs a stationary phase.
 - (double)modeLabelAlpha {
-    if(!self.resizingTrack)return 1;
-    double p=self.resizeProgress;
-    return self.renderedMode==CB_MODE_TIMELINE?fmax(0,1-4*p):fmax(0,4*p-3);
+    return self.resizingTrack?cb_mode_label_alpha(self.resizeProgress):1;
 }
 - (void)applyResizeProgress:(double)p {
-    self.resizingTrack=YES;self.resizeProgress=p;
-    double u=tb_clamp((p-.25)*2,0,1);
-    self.wideFraction=u*u*(3-2*u);
-    [self showMode:p<=.25?CB_MODE_TIMELINE:CB_MODE_WIDE];
-    self.needsDisplay=YES;
+    self.resizeProgress=p;self.wideFraction=cb_label_ease(p);
+}
+// The front plane contains the track or cards. The native clock and its
+// suffix are siblings. Keep them outside a Wide <-> Carousel fade. Legacy
+// clocks are drawn inline, so only that path needs a local opacity group.
+- (void)applyModeFade {
+    double clock=cb_label_ease(_modeFade.clock),body=cb_label_ease(_modeFade.body);
+    double relative=clock>0?fmin(1,body/clock):1;
+    if(self.alphaValue!=clock)self.alphaValue=clock;
+    if(_readingSurface){
+        if(self.dynamicView.alphaValue!=relative)self.dynamicView.alphaValue=relative;
+    }else self.contentFade=1-relative;
 }
 - (void)finishModeTransition {
-    [self.modeTransitionTimer invalidate];self.modeTransitionTimer=nil;
-    self.resizingTrack=NO;self.alphaValue=1;self.contentFade=0;
-    [self showMode:_displayMode];self.needsDisplay=YES;
+    if(_modeFading){
+        _modeFade=(CBModeFade){1,1};
+        [self applyModeFade];
+        _modeFading=NO;
+    }
+    [self showMode:_displayMode];
+    if(_displayMode==CB_MODE_TIMELINE)[self resetReadingSurface];
+    self.resizingTrack=NO;self.needsDisplay=YES;
 }
 - (void)setDisplayMode:(CBDisplayMode)mode {
     mode=cb_display_mode(mode);if(_displayMode==mode)return;
     [self.carouselMeasurement cancel];self.carouselMeasurement=nil;
-    [self cancelInput];_displayMode=mode;
-    [self.modeTransitionTimer invalidate];self.modeTransitionTimer=nil;
-    if(!self.window||[self.state[@"duration"] doubleValue]<=0||
-       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion){
+    // A passive marquee or coast continues until the outgoing content
+    // disappears. Only a live contact needs cancellation at request time.
+    if(self.dragging||self.clockTracking||self.carouselTracking||self.carouselScrubbing||
+       self.titleScroll.tracking||self.touchIdentity||self.scrubGesture)[self cancelInput];
+    _displayMode=mode;
+    if(!self.window||[self.state[@"duration"] doubleValue]<=0||self.reduceScrollMotion){
         [self finishModeTransition];return;
     }
-    // Keep the requested mode available to the menu while the old view fades.
-    CBDisplayMode source=self.renderedMode;
-    if(mode==CB_MODE_CAROUSEL&&source!=mode)[self prepareCarouselTitles];
-    double initialAlpha=self.alphaValue;
-    double initialFade=self.contentFade;
-    BOOL sharedClock=!self.resizingTrack&&source!=CB_MODE_TIMELINE&&mode!=CB_MODE_TIMELINE;
-    double startProgress=self.resizingTrack?self.resizeProgress:(source==CB_MODE_WIDE?1:0);
-    BOOL resize=mode!=CB_MODE_CAROUSEL&&source!=CB_MODE_CAROUSEL;
-    double endProgress=mode==CB_MODE_WIDE?1:0;
-    double duration=resize?fmax(.01,.44*fabs(endProgress-startProgress)):.24;
-    if(resize)[self applyResizeProgress:startProgress];
-    double start=CACurrentMediaTime();
-    __weak Timeline *weakSelf=self;
-    self.modeTransitionTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
-        Timeline *view=weakSelf;
-        if(!view||view.modeTransitionTimer!=timer){[timer invalidate];return;}
-        double t=(CACurrentMediaTime()-start)/duration;
-        if(!view.window||t>=1){[view finishModeTransition];return;}
-        if(resize){
-            [view applyResizeProgress:startProgress+(endProgress-startProgress)*t];
-            view.alphaValue=initialAlpha+(1-initialAlpha)*t;
-            view.contentFade=initialFade*(1-t);
-        }else if(sharedClock){
-            // Leave the common clock outside the fading content group.
-            view.alphaValue=initialAlpha+(1-initialAlpha)*t;
-            if(source==mode)view.contentFade=initialFade*(1-t);
-            else if(t<.5)view.contentFade=initialFade+(1-initialFade)*2*t;
-            else{
-                [view showMode:mode];
-                view.contentFade=2*(1-t);
+    if(mode!=CB_MODE_CAROUSEL&&_renderedMode!=CB_MODE_CAROUSEL&&(!_modeFading||_resizingTrack)){
+        _modeOrigin=_resizingTrack?_resizeProgress:(_renderedMode==CB_MODE_WIDE?1:0);
+        double distance=fabs((mode==CB_MODE_WIDE?1:0)-_modeOrigin);
+        if(distance<.001&&!_modeFading){[self finishModeTransition];return;}
+        if(!_resizingTrack&&mode==CB_MODE_TIMELINE){tb_time_fade_reset(&_timeFade);[self resetChapterFade];}
+        _modeDuration=fmax(CB_ANIMATION_FRAME_INTERVAL,CB_WIDE_RESIZE_SECONDS*distance);
+        _resizingTrack=YES;
+        [self applyResizeProgress:_modeOrigin];
+        [self showMode:CB_MODE_WIDE];
+    }else{
+        if(mode==CB_MODE_CAROUSEL&&_renderedMode!=mode)[self prepareCarouselTitles];
+        // Retain the visible layout, even halfway through a resize. A
+        // reversal simply restores it from its current opacity.
+        if(!_modeFading)_modeFade=(CBModeFade){1,1};
+        _modeFading=YES;
+    }
+    _modeStart=_modeFadeLast=CACurrentMediaTime();
+    [self updateFrameDriver:YES];self.needsDisplay=YES;
+}
+- (void)stepModeFadeAt:(double)now {
+    double dt=now-_modeFadeLast;
+    _modeFadeLast=now;
+    BOOL outgoing=_resizingTrack?_displayMode==CB_MODE_CAROUSEL:_renderedMode!=_displayMode;
+    BOOL shared=!_resizingTrack&&_renderedMode!=CB_MODE_TIMELINE&&_displayMode!=CB_MODE_TIMELINE;
+    if(cb_mode_fade_step(&_modeFade,outgoing,shared,dt)){
+        if(outgoing){
+            // Change the only live content at zero. Never composite both modes.
+            _resizingTrack=NO;
+            [self showMode:_displayMode];
+        }else _modeFading=NO;
+    }
+    [self applyModeFade];
+}
+- (void)animateFrameAt:(double)now {
+    if(self.modeTransitionActive){
+        if(self.reduceScrollMotion)[self finishModeTransition];
+        else{
+            if(_modeFading)[self stepModeFadeAt:now];
+            // A cancelled carousel request restores the current track
+            // while it finishes travelling to the requested endpoint.
+            if(_resizingTrack&&_displayMode!=CB_MODE_CAROUSEL){
+                double t=(now-_modeStart)/_modeDuration;
+                double end=_displayMode==CB_MODE_WIDE?1:0;
+                if(t>=1&&!_modeFading)[self finishModeTransition];
+                else [self applyResizeProgress:_modeOrigin+(end-_modeOrigin)*tb_clamp(t,0,1)];
             }
-            view.needsDisplay=YES;
-        }else if(source==mode){
-            view.alphaValue=initialAlpha+(1-initialAlpha)*t;
-        }else if(t<.5){
-            view.alphaValue=initialAlpha*(1-2*t);
-        }else{
-            view.resizingTrack=NO;view.contentFade=0;
-            [view showMode:mode];
-            view.alphaValue=2*t-1;
         }
-    }];
-    [[NSRunLoop mainRunLoop] addTimer:self.modeTransitionTimer forMode:NSRunLoopCommonModes];
+    }
+    if(self.heatPrevious){
+        _heatPhase=cb_swap_step(_heatPhase,now-_heatFadeLast,CB_HEAT_FADE_SECONDS);
+        _heatFadeLast=now;
+        if(self.renderedMode==CB_MODE_CAROUSEL||_heatPhase>=1||self.reduceScrollMotion)[self stopHeatFade];
+        [self invalidateHeatLayer];
+    }
+    // A layer-only fade can reuse both backing stores until the swap.
+    if(!_modeFading||_resizingTrack||_modeNeedsFrames||_contentFade>0)self.needsDisplay=YES;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
     if((self=[super initWithFrame:frame])){
-        self.wantsLayer=YES;
+        self.wantsLayer=YES;self.layer.masksToBounds=YES;
         CBRenderPlane *back=[[CBRenderPlane alloc] initWithFrame:self.bounds];back.owner=self;back.staticPlane=YES;back.wantsLayer=YES;back.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         CBRenderPlane *front=[[CBRenderPlane alloc] initWithFrame:self.bounds];front.owner=self;front.wantsLayer=YES;front.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         self.staticView=back;self.dynamicView=front;[self addSubview:back];[self addSubview:front];
@@ -427,43 +479,61 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
     }
     return self;
 }
-- (void)resetChapterFade {tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;}
-- (void)stopTimeFadeTimer {
-    if(@available(macOS 14.0,*)){[self.scrollLink invalidate];self.scrollLink=nil;}
-    [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;
+- (void)resetChapterFade {
+    tb_chapter_reset(&_chapterFade);self.shownChapterTitle=nil;self.otherChapterTitle=nil;
+    _returningLabels=nil;_otherLabelScale=1;
+}
+- (void)stopFrameDriver {
+    if(@available(macOS 14.0,*)){[self.frameLink invalidate];self.frameLink=nil;}
+    [self.frameTimer invalidate];self.frameTimer=nil;
     [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0;
 }
-- (void)updateTimeFadeTimer:(BOOL)needed {
-    if(!self.window){[self stopTimeFadeTimer];return;}
+- (void)updateFrameDriver:(BOOL)needed {
+    if(!self.window){[self stopFrameDriver];return;}
+    if(needed&&self.modeWakeTimer){
+        [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0;
+    }
     if(@available(macOS 14.0,*)){
-        if(needed&&(self.carouselPan.running||self.titleScroll.pan.running)){
-            if(self.scrollLink)return;
+        if(needed){
+            if(self.frameLink)return;
             // A remote Touch Bar view need not be on a display. Use a
-            // screen clock for coasting only, capped at the bar's cadence.
+            // single screen clock for active effects at the bar's cadence.
             NSScreen *screen=self.window.screen?:NSScreen.mainScreen;
             if(screen.maximumFramesPerSecond>=60){
-                self.scrollLink=[screen displayLinkWithTarget:self.dynamicView selector:@selector(scrollFrame:)];
-                if(self.scrollLink){
-                    [self.timeFadeTimer invalidate];self.timeFadeTimer=nil;
-                    self.scrollLink.preferredFrameRateRange=CAFrameRateRangeMake(60,60,60);
-                    [self.scrollLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+                self.frameLink=[screen displayLinkWithTarget:self.dynamicView selector:@selector(displayFrame:)];
+                if(self.frameLink){
+                    [self.frameTimer invalidate];self.frameTimer=nil;
+                    self.frameLink.preferredFrameRateRange=CAFrameRateRangeMake(60,60,60);
+                    [self.frameLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
                     return;
                 }
             }
-        }else if(self.scrollLink){
-            [self.scrollLink invalidate];self.scrollLink=nil;
+        }else if(self.frameLink){
+            [self.frameLink invalidate];self.frameLink=nil;
         }
     }
-    if(!needed){[self.timeFadeTimer invalidate];self.timeFadeTimer=nil;return;}
-    if(self.timeFadeTimer)return;
+    if(!needed){[self.frameTimer invalidate];self.frameTimer=nil;return;}
+    if(self.frameTimer)return;
     __weak Timeline *weakSelf=self;
-    self.timeFadeTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
-        Timeline *view=weakSelf;if(!view||!view.window){[timer invalidate];if(view.timeFadeTimer==timer)view.timeFadeTimer=nil;return;}view.needsDisplay=YES;
+    self.frameTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
+        Timeline *view=weakSelf;if(!view||!view.window){[timer invalidate];if(view.frameTimer==timer)view.frameTimer=nil;return;}
+        [view animateFrameAt:CACurrentMediaTime()];
     }];
-    [[NSRunLoop mainRunLoop] addTimer:self.timeFadeTimer forMode:NSRunLoopCommonModes];
+    [[NSRunLoop mainRunLoop] addTimer:self.frameTimer forMode:NSRunLoopCommonModes];
 }
 - (void)scheduleFrameAt:(double)now continuous:(BOOL)continuous time:(double)t pointsPerSecond:(double)speed chapterEnd:(double)end {
+    BOOL dragAdvanced=_dragging&&self.moved&&t==_dragTime&&t!=_modeFrameTime;
+    _modeFrameTime=t;
     self.modeNextFrameTime=0;
+    // In Wide a moving finger already invalidates the track. Allow one
+    // frame for the next sample, then resume the title fade if input stops.
+    if(continuous&&_renderedMode==CB_MODE_WIDE&&dragAdvanced&&!self.modeTransitionActive&&!self.heatPrevious){
+        if(self.modeWakeAt<=0||self.modeWakeAt>now+CB_ANIMATION_FRAME_INTERVAL)
+            self.modeWakeAt=now+CB_ANIMATION_FRAME_INTERVAL;
+        continuous=NO;
+    }
+    _modeNeedsFrames=continuous||speed>0||self.modeWakeAt>0||self.heatPrevious!=nil;
+    continuous=continuous||self.modeTransitionActive||self.heatPrevious!=nil;
     if(!continuous&&speed>0){
         double rate=[self.state[@"rate"] doubleValue];
         double delay=cb_playback_delay(t,rate,speed,end);
@@ -473,12 +543,11 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
             delay=fmin(delay,CB_CLOCK_PREFLIGHT_SECONDS-CB_FADE_OUT_SECONDS-CB_ANIMATION_FRAME_INTERVAL);
         if(delay<=CB_ANIMATION_FRAME_INTERVAL)continuous=YES;
         else {
-            self.modeFrameTime=t;
             self.modeNextFrameTime=fmin(t+delay*rate,fmin(floor(t)+1,end));
             if(self.modeWakeAt<=0||now+delay<self.modeWakeAt)self.modeWakeAt=now+delay;
         }
     }
-    [self updateTimeFadeTimer:continuous];
+    [self updateFrameDriver:continuous];
     BOOL needsWake=!continuous&&self.window&&self.modeWakeAt>now;
     if(self.modeWakeTimer&&(!needsWake||fabs(self.modeScheduledWakeAt-self.modeWakeAt)>.001)){
         [self.modeWakeTimer invalidate];self.modeWakeTimer=nil;self.modeScheduledWakeAt=0;
@@ -509,7 +578,11 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
             }
         }
     }
-    self.clockFading=NO;self.clockTracking=NO;[self finishModeTransition];if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];[self stopTimeFadeTimer];[self resetModeLayout];tb_time_fade_reset(&_timeFade);[self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
+    self.clockFading=NO;self.clockTracking=NO;
+    [self finishModeTransition];[self stopHeatFade];
+    if(self.dragging||self.carouselTracking||self.carouselScrubbing)[self cancelInput];
+    [self stopFrameDriver];[self resetModeLayout];tb_time_fade_reset(&_timeFade);
+    [self resetChapterFade];self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 - (void)viewDidChangeBackingProperties {
     [super viewDidChangeBackingProperties];
@@ -528,7 +601,7 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
     self.heatDecodeGeneration++;[self.heatDecodeQueue cancelAllOperations];
     self.heatDecodeToken=nil;self.heatDecodeRetryAt=0;
     [self stopHeatFade];
-    [self cancelInput];[self clearPending];[self stopTimeFadeTimer];[self resetModeLayout];
+    [self cancelInput];[self clearPending];[self stopFrameDriver];[self resetModeLayout];
     tb_time_fade_reset(&_timeFade);[self resetChapterFade];
     _labelGeometry=nil;_labelStrip=nil;_emptyLabels=nil;
     _suffixStrip=nil;_suffixText=nil;
@@ -538,7 +611,7 @@ static CGFloat CBLeadingInk(NSString *text,NSDictionary *attributes){
     self.clockTotalLabel=nil;self.clockReservedWidth=0;
     _cachedClock=nil;_cachedReading=nil;_cachedTotal=nil;
     [self.titleWidths removeAllObjects];[self.bottomWidths removeAllObjects];
-    [self.firstGlyphWidths removeAllObjects];[self.bottomFits removeAllObjects];
+    [self.firstGlyphWidths removeAllObjects];[self.bottomFits removeAllObjects];[self.bottomLines removeAllObjects];
     self.state=nil;self.heatImage=nil;self.heatImageKey=nil;self.geometrySegments=nil;self.geometryMask=nil;self.geometryTrack=nil;self.geometryChapters=nil;self.received=0;self.staticView.needsDisplay=YES;self.needsDisplay=YES;
 }
 // Polling and painting have separate cadences. A newer media sample within the
@@ -692,7 +765,11 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
     }
     BOOL redraw=![self canReusePlaybackFrame:obj];
     self.state=obj;self.received=now;
-    if(self.renderedMode==CB_MODE_TIMELINE&&(previous!=obj[@"chapters"]||durationChanged))self.staticView.needsDisplay=YES;
+    if(self.renderedMode==CB_MODE_TIMELINE){
+        if(previous!=obj[@"chapters"]||durationChanged)self.staticView.needsDisplay=YES;
+        else if(!CBFieldEqual(oldState,obj,@"buffered"))
+            [self.staticView setNeedsDisplayInRect:NSMakeRect(0,11,NSWidth(self.bounds),5)];
+    }else if(self.renderedMode==CB_MODE_WIDE&&!redraw)redraw=!CBFieldEqual(oldState,obj,@"buffered");
     if(oldHeat!=self.heatImage)[self invalidateHeatLayer];
     if(redraw)self.needsDisplay=YES;
 }
@@ -719,7 +796,9 @@ NSData *CBTrackSegments(NSArray *chapters,double x,double span,double duration,N
     }
     return data;
 }
-enum { CBPathBatchSize=32 };
+// Cache the full path for short timelines. On moving or dense tracks,
+// smaller batches keep the cost of sorting subpixel edges bounded.
+enum { CBFullPathLimit=32, CBPathBatchSize=12 };
 static NSBezierPath *CBHeatMask(NSData *geometry){
     const TBSegment *segments=geometry.bytes;
     NSBezierPath *mask=[NSBezierPath bezierPath];
@@ -733,40 +812,35 @@ static NSBezierPath *CBHeatMask(NSData *geometry){
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
     NSArray *cs=CBTimelineChapters(self.state);
     if(self.geometryChapters!=cs||self.geometryWidth!=w||self.geometryDuration!=d||!self.geometrySegments){
-        self.geometryTrack=cs.count<=CBPathBatchSize?[NSBezierPath bezierPath]:nil;
+        self.geometryTrack=cs.count<=CBFullPathLimit?[NSBezierPath bezierPath]:nil;
         self.geometrySegments=CBTrackSegments(cs,tb_axis_left(),tb_axis_span(w),d,self.geometryTrack);
         self.geometryChapters=cs;self.geometryWidth=w;self.geometryDuration=d;self.geometryMask=nil;
     }
     return cs;
 }
-- (void)stopHeatFade {
-    [self.heatFadeTimer invalidate];self.heatFadeTimer=nil;self.heatPrevious=nil;
-}
+- (void)stopHeatFade {self.heatPrevious=nil;}
 - (void)startHeatFade:(NSImage *)prior {
-    [self stopHeatFade];
-    if(!self.window||self.renderedMode==CB_MODE_CAROUSEL)return;
-    self.heatPrevious=prior;self.heatFadeStart=CACurrentMediaTime();
-    __weak Timeline *weakSelf=self;
-    self.heatFadeTimer=[NSTimer timerWithTimeInterval:CB_ANIMATION_FRAME_INTERVAL repeats:YES block:^(NSTimer *timer){
-        Timeline *view=weakSelf;
-        if(!view||view.heatFadeTimer!=timer){[timer invalidate];return;}
-        if(!view.window||view.renderedMode==CB_MODE_CAROUSEL||CACurrentMediaTime()-view.heatFadeStart>=CB_FADE_IN_SECONDS)[view stopHeatFade];
-        [view invalidateHeatLayer];
-    }];
-    [[NSRunLoop mainRunLoop] addTimer:self.heatFadeTimer forMode:NSRunLoopCommonModes];
+    if(!self.window||self.renderedMode==CB_MODE_CAROUSEL||self.reduceScrollMotion){[self stopHeatFade];return;}
+    // A second decode replaces only the pending image. Continue fading
+    // whichever raster is actually visible from its last drawn opacity.
+    double level=_heatPrevious?fabs(_heatPhase):1;
+    if(!_heatPrevious||_heatPhase>=0)_heatPrevious=prior;
+    _heatPhase=_heatPrevious==_heatImage?level:-level;
+    _heatFadeLast=CACurrentMediaTime();
+    [self updateFrameDriver:YES];
 }
 - (void)drawHeatInRect:(NSRect)rect {
-    CGFloat t=self.heatPrevious?MIN(1,MAX(0,(CACurrentMediaTime()-self.heatFadeStart)/CB_FADE_IN_SECONDS)):1;
-    if(self.heatPrevious)[self.heatPrevious drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1-t respectFlipped:YES hints:nil];
-    [self.heatImage drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:t respectFlipped:YES hints:nil];
+    NSImage *image=_heatPrevious&&_heatPhase<0?_heatPrevious:_heatImage;
+    double alpha=_heatPrevious?cb_label_ease(fabs(_heatPhase)):1;
+    if(alpha>0)[image drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:alpha respectFlipped:YES hints:nil];
 }
-// On Wide the heat map shares the live plane with the playhead. Keep one
-// clipped strip at backing resolution while the image and layout are still.
-// During crossfades and track motion the original two-image draw stays live.
-- (void)drawWideHeatInRect:(NSRect)rect moving:(BOOL)moving {
+// A large resize changes the sampling ratio every frame. Hand the compositor
+// only the final 11 pt strip, sampled once from the original at backing scale.
+// A sign-cell resize is small enough for Core Graphics to reuse its sampler.
+- (void)drawWideHeatInRect:(NSRect)rect resizingClock:(BOOL)resizingClock {
     if(!self.wideGeometryMask)self.wideGeometryMask=CBHeatMask(self.wideGeometrySegments);
     CGFloat scale=CGContextConvertSizeToDeviceSpace(NSGraphicsContext.currentContext.CGContext,CGSizeMake(1,0)).width;
-    if(!moving&&!self.heatPrevious&&scale>=1&&scale<=4&&floor(scale)==scale){
+    if(!resizingClock&&!self.heatPrevious&&scale>=1&&scale<=4&&floor(scale)==scale){
         if(!_wideHeatStrip||_wideHeatSource!=self.heatImage||_wideHeatMask!=self.wideGeometryMask||_wideHeatScale!=scale){
             _wideHeatStrip=CBRenderStrip(NSMakeSize(NSWidth(self.bounds),NSHeight(rect)),scale,^{
                 CGContextTranslateCTM(NSGraphicsContext.currentContext.CGContext,0,-NSMinY(rect));
@@ -876,21 +950,42 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     CBPaintBand(segments,count,lo,11,scale,playhead,separate);
     [NSGraphicsContext restoreGraphicsState];
 }
+- (void)drawTrackInRect:(NSRect)band geometry:(NSData *)geometry bars:(NSBezierPath *)bars transient:(BOOL)transient {
+    NSArray *ranges=self.state[@"buffered"];
+    // Wide paints on a transparent plane. Isolate only the 5 pt track on
+    // Timeline's opaque plane so source-atop preserves every gap and corner.
+    NSUInteger count=ranges.count;
+    CGContextRef layer=count&&self.renderedMode==CB_MODE_TIMELINE?NSGraphicsContext.currentContext.CGContext:NULL;
+    if(layer)CGContextBeginTransparencyLayerWithRect(layer,band,NULL);
+    if(bars){[[NSColor colorWithWhite:.28 alpha:1] setFill];[bars fill];}
+    else [self drawProgress:geometry at:INFINITY transient:transient];
+    // Leave the cached track and played strips independent of buffer changes.
+    if(count){
+        double scale=NSWidth(band)/[self.state[@"duration"] doubleValue];
+        [[NSColor colorWithWhite:.58 alpha:1] setFill];
+        for(NSUInteger i=0;i+1<count;i+=2){
+            double a=[ranges[i] doubleValue],b=[ranges[i+1] doubleValue];
+            NSRect r=NSMakeRect(NSMinX(band)+scale*a,NSMinY(band),scale*(b-a),NSHeight(band));
+            NSRectFillUsingOperation(r,NSCompositingOperationSourceAtop);
+        }
+    }
+    if(layer)CGContextEndTransparencyLayer(layer);
+}
 - (void)drawStatic {
     [[NSColor blackColor] setFill];NSRectFill(self.bounds);
     if(self.renderedMode!=CB_MODE_TIMELINE)return;
     double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue],x=tb_axis_left(),span=tb_axis_span(w),y=11;
     if(w<8||d<=0)return;
     [self prepareGeometry];
-    if(self.heatImage){
+    NSRect heatRect=NSMakeRect(x,y+7,span,11);
+    if(self.heatImage&&NSIntersectsRect(heatRect,CGContextGetClipBoundingBox(NSGraphicsContext.currentContext.CGContext))){
         [NSGraphicsContext saveGraphicsState];
         if(!self.geometryMask)self.geometryMask=CBHeatMask(self.geometrySegments);
         [self.geometryMask addClip];
-        [self drawHeatInRect:NSMakeRect(x,y+7,span,11)];
+        [self drawHeatInRect:heatRect];
         [NSGraphicsContext restoreGraphicsState];
     }
-    if(!self.geometryTrack)[self drawProgress:self.geometrySegments at:INFINITY transient:self.resizingTrack];
-    else {[[NSColor colorWithWhite:.28 alpha:1] setFill];[self.geometryTrack fill];}
+    [self drawTrackInRect:NSMakeRect(x,y,span,5) geometry:self.geometrySegments bars:self.geometryTrack transient:self.resizingTrack];
 }
 - (CGFloat)cachedTitleWidth:(NSString *)title attributes:(NSDictionary *)attributes {
     if(!title.length)return 0;
@@ -938,32 +1033,45 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     }
     return [strip drawInRect:(NSRect){NSZeroPoint,strip.size}];
 }
+static NSDictionary *CBBottomText(void){
+    static NSDictionary *attr;static dispatch_once_t once;
+    dispatch_once(&once,^{
+        attr=@{NSFontAttributeName:[NSFont systemFontOfSize:8],
+               NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
+    });
+    return attr;
+}
+- (NSSize)bottomPrefixWidths:(NSString *)first {
+    if(!_firstGlyphWidths){_firstGlyphWidths=[NSCache new];_firstGlyphWidths.countLimit=128;}
+    NSValue *cached=[_firstGlyphWidths objectForKey:first];if(cached)return cached.sizeValue;
+    NSDictionary *attr=CBBottomText();
+    NSSize widths=NSMakeSize([first sizeWithAttributes:attr].width,
+                             [[first stringByAppendingString:CBTouchDots] sizeWithAttributes:attr].width);
+    [_firstGlyphWidths setObject:[NSValue valueWithSize:widths] forKey:first];
+    return widths;
+}
 - (BOOL)drawBottomLabel:(NSString *)title inRect:(NSRect)rect alpha:(double)alpha moving:(BOOL)moving widths:(NSSize)widths {
     if(!title.length||alpha<=0||NSWidth(rect)<=0)return NO;
-    static NSDictionary *attr;
+    NSDictionary *attr=CBBottomText();
     static CGFloat dotsWidth;
     static CGGradientRef edge;
     static dispatch_once_t once;
     dispatch_once(&once,^{
-        attr=@{NSFontAttributeName:[NSFont systemFontOfSize:8],
-               NSForegroundColorAttributeName:[NSColor colorWithWhite:.72 alpha:1]};
         dotsWidth=[CBTouchDots sizeWithAttributes:attr].width;
         CGFloat colors[]={0,0,0,0,0,0,0,1};
         CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
         edge=CGGradientCreateWithColorComponents(rgb,colors,NULL,2);
         CGColorSpaceRelease(rgb);
     });
-    // At sub-glyph widths the first grapheme is the only possible fit.
-    // Cache its measurement across titles and animated track widths.
-    if(NSWidth(rect)<dotsWidth){
-        NSString *first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
-        if(!self.firstGlyphWidths){self.firstGlyphWidths=[NSCache new];self.firstGlyphWidths.countLimit=128;}
-        NSNumber *firstSize=[self.firstGlyphWidths objectForKey:first];
-        if(!firstSize){
-            firstSize=@([first sizeWithAttributes:attr].width);
-            [self.firstGlyphWidths setObject:firstSize forKey:first];
-        }
-        if(firstSize.doubleValue>NSWidth(rect))return NO;
+    // The first grapheme and its dotted form have fixed metrics. Only the
+    // clip changes while the track is moving. Keep the pair across frames.
+    CGFloat firstWidth=0,dottedWidth=0;
+    NSString *first=nil;
+    if(moving||NSWidth(rect)<dotsWidth){
+        first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
+        NSSize pair=[self bottomPrefixWidths:first];
+        firstWidth=pair.width;dottedWidth=pair.height;
+        if(firstWidth>NSWidth(rect))return NO;
     }
     if(!self.bottomWidths){self.bottomWidths=[NSCache new];self.bottomWidths.countLimit=512;}
     NSNumber *width=[self.bottomWidths objectForKey:title];
@@ -971,17 +1079,19 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         width=@([title sizeWithAttributes:attr].width);
         [self.bottomWidths setObject:width forKey:title];
     }
-    CGFloat firstWidth=0,withDots=0,maskAlpha=0;
-    if(moving&&width.doubleValue>NSWidth(rect)){
-        NSString *first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
-        firstWidth=[first sizeWithAttributes:attr].width;
-        if(firstWidth>NSWidth(rect))return NO;
-        withDots=fmax(firstWidth+dotsWidth,[[first stringByAppendingString:CBTouchDots] sizeWithAttributes:attr].width);
+    NSCache *lines=nil;
+    if(moving){
+        if(!_bottomLines){_bottomLines=[NSCache new];_bottomLines.countLimit=128;}
+        lines=_bottomLines;
     }
+    CGFloat withDots=moving&&width.doubleValue>NSWidth(rect)?fmax(firstWidth+dotsWidth,dottedWidth):0;
     if(!moving||NSWidth(rect)<withDots){
         // Draw one complete string at rest. Only chapter visibility affects opacity.
         NSString *label=title;
-        if(width.doubleValue>NSWidth(rect)){
+        CGFloat labelWidth=width.doubleValue;
+        if(width.doubleValue>NSWidth(rect)&&NSWidth(rect)<dottedWidth){
+            label=first;labelWidth=firstWidth;
+        }else if(width.doubleValue>NSWidth(rect)){
             if(!self.bottomFits){self.bottomFits=[NSCache new];self.bottomFits.countLimit=512;}
             // NSArray keys with equal counts share a hash. Keep one fit
             // per title and verify the width before reusing it.
@@ -992,17 +1102,18 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
                 [self.bottomFits setObject:@[@(NSWidth(rect)),label] forKey:title];
             }
             if(!label.length)return NO;
+            labelWidth=[label sizeWithAttributes:attr].width;
         }
-        CGFloat left=NSMidX(rect)-[label sizeWithAttributes:attr].width*.5;
+        CGFloat left=NSMidX(rect)-labelWidth*.5;
         [NSGraphicsContext saveGraphicsState];NSRectClip(rect);
         CGContextSetAlpha(NSGraphicsContext.currentContext.CGContext,alpha);
-        [label drawAtPoint:NSMakePoint(left,NSMinY(rect)) withAttributes:attr];
+        CBDrawTextRun(lines,label,attr,NSZeroSize,NSMakePoint(left,NSMinY(rect)));
         [NSGraphicsContext restoreGraphicsState];
         return YES;
     }
     CBBottomLabel l=cb_bottom_label(NSWidth(rect),width.doubleValue,dotsWidth);
     l.dotsAlpha=cb_dots_alpha(NSWidth(rect),width.doubleValue,widths.width,widths.height);
-    maskAlpha=l.dotsAlpha;
+    CGFloat maskAlpha=l.dotsAlpha;
     // Protect the first complete character from both the mask and the dots.
     if(withDots>0){
         double room=fmin(4,fmax(0,fmax(widths.width,widths.height)-withDots));
@@ -1016,7 +1127,7 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     if(maskAlpha>0&&edge&&l.dotsX>l.fadeStart){
         // Isolate the eraser so it cannot affect the heatmap or adjacent titles.
         CGContextBeginTransparencyLayer(ctx,NULL);
-        [title drawAtPoint:NSMakePoint(x,y) withAttributes:attr];
+        CBDrawTextRun(lines,title,attr,NSZeroSize,NSMakePoint(x,y));
         CGContextSaveGState(ctx);
         CGContextSetBlendMode(ctx,kCGBlendModeDestinationOut);
         CGContextSetAlpha(ctx,maskAlpha);
@@ -1025,24 +1136,85 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         CGContextRestoreGState(ctx);
         CGContextEndTransparencyLayer(ctx);
         CGContextSetAlpha(ctx,opacity*l.dotsAlpha);
-        [CBTouchDots drawAtPoint:NSMakePoint(x+l.dotsX,y) withAttributes:attr];
+        CBDrawTextRun(lines,CBTouchDots,attr,NSZeroSize,NSMakePoint(x+l.dotsX,y));
     }else if(withDots>0&&l.dotsX<=l.fadeStart){
-        NSString *first=[title substringWithRange:[title rangeOfComposedCharacterSequenceAtIndex:0]];
-        [first drawAtPoint:NSMakePoint(x,y) withAttributes:attr];
+        CBDrawTextRun(lines,first,attr,NSZeroSize,NSMakePoint(x,y));
         CGContextSetAlpha(ctx,opacity*l.dotsAlpha);
-        [CBTouchDots drawAtPoint:NSMakePoint(x+l.dotsX,y) withAttributes:attr];
+        CBDrawTextRun(lines,CBTouchDots,attr,NSZeroSize,NSMakePoint(x+l.dotsX,y));
     }else{
-        [title drawAtPoint:NSMakePoint(x+l.left,y) withAttributes:attr];
+        CBDrawTextRun(lines,title,attr,NSZeroSize,NSMakePoint(x+l.left,y));
     }
     [NSGraphicsContext restoreGraphicsState];
     return YES;
 }
 - (void)drawDynamic {
-    if(self.bounds.size.width<8||self.bounds.size.height<=0||[self.state[@"duration"] doubleValue]<=0)
+    double d=[self.state[@"duration"] doubleValue];
+    if(NSWidth(self.bounds)<8||NSHeight(self.bounds)<=0||d<=0){
         [self resetReadingSurface];
-    if(self.renderedMode!=CB_MODE_TIMELINE){[self drawAlternateMode];return;}
-    double w=self.bounds.size.width,d=[self.state[@"duration"] doubleValue];
-    [[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);
+        if(self.modeTransitionActive)[self finishModeTransition];
+    }
+    if(self.renderedMode==CB_MODE_TIMELINE){
+        [self drawTimelineIn:self.bounds headerOnly:NO alpha:1];
+    }else{
+        [self drawAlternateMode];
+        double header=_resizingTrack?cb_mode_label_alpha(1-_resizeProgress):0;
+        if(header>0)[self drawTimelineIn:self.modeTrackRect headerOnly:YES alpha:header];
+    }
+}
+// A seek can abandon a partly dimmed lower label. Keep only the labels
+// still recovering, leaving the static strip cached for the common case.
+- (void)drawChapterRow:(NSArray *)cs before:(TBChapterFade)before now:(double)now {
+    long shown=_chapterFade.shown.index,other=_chapterFade.other.index;
+    long old=before.other.index;
+    if(before.initialized&&old!=other){
+        if(before.phase!=TB_CHAPTER_STABLE&&old>=0&&old!=before.shown.index&&old!=shown){
+            double opacity=fmin(1,before.alpha*_otherLabelScale);
+            if(!_returningLabels)_returningLabels=[NSMutableDictionary dictionary];
+            _returningLabels[@(old)]=@(now+(1-opacity)*CB_FADE_IN_SECONDS);
+        }
+        _otherLabelScale=1;
+        if(_chapterFade.phase==TB_CHAPTER_OUT&&_chapterFade.alpha>0){
+            // Start from the incoming label's actual opacity. It still
+            // reaches zero with the outgoing title on the same frame.
+            NSNumber *until=_returningLabels[@(other)];
+            double opacity=until?1-tb_clamp((until.doubleValue-now)/CB_FADE_IN_SECONDS,0,1):1;
+            _otherLabelScale=opacity/_chapterFade.alpha;
+        }
+        [_returningLabels removeObjectForKey:@(other)];
+        [_returningLabels removeObjectForKey:@(shown)];
+    }
+    if(_chapterFade.phase==TB_CHAPTER_STABLE)_otherLabelScale=1;
+    const TBSegment *segments=self.geometrySegments.bytes;
+    BOOL cached=[self drawLabelStrip:cs geometry:self.geometrySegments excluding:MIN(shown,other) and:MAX(shown,other)];
+    NSUInteger start=cached?MIN((NSUInteger)other,cs.count):0;
+    NSUInteger limit=cached?MIN(start+1,cs.count):cs.count;
+    for(NSUInteger i=start;i<limit;i++){
+        TBSegment seg=segments[i];
+        double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
+        if(seg.width<=0||alpha<=0)continue;
+        NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";
+        if(_chapterFade.phase!=TB_CHAPTER_STABLE&&(long)i==other){
+            title=self.otherChapterTitle?:@"";
+            alpha=fmin(1,alpha*_otherLabelScale);
+        }
+        [self drawBottomLabel:title inRect:NSMakeRect(seg.left,0,seg.width,10) alpha:alpha moving:NO widths:NSZeroSize];
+    }
+    if(!_returningLabels)return;
+    [NSGraphicsContext saveGraphicsState];
+    for(NSNumber *key in _returningLabels.allKeys){
+        double dim=(_returningLabels[key].doubleValue-now)/CB_FADE_IN_SECONDS;
+        NSUInteger i=key.unsignedIntegerValue;
+        if(dim<=0||i>=cs.count){[_returningLabels removeObjectForKey:key];continue;}
+        TBSegment seg=segments[i];
+        [[NSColor colorWithWhite:0 alpha:fmin(1,dim)] setFill];
+        NSRectFillUsingOperation(NSMakeRect(seg.left,0,seg.width,10),NSCompositingOperationDestinationOut);
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    if(!_returningLabels.count)_returningLabels=nil;
+}
+- (void)drawTimelineIn:(NSRect)track headerOnly:(BOOL)header alpha:(double)alpha {
+    double w=NSWidth(track),d=[self.state[@"duration"] doubleValue];
+    if(!header){[[NSColor clearColor] setFill];NSRectFillUsingOperation(self.bounds,NSCompositingOperationCopy);}
     static NSDictionary *white,*clock;static dispatch_once_t once;
     dispatch_once(&once,^{
         NSMutableParagraphStyle *title=[NSMutableParagraphStyle new];
@@ -1054,12 +1226,12 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         clock=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightRegular],
                 NSForegroundColorAttributeName:NSColor.whiteColor,NSParagraphStyleAttributeName:time};
     });
-    if(w<8){[self stopTimeFadeTimer];return;}
-    if(d<=0){[self stopTimeFadeTimer];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[self drawWaitingLabel];return;}
+    if(w<8){[self stopFrameDriver];return;}
+    if(d<=0){[self stopFrameDriver];tb_time_fade_reset(&_timeFade);[self resetChapterFade];[self drawWaitingLabel];return;}
     BOOL externalScrub=[self.state[@"scrubbing"] boolValue]||[self.state[@"scrubSettling"] boolValue];
     BOOL paused=[self.state[@"paused"] boolValue], seeking=[self.state[@"seeking"] boolValue]||externalScrub||(self.state[@"advancing"]&&![self.state[@"advancing"] boolValue]);
-    double time=[self displayTimeAt:CACurrentMediaTime()];
-    CGFloat x=tb_axis_left(),span=tb_axis_span(w), y=11;
+    double frameNow=CACurrentMediaTime(),time=[self displayTimeAt:frameNow];
+    CGFloat x=NSMinX(track)+tb_axis_left(),span=tb_axis_span(w),y=11;
     // The time label shares the upper overlay row, not timeline width.
     uint64_t totalSeconds=cb_clock_seconds(d);
     // Reserve once per whole-second duration. Monospaced digits and identical
@@ -1070,10 +1242,9 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         NSString *maxTimeLabel=[NSString stringWithFormat:@"−%@ / %@",self.clockTotalLabel,self.clockTotalLabel];
         self.clockReservedWidth=ceil([maxTimeLabel sizeWithAttributes:clock].width)+2;
     }
-    NSString *timeLabel=[self clockAt:time duration:d total:self.clockTotalLabel];
+    NSString *timeLabel=header?_cachedClock:[self clockAt:time duration:d total:self.clockTotalLabel];
     CGFloat timeWidth=self.clockReservedWidth;
-    double frameNow=CACurrentMediaTime();
-    NSArray *cs=[self prepareGeometry];
+    NSArray *cs=header?CBTimelineChapters(self.state):[self prepareGeometry];
     const TBSegment *cachedSegments=self.geometrySegments.bytes;
     CGFloat activeCenter=x+span*time/d;
     NSUInteger currentChapter=CBChapterIndex(cs,time);
@@ -1084,8 +1255,8 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         id title=self.state[@"diagnostics"][@"activeTitle"];
         if([title isKindOfClass:NSString.class])activeChapter=title;
     }
-    if(!self.geometryTrack)[self drawProgress:self.geometrySegments at:activeCenter transient:self.resizingTrack];
-    else {
+    if(!header&&!self.geometryTrack)[self drawProgress:self.geometrySegments at:activeCenter transient:self.resizingTrack];
+    else if(!header){
         [[NSColor colorWithWhite:.88 alpha:1] setFill];
         CBPaintBand(cachedSegments,currentChapter+1,0,y,1,activeCenter,YES);
     }
@@ -1102,27 +1273,19 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     }
     BOOL chapterAnimating=tb_chapter_step(&_chapterFade,requested,frameNow);
     if(!before.initialized){self.shownChapterTitle=activeChapter;self.otherChapterTitle=activeChapter;}
-    else if(before.phase==TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_IN){
-        NSString *old=self.shownChapterTitle;self.shownChapterTitle=self.otherChapterTitle;self.otherChapterTitle=old;
-    }else if(before.phase!=TB_CHAPTER_OUT&&_chapterFade.phase==TB_CHAPTER_OUT){self.otherChapterTitle=activeChapter;}
-    long first=MIN(_chapterFade.shown.index,_chapterFade.other.index);
-    long second=MAX(_chapterFade.shown.index,_chapterFade.other.index);
-    BOOL cachedLabels=[self drawLabelStrip:cs geometry:self.geometrySegments excluding:first and:second];
-    NSUInteger start=cachedLabels?MIN((NSUInteger)_chapterFade.other.index,cs.count):0;
-    NSUInteger limit=cachedLabels?MIN(start+1,cs.count):cs.count;
-    for(NSUInteger i=start;i<limit;i++){
-        TBSegment seg=cachedSegments[i];
-        CGFloat left=seg.left,width=seg.width;
-        double alpha=tb_chapter_bottom_alpha(_chapterFade,(long)i);
-        if(width<=0||alpha<=0)continue;
-        NSString *title=[cs[i][@"title"] isKindOfClass:NSString.class]?cs[i][@"title"]:@"";
-        if(_chapterFade.phase!=TB_CHAPTER_STABLE&&(long)i==_chapterFade.other.index)title=self.otherChapterTitle?:@"";
-        [self drawBottomLabel:title inRect:NSMakeRect(left,0,width,10) alpha:alpha moving:NO widths:NSZeroSize];
+    else if(!tb_chapter_equal(before.shown,_chapterFade.shown)){
+        self.otherChapterTitle=self.shownChapterTitle;self.shownChapterTitle=activeChapter;
+    }else if(_chapterFade.phase==TB_CHAPTER_OUT&&!tb_chapter_equal(before.other,_chapterFade.other)){
+        self.otherChapterTitle=activeChapter;
+    }
+    if(!header){
+        [self drawChapterRow:cs before:before now:frameNow];
+        [NSColor.whiteColor setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(tb_playhead_left(activeCenter,w),y-1,7,7)] fill];
     }
     NSString *visibleTitle=self.shownChapterTitle?:@"";
     CGFloat titleWidth=[self cachedTitleWidth:visibleTitle attributes:white];
     TBOverlayLayout overlay=tb_overlay_layout(x,span,activeCenter,titleWidth,timeWidth,6);
-    [NSColor.whiteColor setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(tb_playhead_left(x+span*time/d,w),y-1,7,7)] fill];
     TBTimeSide desired=overlay.side;
     BOOL warmup=NO;
     // Anticipate normal playback crossing into a chapter that needs the other
@@ -1154,15 +1317,17 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     }
     BOOL animating=tb_time_fade_step(&_timeFade,desired,frameNow);
     BOOL advancing=!self.dragging&&!self.pendingSeek&&!paused&&!seeking&&rate!=0&&time<d;
-    BOOL continuous=self.clockFading||animating||warmup||chapterAnimating||tb_scrub_blend_active(self.browserScrubBlend,frameNow);
+    BOOL continuous=self.clockFading||animating||warmup||chapterAnimating||_returningLabels||tb_scrub_blend_active(self.browserScrubBlend,frameNow);
     double end=currentChapter!=NSNotFound&&currentChapter+1<cs.count?[cs[currentChapter+1][@"start"] doubleValue]:d;
-    self.modeWakeAt=0;
-    [self scheduleFrameAt:frameNow continuous:continuous time:time pointsPerSecond:advancing?span/d:0 chapterEnd:end];
+    if(!header){
+        self.modeWakeAt=0;
+        [self scheduleFrameAt:frameNow continuous:continuous time:time pointsPerSecond:advancing?span/d:0 chapterEnd:end];
+    }
     // Never discard nonzero clock alpha because its previous side collides.
     // Draw that side until the fade state reaches zero, then change sides.
     if(tb_time_should_draw(_timeFade)){
         BOOL right=_timeFade.side==TB_TIME_RIGHT;
-        [self drawClockLabel:timeLabel rect:NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12) attributes:clock alpha:_timeFade.alpha*self.modeLabelAlpha upper:YES];
+        [self drawClockLabel:timeLabel rect:NSMakeRect(right?x+span-timeWidth:x,18,timeWidth,12) attributes:clock alpha:_timeFade.alpha*alpha upper:YES];
     }
     // Keep title full-width, and temporarily constrain only its position while
     // the clock is still visible. Once alpha is zero, release the constraint.
@@ -1171,7 +1336,7 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
         // The active label has priority over the time label.
         if(titleWidth>overlay.titleWidth)
             visibleTitle=CBFitTitle(visibleTitle,overlay.titleWidth,white);
-        drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),white,_chapterFade.alpha*self.modeLabelAlpha);
+        drawUpperLabel(visibleTitle,NSMakeRect(overlay.titleX,18,overlay.titleWidth,12),white,_chapterFade.alpha*alpha);
     }
 }
 

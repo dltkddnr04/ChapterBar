@@ -56,6 +56,7 @@ import QuartzCore
             precondition(NSClassFromString("CBClockView") == ClockView.self)
             precondition(view.responds(to: NSSelectorFromString("updateReading:elapsed:remaining:animate:")))
             precondition(view.responds(to: NSSelectorFromString("readingWidthForTotal:")))
+            precondition(view.responds(to: NSSelectorFromString("signTransitionDuration")))
             precondition(view.hitTest(.zero) == nil)
             view.update("12:59", elapsed: 779, remaining: false, animate: false)
             view.layoutSubtreeIfNeeded()
@@ -85,6 +86,13 @@ import QuartzCore
                 view.resetReading()
                 precondition(!swiftHost.isHidden && liveModel.frame.seconds == -1)
             }
+            for (nextText, duration) in [("06:45", 0.20), ("08:15", 0.24), ("19:23", 0.32)] {
+                view.resetReading()
+                view.update("−06:45", elapsed: 495, remaining: true, animate: false)
+                view.update(nextText, elapsed: 495, remaining: false, animate: true)
+                precondition(abs(view.signTransitionDuration - duration) < 1e-8)
+            }
+            view.resetReading()
             let bounds = host.frame
             for text in ["13:00", "13:01", "13:02", "−01:11", "−01:10"] {
                 for moving in [false, true, false] {

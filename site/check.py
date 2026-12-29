@@ -1,6 +1,6 @@
 """Run in the Pages build with the runner's Chrome. Never publish the test harness."""
 from pathlib import Path
-from html import escape
+import json
 from tempfile import TemporaryDirectory
 import os
 import subprocess
@@ -32,11 +32,31 @@ try {
     check($('.strip').scrollWidth<=$('.strip').clientWidth+1,'strip overflow');
     check(viewport>80&&$bar.height>=58,'track width and density');
   }
+  // Retargeting preserves position and forward speed without overshooting.
+  const m=motion(0,100,0,.38),at=.17,position=value(m,at),velocity=slope(m,at);
+  const next=retarget(m,position,140,at,.38);
+  check(Math.abs(value(next,at)-position)<1e-7&&Math.abs(slope(next,at)-velocity)<1e-7,'retarget continuity');
+  const reverse=retarget(next,position,-10,at,.38);
+  check(reverse.v===0&&value(reverse,at+.38)===-10,'monotone reversal');
+  const limited=retarget(m,position,position+.1,at,.38);
+  for(let n=0;n<=40;n++)check(value(limited,at+.38*n/40)<=position+.100001,'bounded tangent');
+  const out=marquee(11.06,75),zero=marquee(11.12,75),inside=marquee(11.18,75);
+  check(out.x===-75&&Math.abs(out.alpha-.5)<1e-7,'marquee fades out at the end');
+  check(zero.alpha<1e-8&&inside.x===0&&Math.abs(inside.alpha-.5)<1e-7,'marquee comes back at the start');
   check(time===1163&&active()===8,'sample');
+  function checkTrackColors(){
+    const grayAt=t=>ctx.getImageData(Math.floor((left+track.x+track.span*t/duration)*$bar.width/width),
+                                     Math.floor(16.5*$bar.height/30),1,1).data[0];
+    check(grayAt(450)===224&&grayAt(1290)===71,'played and unloaded colors');
+    // The 7 pt playhead covers the short buffer on the narrowest Wide tracks.
+    if(track.span>=115)check(grayAt(1228)===148,'buffered color');
+    check(grayAt(1336)===0,'chapter gap');
+  }
   for(const lang of ['ko','en']){
     ko=lang==='ko';language();
     check(document.documentElement.lang===lang,'locale');
     change(0);
+    checkTrackColors();
     check($('.keys').children.length===14&&$('.lower').children.length===14,'physical key layout');
     check(!document.querySelector('iframe')&&!window.YT,'no embedded video');
     check(bounds('.sample').top>=bounds('.laptop').bottom+19,'keyboard clearance');
@@ -64,7 +84,21 @@ try {
     touch('down',track.x+track.span*.6);touch('move',track.x+track.span*.4);
     touch('up',track.x+track.span*.4);check(Math.abs(time-duration*.4)<.1,'scrub');
     tap(playW/2-left);check(playing,'play');step(.3);tap(playW/2-left);check(!playing,'pause');
-    seek(1163);settle();change(1);
+    seek(1163);settle();
+    modes[1].click();step(.095);
+    check(transition?.d===.38&&track.x>3,'timeline expands immediately');
+    const partial=track.x;
+    modes[0].click();
+    check(Math.abs(track.x-partial)<.001,'reverse from the visible layout');
+    step(.055);check(track.x<partial&&track.x>3,'continuous reversal');
+    const returning=track.x;
+    modes[1].click();check(Math.abs(track.x-returning)<.001,'resume from the visible layout');
+    step(.095);modes[2].click();step(.05);
+    const dim=transition.level,heldPhase=transition.phase;
+    modes[1].click();step(.03);
+    check(transition.level>dim&&transition.phase>heldPhase,'resume resize after cancelled switch');
+    settle();change(1);
+    checkTrackColors();
     check(track.x>3&&track.span<area-3,'wide layout');
     const gutter=left-playW,elapsedEnd=viewport;
     const checkGutter=()=>check(gutter===8&&Math.abs(area-clockW-viewport-gutter)<.01,'shared gutter');
@@ -91,10 +125,28 @@ try {
     check(titlePan.x<anchor,'title drag');
     step(2);step(1.62);step(.45);check(Math.abs(titlePan.x-anchor)<.1,'title restore');
     seek(1415);ko=!ko;language();check(time===1415,'locale keeps current time');
-    ko=!ko;language();seek(1163);settle();change(2);
+    ko=!ko;language();seek(1163);settle();
+    modes[2].click();step(.06);
+    check(mode===1&&Math.abs(transition.level-.5)<1e-7&&transition.clock===1,'keep the old mode and shared clock');
+    modes[1].click();step(.04);
+    check(mode===1&&transition.level>.5,'cancel without changing the visible content');
+    modes[2].click();step(.2);
+    check(mode===2&&transition.level===0&&transition.clock===1,'swap only at zero after a late frame');
+    step(.06);check(transition.level>0,'incoming mode fades in');
+    modes[0].click();step(.04);
+    check(mode===2&&transition.level<.5&&transition.clock<1,'retarget the visible mode');
+    step(.09);check(mode===0&&transition.level===0&&transition.clock===0,'clock relocation at zero');
+    step(.04);change(2);check(!transition,'interrupted exchange finishes');
     check(remaining&&Math.abs(viewport-remainingEnd)<.01,'shared time and width');tap(area-20);check(wave?.direction===1,'elapsed direction');
-    step(.34);check(clockText()==='19:23'&&!wave,'elapsed '+clockText());
+    check(Math.abs(clockMotion.d-.2-wave.delays[0])<1e-7,'release follows the sign');
+    step(.055);check(viewport>remainingEnd&&viewport<elapsedEnd,'clock release moves on the first frames');
+    step(.285);check(clockText()==='19:23'&&!wave,'elapsed '+clockText());
     checkGutter();check(Math.abs(viewport-elapsedEnd)<.01,'carousel reclaimed sign space');
+    seek(192);step(.1);
+    const slideAt=pan.move?.at;
+    tap(area-20);step(.016);
+    check(slideAt!=null&&pan.move?.at===slideAt&&Math.abs(pan.x-center())>1,'clock preserves slide');
+    settle();tap(area-20);settle();seek(1163);settle();
     let mid=pan.x+cards[8].x+cards[8].w/2;
     tap(mid);check(time===1159,'carousel tap');settle();
     touch('down',mid);step(.2);touch('move',viewport*.75);step(.25);
@@ -172,15 +224,33 @@ with TemporaryDirectory() as tmp:
     cases += [(w, w*5//8) for w in (1152, 1280, 1440, 1680, 1792, 1920)]
     cases += [(1024, 576), (1280, 720), (1920, 1080), (2560, 1080), (3840, 1080),
               (1280, 1024), (1440, 1000), (1080, 1920), (1920, 1440)]
-    for width, height in cases:
-        content = html.replace("})();\n</script>",test.replace("WIDTH",str(width))+"})();\n</script>")
-        content = content.replace("<script>", "<script>window.onerror=(msg,src,line)=>document.body.dataset.check||='JS_ERROR '+msg+' at '+line;</script><script>",1)
-        page.write_text(f'<!doctype html><body><iframe onload="document.body.textContent=this.contentDocument.body.dataset.check" width="{width}" height="{height}" srcdoc="{escape(content,quote=True)}"></iframe></body>')
-        result = subprocess.run([os.environ.get("CHROME_BIN","google-chrome"),"--headless","--disable-gpu",
-            "--no-sandbox","--disable-dev-shm-usage","--user-data-dir="+tmp+"/profile",
-            "--window-size=1600,1000","--dump-dom",page.as_uri()],
-            capture_output=True,text=True,timeout=45,check=True)
-        if result.stdout.partition("<body>")[2].partition("</body>")[0].strip() != "CHECK_OK":
-            raise RuntimeError(f"{width}x{height}: {result.stdout[-250:]} {result.stderr[-300:]}")
+    content = html.replace("})();\n</script>", test.replace("WIDTH","Number(window.frameElement.width)")+"})();\n</script>")
+    content = content.replace("<script>", "<script>window.onerror=(msg,src,line)=>document.body.dataset.check||='JS_ERROR '+msg+' at '+line;</script><script>",1)
+    # One Chrome process runs the cases sequentially with a fresh iframe each time.
+    data = json.dumps([content, cases]).replace("<", "\\u003c")
+    page.write_text(f"""<!doctype html><body><script>
+      const [content,cases]={data};
+      let i=0, frame;
+      function next(){{
+        if(frame)frame.remove();
+        if(i===cases.length){{document.body.textContent='CHECK_OK';return}}
+        const [w,h]=cases[i++];frame=document.createElement('iframe');
+        frame.width=w;frame.height=h;
+        frame.onload=()=>{{
+          const result=frame.contentDocument.body.dataset.check;
+          if(result!=='CHECK_OK'){{document.body.textContent='FAILED '+w+'x'+h+' '+result;return}}
+          next();
+        }};
+        frame.srcdoc=content;document.body.append(frame);
+      }}
+      next();
+    </script></body>""")
+    result = subprocess.run([os.environ.get("CHROME_BIN","google-chrome"),"--headless","--disable-gpu",
+        "--no-sandbox","--disable-dev-shm-usage","--user-data-dir="+tmp+"/profile",
+        "--window-size=1600,1000","--virtual-time-budget=10000","--dump-dom",page.as_uri()],
+        capture_output=True,text=True,timeout=90,check=False)
+    body = result.stdout.partition("<body>")[2].partition("</body>")[0].strip()
+    if result.returncode or body != "CHECK_OK":
+        raise RuntimeError(f"{body[:250]} {result.stderr[-500:]}")
+    for width,height in cases:
         print(f"PASS {width}x{height}")
-

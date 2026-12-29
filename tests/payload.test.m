@@ -21,6 +21,22 @@ int main(void){@autoreleasepool{
     NSMutableDictionary *delta=[seed mutableCopy];[delta removeObjectForKey:@"chapters"];
     assert(tb_valid_state(tb_expand_state(delta,seed)));
     assert(tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
+    seed[@"buffered"]=@[@0,@48.5,@60,@100];
+    assert(tb_valid_state(seed)&&!tb_expand_state(delta,seed)[@"buffered"]);
+    delta[@"buffered"]=@[];
+    assert(tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
+    NSMutableArray *many=[NSMutableArray array];
+    for(int i=0;i<2048;i++){[many addObject:@(i/32.)];[many addObject:@((i+0.5)/32.)];}
+    assert(tb_valid_buffered(many,100));
+    [many addObjectsFromArray:@[@70,@90]];
+    for(id invalid in @[NSNull.null,@{},@[@0],@[@0,@"2"],@[@NO,@10],@[@0,@YES],
+                        @[@(NAN),@1],@[@0,@(INFINITY)],@[@(-1),@3],@[@2,@2],@[@3,@2],
+                        @[@0,@101],@[@0,@55,@50,@80],many]){
+        delta[@"buffered"]=invalid;
+        assert(!tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
+    }
+    [delta removeObjectForKey:@"buffered"];
+    puts("PASS: bounded media ranges validated independently of reused chapter metadata");
     delta[@"duration"]=@30;
     assert(!tb_valid_state_reusing(tb_expand_state(delta,seed),seed));
     delta[@"duration"]=@100;delta[@"scrubbing"]=@YES;delta[@"scrubTime"]=@101;
@@ -31,7 +47,7 @@ int main(void){@autoreleasepool{
     [delta removeObjectForKey:@"chapters"];
     delta[@"documentToken"]=@"other";assert(tb_expand_state(delta,seed)==nil);
     delta[@"documentToken"]=@"doc";delta[@"metadataToken"]=@"m2";assert(tb_expand_state(delta,seed)==nil);
-    NSArray *keys=@[@"id",@"documentToken",@"fullscreenTarget",@"presentationRevision",@"duration",@"time",@"rate",@"paused",@"seeking",@"chapters",@"diagnostics",@"heatImage",@"metadataToken"];
+    NSArray *keys=@[@"id",@"documentToken",@"fullscreenTarget",@"presentationRevision",@"duration",@"time",@"rate",@"paused",@"seeking",@"chapters",@"diagnostics",@"heatImage",@"metadataToken",@"buffered"];
     NSArray *bad=@[NSNull.null,@[],@{},@"",@(NAN),@(-1),@"a"];
     for(unsigned i=0;i<4096;i++){@autoreleasepool{NSMutableDictionary *probe=[valid mutableCopy];probe[keys[i%keys.count]]=bad[(i/keys.count)%bad.count];(void)tb_valid_state(probe);}}
     puts("PASS: Foundation JSON validation assertions and 4096 shape mutations");
