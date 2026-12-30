@@ -8,7 +8,7 @@ static NSString *quote(NSString *s) { return [NSString stringWithFormat:@"\"%@\"
 // A focused visible fullscreen document is authoritative. A focusless one
 // requires both a unique visible document and a native on-screen fullscreen
 // Safari surface; never infer the active Space from fullscreen flags alone.
-NSString *const fullscreenPredicate=@"!!(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||document.querySelector('video.html5-main-video')?.webkitDisplayingFullscreen)";
+NSString *const fullscreenPredicate=@"!!(document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||document.querySelector(location.pathname.startsWith('/shorts/')?'#shorts-player video.html5-main-video':'#movie_player video.html5-main-video')?.webkitDisplayingFullscreen)";
 // CGWindowList's on-screen filter reflects the currently displayed Spaces.
 // Geometry/PID/layer are available without reading window names or pixels.
 // Refuse ambiguous multiple fullscreen surfaces instead of guessing a display.
@@ -66,7 +66,7 @@ BOOL CBVerifySafariIdle(TBSafariContext expected){
     TBSafariContext now=CBCurrentSafariContext();
     if(now!=expected)return NO;
     if(now==TB_SAFARI_NONE)return CBCurrentSafariContext()==expected;
-    NSString *idleGuard=@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||document.hidden===true||document.visibilityState!=='visible')return 'idle';return 'busy';})()";
+    NSString *idleGuard=@"(()=>{if(location.hostname!=='www.youtube.com'||(location.pathname!=='/watch'&&!location.pathname.startsWith('/shorts/'))||document.hidden===true||document.visibilityState!=='visible')return 'idle';return 'busy';})()";
     NSString *fullscreenIdle=[NSString stringWithFormat:@"(()=>{if(!%@)return 'idle';return (%@);})()",fullscreenPredicate,idleGuard];
     // Safari may display a fullscreen Space distinct from its selected tab.
     // Inspect every watch candidate without installing or running page code.
@@ -80,7 +80,7 @@ BOOL CBVerifySafariIdle(TBSafariContext expected){
          "if ordinaryAllowed then\n"
          "set selectedURL to URL of current tab of front window\n"
          "if selectedURL is not missing value then\n"
-         "if selectedURL starts with \"https://www.youtube.com/watch\" then\n"
+         "if selectedURL starts with \"https://www.youtube.com/watch\" or selectedURL starts with \"https://www.youtube.com/shorts/\" then\n"
          "if (do JavaScript %@ in current tab of front window) is not \"idle\" then return \"busy\"\n"
          "end if\n"
          "end if\n"
@@ -94,7 +94,7 @@ BOOL CBVerifySafariIdle(TBSafariContext expected){
          "if (current date) > deadline then return \"uncertain\"\n"
          "set u to item ti of tabURLs\n"
          "if u is not missing value then\n"
-         "if u starts with \"https://www.youtube.com/watch\" then\n"
+         "if u starts with \"https://www.youtube.com/watch\" or u starts with \"https://www.youtube.com/shorts/\" then\n"
          "if (do JavaScript %@ in tab ti of window id wid) is not \"idle\" then return \"busy\"\n"
          "end if\n"
          "end if\n"
@@ -246,7 +246,7 @@ NSString *CBRunSafariCommand(CBBootstrap bootstrap,BOOL *failed,NSString *docume
         NSData *data=[NSJSONSerialization dataWithJSONObject:@[continuingGesture] options:0 error:nil];
         NSString *gesture=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if(gesture&&CBCurrentSafariContext()==TB_SAFARI_FOREGROUND){
-            NSString *move=[NSString stringWithFormat:@"(()=>{const s=window.__chapterBarNativeScrubV1;if(!document.hasFocus()||!s?.down||s.gesture!==%@ [0]||s.video!==document.querySelector('video.html5-main-video')||s.player!==document.querySelector('#movie_player')||!s.player?.contains(s.bar)||window.__chapterBarBrowserScrubV1?.active)return '%@';return (%@);})()",gesture,cbRouteMiss,fastJS];
+            NSString *move=[NSString stringWithFormat:@"(()=>{const s=window.__chapterBarNativeScrubV1;if(!document.hasFocus()||!s?.down||s.gesture!==%@ [0]||!s.player||s.player!==document.querySelector(s.shorts?'#shorts-player':'#movie_player')||s.video!==s.player.querySelector('video.html5-main-video')||!s.player?.contains(s.bar)||window.__chapterBarBrowserScrubV1?.active)return '%@';return (%@);})()",gesture,cbRouteMiss,fastJS];
             BOOL error=NO;
             NSString *reply=evalDirectJS(move,&error,document,document,NO,YES);
             // A timeout could follow a delivered event. Never replay it.
@@ -281,7 +281,7 @@ static NSString *const CBDiscoverySource=
          "if (current date) > scanDeadline then return \"\"\n"
          "set u to item ti of tabURLs\n"
          "if u is not missing value then\n"
-         "if u starts with \"https://www.youtube.com/watch\" then\n"
+         "if u starts with \"https://www.youtube.com/watch\" or u starts with \"https://www.youtube.com/shorts/\" then\n"
          "try\n"
          "set q to do JavaScript cbProbeText in tab ti of window id wid\n"
          "if q is \"focused\" then\n"
@@ -356,7 +356,7 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
     BOOL nonWatchTab=NO;
     if(!routeDocument.length&&!expectedDocument&&!fullscreenOnly&&!transitioning&&cbLastEmptyDiscovery>0){
         NSString *error=nil;
-        NSString *eligible=CBRaw(@"location.hostname==='www.youtube.com'&&location.pathname==='/watch'?'watch':'other'",&error,1.0);
+        NSString *eligible=CBRaw(@"location.hostname==='www.youtube.com'&&(location.pathname==='/watch'||location.pathname.startsWith('/shorts/'))?'watch':'other'",&error,1.0);
         if(!error&&[eligible isEqualToString:@"other"]){
             double now=NSProcessInfo.processInfo.systemUptime;
             if(now-cbLastEmptyDiscovery<tb_fullscreen_scan_interval(NO,NO,NO)){
@@ -383,7 +383,7 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
     // A positive audit must run the candidate scan anyway. It also reads
     // the ordinary tab if no fullscreen page wins, so read exactly once.
     if(!expectedDocument&&!fullscreenOnly&&!audit&&!nonWatchTab){
-        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||(document.hidden===true||document.visibilityState!=='visible')||location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil,NO)];
+        NSString *ordinary=[NSString stringWithFormat:@"(()=>{if(%@||(document.hidden===true||document.visibilityState!=='visible')||location.hostname!=='www.youtube.com'||(location.pathname!=='/watch'&&!location.pathname.startsWith('/shorts/')))return '%@';return (%@);})()",fullscreenPredicate,cbRouteMiss,guardedJS(js,NO,nil,NO)];
         NSString *error=nil,*result=CBRaw(ordinary,&error,1.0);
         if(!error&&result.length&&![result isEqualToString:cbRouteMiss]){
             NSData *data=[result dataUsingEncoding:NSUTF8StringEncoding];id payload=data.length<=4*1024*1024?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
@@ -410,7 +410,7 @@ NSString *evalJSWithDiscoveryPriority(CBBootstrap bootstrap,BOOL *failed,NSStrin
         if(now-cbLastEmptyDiscovery<tb_fullscreen_scan_interval(YES,nativeFullscreen,transitioning)){if(failed)*failed=NO;return @"";}
         cbLastEmptyDiscovery=now;
     }
-    NSString *probe=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||!%@||(document.hidden===true||document.visibilityState!=='visible'))return 'other';return document.hasFocus()?'focused':(%@?'visible':'other');})()",fullscreenPredicate,nativeFullscreen?@"true":@"false"];
+    NSString *probe=[NSString stringWithFormat:@"(()=>{if(location.hostname!=='www.youtube.com'||(location.pathname!=='/watch'&&!location.pathname.startsWith('/shorts/'))||!%@||(document.hidden===true||document.visibilityState!=='visible'))return 'other';return document.hasFocus()?'focused':(%@?'visible':'other');})()",fullscreenPredicate,nativeFullscreen?@"true":@"false"];
     BOOL onlyFullscreen=fullscreenOnly||(expectedDocument&&fullscreen)||nonWatchTab;
     NSAppleEventDescriptor *event=CBScriptHandlerEvent(@"cbdiscover",@[
         [NSAppleEventDescriptor descriptorWithString:probe],

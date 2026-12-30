@@ -217,7 +217,7 @@ footer{gap:12px;font-size:13px}.lede{max-width:440px}
 <div class="keys lower" aria-hidden="true"></div>
 </div>
 <div class="demoOptions">
-<div class="modes"><button data-ko="타임라인">Timeline</button><button data-ko="와이드">Wide</button><button data-ko="챕터 캐러셀">Chapter carousel</button></div>
+<div class="modes"><button data-mode="1" data-ko="스탠다드">Standard</button><button data-mode="2" data-ko="챕터">Chapters</button><button data-mode="0" data-ko="타임라인">Timeline</button></div>
 <p id="hint" aria-live="polite"></p>
 <div id="longOption" hidden><label style="cursor:pointer;font-size:14px;color:var(--accent)"><input type="checkbox" id="long" autocomplete="off"> <span data-ko="긴 챕터명 예시로 체험하기">Try a long chapter title</span></label></div>
 </div>
@@ -343,7 +343,7 @@ const duration=1569, end=i=>chapters[i+1]?.[0]??duration;
 // A fixed sample range for the simulated player. It never requests media.
 const bufferedRange=[1159,1250];
 const peaks=[1,5,3,5,6,5,6,6,6,4,6,8,8,5,3,5,8,8,7,6,9,9,11,11,11,11,11,9,11,16,20,21,18,16,16,16,16,16,15,12,9,9,9,12,11,7,8,10,8,8,11,13,13,13,12,12,9,8,10,9,16,16,15,17,18,17,16,15,13,11,10,9,9,8,7,8,9,9,8,7,6,7,7,9,10,9,8,7,7,6,6,6,6,6,7,7,7,7,8,8,6,5,5,6,5,5,5,6,6,6,6,7,6,5,4,4,4,5,5,4,4];
-const $bar=$('#demo'),graph=$('.graph'),pin=$('#pin'),modes=all('.modes button');
+const $bar=$('#demo'),graph=$('.graph'),pin=$('#pin'),modes=all('.modes button').sort((a,b)=>a.dataset.mode-b.dataset.mode);
 const ctx=$bar.getContext('2d');
 if(!ctx){$('.stage').hidden=true;return}
 const clamp=(x,l=0,h=1)=>Math.min(h,Math.max(l,x)),ease=x=>clamp(x)**2*(3-2*clamp(x));
@@ -404,7 +404,7 @@ function youtube(i){
  preview.width=graphWidth;preview.time=time;preview.chapter=i;preview.shift=shift;
 }
 ytPlay.onclick=toggle;
-let time=1163,mode=0,playing=false,remaining=false,frame=0,last=now(),transition=null;
+let time=1163,mode=1,playing=false,remaining=false,frame=0,last=now(),transition=null;
 let width,scale,left,playW,area,clockW,viewport,cards,total,track,contact=null,expanded=null;
 const controlGap=8,axisInset=3,titleGap=controlGap-axisInset;
 let clockWidths,clockMotion=null,requestedRemaining=false;
@@ -902,7 +902,7 @@ function setMode(next){
 }
 refreshDemo=()=>{
  graph.setAttribute('aria-label',tr('YouTube preview timeline','유튜브 미리보기 재생바'));
- $bar.setAttribute('aria-label',tr('Touch Bar preview. Space to play, arrows to seek, T to toggle time in wide or carousel.','터치바 미리보기. 스페이스로 재생, 방향키로 탐색, 와이드와 캐러셀에서 T로 시간 전환'));
+ $bar.setAttribute('aria-label',tr('Touch Bar preview. Space to play, arrows to seek, T to toggle time in Standard or Chapters.','터치바 미리보기. 스페이스로 재생, 방향키로 탐색, 스탠다드와 챕터에서 T로 시간 전환'));
  if($('#long').checked){updateExample();resize()}
  setMode(transition?.target??mode);
 };

@@ -10,6 +10,8 @@ test = """
 function check(condition, name) { if (!condition) throw Error(name); }
 try {
   check(innerWidth === WIDTH, 'viewport width');
+  check(mode===1&&modes[1].getAttribute('aria-pressed')==='true','Standard is the default');
+  check(all('.modes button').map(x=>x.dataset.mode).join()==='1,2,0','Standard, Chapters, Timeline');
   let ms=performance.now();
   Object.defineProperty(performance,'now',{value:()=>ms});
   function step(seconds){ms+=seconds*1000;paint()}

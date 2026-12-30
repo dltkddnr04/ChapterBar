@@ -99,7 +99,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         if(item.action!=@selector(chooseClock:))continue;
         item.state=item.tag==(NSInteger)self.timeline.remainingTime?NSControlStateValueOn:NSControlStateValueOff;
     }
-    for(NSMenuItem *item in self.displayModeMenu.itemArray)item.state=item.tag==self.timeline.displayMode?NSControlStateValueOn:NSControlStateValueOff;
+    for(NSMenuItem *item in self.displayModeMenu.itemArray)item.state=item.tag==self.preferredMode?NSControlStateValueOn:NSControlStateValueOff;
 }
 - (void)toggleNames:(id)sender {
     self.timeline.hideChapterNames=!self.timeline.hideChapterNames;
@@ -120,9 +120,13 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [NSUserDefaults.standardUserDefaults setBool:self.timeline.clockLocked forKey:@"clockTouchLockedV1"];
     [self updateStatusMenu];
 }
+- (void)applyPreferredModeForChapters:(NSArray *)chapters {
+    self.timeline.displayMode=!chapters.count&&self.preferredMode==CB_MODE_CAROUSEL?CB_MODE_WIDE:self.preferredMode;
+}
 - (void)chooseDisplayMode:(NSMenuItem *)sender {
-    self.timeline.displayMode=cb_display_mode(sender.tag);
-    [NSUserDefaults.standardUserDefaults setInteger:self.timeline.displayMode forKey:@"displayModeV1"];
+    self.preferredMode=cb_display_mode(sender.tag);
+    [self applyPreferredModeForChapters:self.timeline.state[@"chapters"]];
+    [NSUserDefaults.standardUserDefaults setInteger:self.preferredMode forKey:@"displayModeV1"];
     [self updateStatusMenu];
 }
 - (void)menuWillOpen:(NSMenu *)menu {
@@ -164,11 +168,12 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.scrubJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"scrub" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     self.combinedJS=[NSString stringWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"combined" withExtension:@"js"] encoding:NSUTF8StringEncoding error:nil];
     if(!self.stateJS.length||!self.scrubJS.length||!self.combinedJS.length||!self.sessionJS.length){NSLog(@"Missing bridge JS; rebuild the application");[NSApp terminate:nil];return;}
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"displayEnabledV1":@YES,@"autoUpdateEnabledV1":@NO}];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"displayEnabledV1":@YES,@"displayModeV1":@(CB_MODE_WIDE),@"autoUpdateEnabledV1":@NO}];
     self.enabled=[NSUserDefaults.standardUserDefaults boolForKey:@"displayEnabledV1"];
     self.autoUpdateEnabled=[NSUserDefaults.standardUserDefaults boolForKey:@"autoUpdateEnabledV1"];
     self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
-    self.timeline.displayMode=cb_display_mode([NSUserDefaults.standardUserDefaults integerForKey:@"displayModeV1"]);
+    self.preferredMode=cb_display_mode([NSUserDefaults.standardUserDefaults integerForKey:@"displayModeV1"]);
+    [self applyPreferredModeForChapters:nil];
     self.timeline.hideChapterNames=[NSUserDefaults.standardUserDefaults boolForKey:@"hideChapterNamesV1"];
     self.timeline.hideHeatmap=[NSUserDefaults.standardUserDefaults boolForKey:@"hideHeatmapV1"];
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
@@ -213,8 +218,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.playButton.enabled=NO;
     self.playButton.accessibilityLabel=NSLocalizedString(@"Play", nil);
     PlaybackPanel *panel=[[PlaybackPanel alloc] initWithFrame:NSMakeRect(0,0,600,30)];
-    panel.widthBudget=600;
-    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){d.presentationRetries=0;if(d.transitionStartedAt>0&&d.lastShowAt>=d.transitionStartedAt&&d.timeline.state){NSLog(@"transition %lu panel attached: request-to-attach=%.1fms total=%.1fms",(unsigned long)d.transitionSequence,(CACurrentMediaTime()-d.lastShowAt)*1000,(CACurrentMediaTime()-d.transitionStartedAt)*1000);d.transitionStartedAt=0;d.transitionUntil=0;}}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopFrameDriver];}}};
+    panel.wantsLayer=YES;panel.widthBudget=600;
+    panel.attachmentChanged=^(BOOL attached){Delegate *d=weakSelf;if(d){d.panelAttached=attached;d.autoUpdateIdleSince=-1;if(attached){[d revealPanelAfter:.30];d.presentationRetries=0;if(d.transitionStartedAt>0&&d.lastShowAt>=d.transitionStartedAt&&d.timeline.state){NSLog(@"transition %lu panel attached: request-to-attach=%.1fms total=%.1fms",(unsigned long)d.transitionSequence,(CACurrentMediaTime()-d.lastShowAt)*1000,(CACurrentMediaTime()-d.transitionStartedAt)*1000);d.transitionStartedAt=0;d.transitionUntil=0;}}else{d.lastShowAt=CACurrentMediaTime();[d.timeline stopFrameDriver];}}};
     panel.button=self.playButton;panel.timeline=self.timeline;
     // The panel owns frame layout. Never let the standalone button's fitting size
     // compete with the timeline at NSTouchBar's item level.
@@ -243,9 +248,11 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *display=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Display Mode", nil) action:NULL keyEquivalent:@""];
     self.displayModeMenu=[[CBStatusMenu alloc] initWithTitle:NSLocalizedString(@"Display Mode", nil)];
-    NSArray *modeNames=@[NSLocalizedString(@"Timeline", nil),NSLocalizedString(@"Wide", nil),NSLocalizedString(@"Chapter Carousel", nil)];
+    // Menu order is independent of the persisted displayModeV1 identifiers.
+    CBDisplayMode order[]={CB_MODE_WIDE,CB_MODE_CAROUSEL,CB_MODE_TIMELINE};
+    NSArray *modeNames=@[NSLocalizedString(@"Standard", nil),NSLocalizedString(@"Chapters", nil),NSLocalizedString(@"Timeline", nil)];
     for(NSInteger i=0;i<(NSInteger)modeNames.count;i++){
-        [self.displayModeMenu addChoice:modeNames[i] target:self action:@selector(chooseDisplayMode:)].tag=i;
+        [self.displayModeMenu addChoice:modeNames[i] target:self action:@selector(chooseDisplayMode:)].tag=order[i];
     }
     display.submenu=self.displayModeMenu;[menu addItem:display];
     NSMenuItem *parts=[menu addCommand:NSLocalizedString(@"Playback Bar Items", nil) target:nil action:NULL];
@@ -330,12 +337,69 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     // Session eligibility reflects the displayed context, not keyboard focus.
     return CBCurrentSafariContext()!=TB_SAFARI_NONE;
 }
+// The modal host slides its surface into place independently of AppKit.
+// Hold the complete content (including the native play button and clock)
+// transparent until the host has settled. A single CA animation needs no timer.
+- (void)revealPanelAfter:(double)delay {
+    NSView *panel=self.timeline.superview;
+    CALayer *layer=panel.layer;
+    if(!layer)return;
+    [CATransaction begin];[CATransaction setDisableActions:YES];
+    [layer removeAnimationForKey:@"panelReveal"];
+    layer.opacity=1;
+    if(!self.timeline.reduceScrollMotion){
+        CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue=@0;fade.toValue=@1;fade.duration=.14;
+        fade.beginTime=[layer convertTime:CACurrentMediaTime() fromLayer:nil]+delay;
+        fade.fillMode=kCAFillModeBackwards;
+        fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [layer addAnimation:fade forKey:@"panelReveal"];
+    }
+    [CATransaction commit];
+}
+- (BOOL)fadeOutPresentation {
+    NSView *panel=self.timeline.superview;
+    CALayer *layer=panel.layer;
+    if(!self.presented||!self.panelAttached||!layer||self.timeline.reduceScrollMotion||!self.timeline.state)return NO;
+    CALayer *visible=layer.presentationLayer?:layer;
+    float opacity=visible.opacity;
+    if(opacity<.01||NSIsEmptyRect(panel.bounds))return NO;
+    // Fade the live subtree. A bitmap snapshot can omit the IOSurface-backed
+    // progress track or SwiftUI clock. The controller retires input immediately.
+    NSObject *token=[NSObject new];self.departureToken=token;
+    [CATransaction begin];[CATransaction setDisableActions:YES];
+    [layer removeAnimationForKey:@"panelReveal"];layer.opacity=0;
+    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue=@(opacity);fade.toValue=@0;fade.duration=.12;
+    fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [CATransaction setCompletionBlock:^{
+        if(self.departureToken==token){
+            [self.timeline clearState];
+            [self dismissModal];
+            [self updatePlaybackButton];[self wakeSession];
+        }
+    }];
+    [layer addAnimation:fade forKey:@"panelDeparture"];
+    [CATransaction commit];
+    return YES;
+}
+- (void)cancelPanelDeparture {
+    if(!self.departureToken)return;
+    self.departureToken=nil;
+    [self.timeline.superview.layer removeAnimationForKey:@"panelDeparture"];
+}
 - (void)restoreTray {if(self.tray)CBTrayPresence(trayID,YES);}
 - (void)show {
     double now=CACurrentMediaTime();
     if(now<self.reopenNotBefore)return;
     if(tb_presentation_retry(self.presented,self.panelAttached,self.busy||self.timeline.dragging||self.timeline.carouselTracking,now-self.lastShowAt,self.presentationRetries)){
         if(self.presentationRetries<TB_PRESENTATION_RETRY_LIMIT)self.presentationRetries++;NSLog(@"Touch Bar presentation retry %u (panel unattached)",self.presentationRetries);[self dismissModal];self.reopenNotBefore=now+CB_PRESENTATION_REOPEN_SECONDS;return;
+    }
+    if(self.departureToken){
+        [self cancelPanelDeparture];
+        [self updatePlaybackButton];
+        if(self.panelAttached){[self revealPanelAfter:0];return;}
+        [self dismissModal];
     }
     if(self.presented)return;self.lastShowAt=now;
     if(self.transitionStartedAt>0)NSLog(@"transition %lu display request: %.1fms",(unsigned long)self.transitionSequence,(now-self.transitionStartedAt)*1000);
@@ -356,6 +420,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     if(!self.presented)return;[self dismissModal];
 }
 - (void)dismissModal {
+    [self cancelPanelDeparture];
     [self.timeline cancelInput];for(NSString *name in @[@"dismissSystemModalTouchBar:",@"dismissSystemModalFunctionBar:"]){SEL s=NSSelectorFromString(name);if(CBVoidCall(NSTouchBar.class,s,@[self.bar]))break;}self.presented=NO;[self restoreTray];
 }
 // Focus/enable transitions invalidate any outstanding sample without losing the

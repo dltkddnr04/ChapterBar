@@ -27,7 +27,7 @@ assert.equal(evalGuard(direct(true),{fullscreen:true,focused:true}),42);
 // Only an existing drag on the focused, selected watch page can skip
 // discovery. Test the actual nested guards with a counting side effect.
 {
-    const bar={},video={},player={contains:item=>item===bar};
+    const bar={},video={},player={contains:item=>item===bar,querySelector:q=>q==='video.html5-main-video'?video:null};
     const session={down:true,gesture:'drag',video,player,bar};
     const move=format('move','["drag"]',miss,'dispatch()');
     const guarded=format('guard','fsFlag','false','false','["doc"]','false',miss,move);

@@ -144,6 +144,9 @@ int main(void){@autoreleasepool{
     run(tab,@"location.pathname='/watch'");
     cbLastEmptyDiscovery=NSProcessInfo.processInfo.systemUptime;
     assert([request(nil,NO,NO) containsString:@"bootstrap"]&&!scans&&boots==1);
+    run(tab,@"location.pathname='/shorts/abcdef12345'");
+    cbLastEmptyDiscovery=NSProcessInfo.processInfo.systemUptime;
+    assert([request(nil,NO,NO) containsString:@"bootstrap"]&&!scans&&boots==1);
     assert(compiles==1);
     puts("PASS: cached discovery, fullscreen audit, non-watch probes, stale commands and ambiguous delivery");
 }return 0;}

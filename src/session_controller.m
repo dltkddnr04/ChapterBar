@@ -15,9 +15,13 @@ static id CBDecodeReply(NSString *text){
     self.invalidatingPresentation=YES;
     self.presentationRetries=0;self.presentationEpoch++;self.pendingCommand=nil;self.deferredOp=nil;self.lastPollAt=0;self.lastFullPollAt=0;self.playbackRequest=nil;
     // Cancel input without dispatching a command to a departing document.
-    self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);[self.timeline clearState];self.lastStateKey=nil;
-    if(hadTarget)[self dismissModal];
-    self.targetState=cb_target_transition(self.targetState,CB_TARGET_INVALIDATE);self.targetUncertainSince=0;
+    self.targetState=cb_target_transition(self.targetState,CB_TARGET_LOST);
+    if(self.departureToken){
+        [self.timeline cancelInput];[self.timeline clearPending];[self.timeline stopFrameDriver];
+    }else [self.timeline clearState];
+    self.lastStateKey=nil;
+    if(hadTarget&&!self.departureToken)[self dismissModal];
+    self.readTimedOut=NO;self.targetState=cb_target_transition(self.targetState,CB_TARGET_INVALIDATE);self.targetUncertainSince=0;
     self.deferredOp=nil;self.pendingCommand=nil;self.invalidatingPresentation=NO;
     [self updatePlaybackButton];
 }
@@ -67,6 +71,7 @@ static id CBDecodeReply(NSString *text){
 - (void)acceptSafariState:(NSDictionary *)obj {
     // Even a video visited briefly between update timer ticks is use.
     self.autoUpdateIdleSince=-1;
+    if(self.departureToken)[self.timeline clearState];
     NSDictionary *old=self.timeline.state;
     // The private modal API reports a request, not actual visibility.
     // Fullscreen changes and tab reactivation can dismiss the modal without
@@ -74,7 +79,11 @@ static id CBDecodeReply(NSString *text){
     BOOL sameDocument=[old[@"documentToken"] isEqual:obj[@"documentToken"]];
     BOOL sameMode=[old[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
     BOOL sameRevision=[old[@"presentationRevision"] isEqual:obj[@"presentationRevision"]];
-    if(tb_rearm_presentation(old!=nil,sameDocument,sameMode,sameRevision,self.targetUncertain)){
+    // A single transport timeout may recover on the very same visible panel.
+    // A missing tab or a changed revision still needs a full modal re-arm.
+    BOOL retained=self.readTimedOut&&self.panelAttached&&self.presented&&[old[@"id"] isEqual:obj[@"id"]];
+    self.readTimedOut=NO;
+    if(tb_rearm_presentation(old!=nil,sameDocument,sameMode,sameRevision,self.targetUncertain&&!retained)){
         NSLog(@"Safari presentation context changed: doc=%d mode=%d revision=%d",sameDocument,sameMode,sameRevision);
         // An uncertain target may recover in the same document and revision.
         // Preserve only an unsent intent in that exact context, never a command
@@ -93,7 +102,14 @@ static id CBDecodeReply(NSString *text){
             else if([info[@"status"] isEqual:@"delivered"]&&[obj[@"paused"] boolValue]==self.playbackDesiredPaused)self.playbackRequest=nil;
         }
     }
-    [self.timeline acceptState:obj];self.targetState=cb_target_transition(self.targetState,CB_TARGET_ACCEPT);[self updatePlaybackButton];[self show];
+    // A fresh video should enter in the correct layout. For late metadata
+    // use the gesture-stable snapshot accepted by Timeline, never raw deltas.
+    BOOL fresh=!old||!sameDocument||![old[@"id"] isEqual:obj[@"id"]];
+    if(fresh)[self applyPreferredModeForChapters:obj[@"chapters"]];
+    [self.timeline acceptState:obj];
+    if(!fresh&&self.preferredMode==CB_MODE_CAROUSEL)
+        [self applyPreferredModeForChapters:self.timeline.state[@"chapters"]];
+    self.targetState=cb_target_transition(self.targetState,CB_TARGET_ACCEPT);[self updatePlaybackButton];[self show];
     // A not-yet-dispatched intent may survive a short backoff, but only if
     // a fresh read verifies the exact original context. Never replay an AE.
     if(self.deferredOp&&!self.busy){
@@ -190,7 +206,7 @@ static id CBDecodeReply(NSString *text){
     if(phase==TB_SESSION_BACKGROUND)
         s.finder=[NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqualToString:@"com.apple.finder"];
     if(phase==TB_SESSION_DISABLED||phase==TB_SESSION_SETUP||phase==TB_SESSION_BACKGROUND)return s;
-    s.outstanding=self.busy||self.polling;
+    s.outstanding=self.busy||self.polling||self.departureToken!=nil;
     if(self.playbackRequest)s.timeoutAt=self.playbackDeadline;
     if(self.deferredOp)s.timeoutAt=fmin(s.timeoutAt,self.deferredDeadline);
     if(self.timeline.pendingSeek&&!self.busy)s.timeoutAt=fmin(s.timeoutAt,self.timeline.pendingDeadline);
@@ -233,7 +249,7 @@ static id CBDecodeReply(NSString *text){
         // A rejected preview (e.g. loss of fullscreen focus) must allow
         // discovery to resume instead of spinning on an expired deadline.
         s.previewAt=INFINITY;
-        s.outstanding=self.busy||self.polling;
+        s.outstanding=self.busy||self.polling||self.departureToken!=nil;
     }
     if(tb_session_poll_at(s)<=s.now){
         [self pollAt:s.now interactive:phase==TB_SESSION_INTERACTIVE transitioning:s.transitioning];
@@ -278,7 +294,9 @@ static id CBDecodeReply(NSString *text){
             }
             [self recordBridgeResult:failed];
             TBSafariContext context=CBCurrentSafariContext();
-            [self finishPoll:rawState missing:!failed&&!result.length context:context sequence:sequence
+            if(!self.targetUncertain)self.readTimedOut=failed;
+            else if(!failed&&!result.length)self.readTimedOut=NO;
+            [self finishPoll:rawState missing:!result.length context:context sequence:sequence
                  transition:transitioning?transitionStart:0 queued:pollNow started:bridgeStart ended:bridgeEnd];
             [self armSessionAt:tb_session_wake_at([self scheduleForPhase:[self sessionPhaseForContext:context]])];
         });
@@ -302,8 +320,10 @@ static id CBDecodeReply(NSString *text){
     NSDictionary *obj=tb_expand_state(rawState,self.timeline.state);
     if(!tb_valid_state_reusing(obj,self.timeline.state)||!tb_safari_target_allowed(context,[obj[@"fullscreenTarget"] boolValue])){
         // Repeated absence is not a new presentation transition.
-        if(self.timeline.state||self.presented||self.panelAttached||self.targetUncertain||self.deferredOp||self.pendingCommand)
+        if(!self.departureToken&&(self.timeline.state||self.presented||self.panelAttached||self.targetUncertain||self.deferredOp||self.pendingCommand)){
+            [self fadeOutPresentation];
             [self invalidatePresentation];
+        }
         self.lastPollAt=CACurrentMediaTime();return;
     }
     BOOL modeChanged=self.timeline.state&&![self.timeline.state[@"fullscreenTarget"] isEqual:obj[@"fullscreenTarget"]];
@@ -325,6 +345,7 @@ static id CBDecodeReply(NSString *text){
 - (void)updatePlaybackButton {
     BOOL active=[self.timeline.state[@"active"] boolValue], paused=[self.timeline.state[@"paused"] boolValue];
     BOOL enabled=active&&self.targetState==CB_TARGET_VERIFIED&&!self.busy&&!self.playbackRequest&&!self.timeline.dragging&&![self.timeline.state[@"scrubbing"] boolValue];
+    if(self.departureToken)return;
     if(self.playButton.enabled!=enabled)self.playButton.enabled=enabled;
     if(!active)return;
     NSImage *image=paused?self.playIcon:self.pauseIcon;
@@ -342,7 +363,7 @@ static id CBDecodeReply(NSString *text){
     }
 }
 - (void)send:(NSString *)op time:(double)t gesture:(NSString *)gesture {
-    if(self.invalidatingPresentation)return;
+    if(self.invalidatingPresentation||self.departureToken)return;
     // A busy preview is superseded by the latest local coordinate, not
     // queued. Avoid repeated native context checks on every touch event.
     if([op isEqual:@"scrubPreview"]){

@@ -7,7 +7,11 @@
 @class CBStatusMenu;
 @interface Delegate : NSObject <NSApplicationDelegate, NSMenuDelegate>
 @property(strong) Timeline *timeline;
+@property CBDisplayMode preferredMode;
+- (void)applyPreferredModeForChapters:(NSArray *)chapters;
 @property(strong) NSTouchBar *bar;
+@property(strong) NSObject *departureToken;
+- (BOOL)fadeOutPresentation;
 @property(strong) NSButton *playButton;
 @property(strong) NSView *nativeButtonOwner;
 @property(strong) NSImage *playIcon,*pauseIcon;
@@ -40,7 +44,7 @@
 @property BOOL presented, enabled;
 @property CBRequestState requestState;
 @property(readonly) BOOL polling,busy;
-@property BOOL panelAttached;
+@property BOOL panelAttached,readTimedOut;
 @property double lastShowAt;
 @property unsigned int presentationRetries;
 @property int instanceFD;

@@ -249,7 +249,7 @@ int main(void){@autoreleasepool{
     [NSApplication sharedApplication];
     verifyMenu(@[@"ChapterBar v0.4.1",@"",@"표시 모드",@"재생바 구성",@"시간 표시",@"",@"설정",@"업데이트",
                  @"",@"ChapterBar 활성화",@"ChapterBar 종료"],YES);
-    verifyMenu(@[@"Timeline",@"Wide",@"Chapter Carousel"],NO);
+    verifyMenu(@[@"Standard",@"Chapters",@"Timeline"],NO);
     verifyMenu(@[@"현재 재생 시간",@"남은 시간",@"",@"Touch Bar 시간 표시 잠금"],NO);
     verifyMenu(@[@"재생바",@"챕터명",@"히트맵"],NO);
     verifyDelayedLayout();

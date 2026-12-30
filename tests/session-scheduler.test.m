@@ -75,6 +75,25 @@ int main(void){@autoreleasepool{
     d.stateJS=d.sessionJS=d.scrubJS=d.combinedJS=d.bridgeOwner=@"test";
     Timeline *v=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     d.timeline=v;d.playButton=[NSButton new];
+    // Test the real state handoff, including late metadata on a paused video.
+    SchedulerProbe *modes=[SchedulerProbe new];
+    modes.timeline=[[Timeline alloc] initWithFrame:v.frame];
+    modes.preferredMode=CB_MODE_CAROUSEL;
+    NSDictionary *full=[NSJSONSerialization JSONObjectWithData:[state() dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    NSMutableDictionary *bare=full.mutableCopy;
+    bare[@"chapters"]=@[];
+    [modes acceptSafariState:bare.copy];
+    assert(modes.timeline.displayMode==CB_MODE_WIDE&&modes.preferredMode==CB_MODE_CAROUSEL);
+    [modes acceptSafariState:full];
+    assert(modes.timeline.displayMode==CB_MODE_CAROUSEL);
+    [modes acceptSafariState:bare.copy];
+    assert(modes.timeline.displayMode==CB_MODE_WIDE);
+    modes.preferredMode=CB_MODE_TIMELINE;
+    [modes applyPreferredModeForChapters:@[]];
+    [modes acceptSafariState:full];
+    [modes acceptSafariState:bare.copy];
+    assert(modes.timeline.displayMode==CB_MODE_TIMELINE);
+    puts("PASS: Chapters falls back to Standard and recovers without overriding Timeline");
     __weak Delegate *weak=d;
     v.command=^(NSString *op,double t,NSString *gesture){[weak send:op time:t gesture:gesture];};
     [d startAutoUpdater];assert(!d.autoUpdateTimer);
@@ -145,6 +164,7 @@ int main(void){@autoreleasepool{
     absent=NO;WAIT_FOR(!d.targetUncertain&&v.state);assert(d.playButton.enabled);
     failed=YES;d.lastPollAt=0;[d wakeSession];
     WAIT_FOR(d.bridgeFailures>0);assert(d.sessionWakeAt>=d.bridgeRetryAt);
+    assert(v.state&&d.targetUncertain&&!d.playButton.enabled);
     failed=NO;WAIT_FOR(d.bridgeFailures==0&&v.state);
     d.setupWizard=[[CBSetupWizard alloc] initWithQueue:d.queue];
     d.setupWizard.didStop=^{[weak wakeSession];};

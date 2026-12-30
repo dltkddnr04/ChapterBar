@@ -8,6 +8,7 @@ node --check src/state.js
 node tests/state.test.js
 node --check src/scrub.js
 node tests/scrub.test.js
+node tests/shorts.test.js
 node --check src/combined.js
 node tests/combined.test.js
 node tests/safari-focus.test.js

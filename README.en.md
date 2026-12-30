@@ -18,25 +18,31 @@ Try all three modes in the browser, even without a Touch Bar. Drag either the pr
 
 Choose **ChapterBar → Display Mode** in the menu bar. ChapterBar remembers your selection across launches.
 
-In Timeline and Wide, white marks what you’ve played. Medium gray shows how far Safari has buffered continuously ahead of the playhead. The rest stays dark gray, even if Safari still holds data from an earlier seek.
+In Timeline and Standard, white marks what you’ve played. Medium gray shows how far Safari has buffered continuously ahead of the playhead. The rest stays dark gray, even if Safari still holds data from an earlier seek.
 
 The track adapts to each video. When there are no chapter names to show below it, the heatmap grows taller. If the heatmap is also missing, the track sits in the vertical center. Gaps between chapters remain visible whenever their start times are known.
 
-### Timeline · Default
+New installations start in Standard. Updates preserve your saved mode.
 
-The screenshot above shows the entire video, split into chapters with a replay heatmap. Tap a chapter to jump to its start, or press and hold, then drag to find a specific moment.
+If you select **Chapters**, ChapterBar uses Standard for Shorts and videos without chapter information. Chapters returns automatically when chapter data becomes available. A manual selection of Timeline stays in effect.
 
-### Wide
+You can play, pause and seek in YouTube Shorts. A heatmap appears only when the current player supplies verified replay data.
 
-[![Wide with a large chapter title and clock](assets/wide.png)](https://dltkddnr04.github.io/ChapterBar/)
+### Standard · Default
+
+[![Standard with a large chapter title and clock](assets/wide.png)](https://dltkddnr04.github.io/ChapterBar/)
 
 The current title and time appear in larger type. The timeline resizes as the title changes. Swipe across a long title to read the rest.
 
-### Chapter Carousel
+### Chapters
 
-[![Chapter Carousel with progress on each card](assets/chapter_carousel.png)](https://dltkddnr04.github.io/ChapterBar/)
+[![Chapters with progress on each card](assets/chapter_carousel.png)](https://dltkddnr04.github.io/ChapterBar/)
 
 Swipe to browse chapters and tap a card to jump. Hold a card to expand that chapter, drag to seek within it, then release to return to the cards.
+
+### Timeline
+
+The screenshot above shows the entire video, split into chapters with a replay heatmap. Tap a chapter to jump to its start, or press and hold, then drag to find a specific moment.
 
 <details>
 <summary>View Safari playback</summary>
@@ -87,8 +93,8 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 ## Playback and settings
 
 - **Playback** — Tap play to pause or resume. Scrubbing restores the previous playback state on release. Seeking in YouTube also moves the Touch Bar.
-- **Playback Bar Items** lets you toggle chapter names and the heatmap independently in Timeline and Wide. Your choices persist even when a video lacks those features. The playback bar stays on.
-- **Time Display** — Tap the clock in Wide or Chapter Carousel to switch all three modes between elapsed and remaining time. You can also choose the format or lock touch switching from the menu bar.
+- **Playback Bar Items** lets you toggle chapter names and the heatmap independently in Timeline and Standard. Your choices persist even when a video lacks those features. The playback bar stays on.
+- **Time Display** — Tap the clock in Standard or Chapters to switch all three modes between elapsed and remaining time. You can also choose the format or lock touch switching from the menu bar.
 - **Touch learning** — The hold threshold starts at 176.5 ms and adapts using up to 128 touches from the last seven days. Choose **Settings → Reset Touch Learning** to restore the default.
 - **Updates → Automatic Updates** — Off by default. When enabled, ChapterBar checks about 20 seconds after launch and every 30 minutes thereafter, then installs while idle.
 
@@ -155,7 +161,7 @@ In v0.4.1, oversized menu rows return to 24 pt. Opening a submenu with the keybo
 
 In v0.4.2, the YouTube progress bar and preview move more smoothly when you scrub from the Touch Bar in a regular Safari window. Short chapters use fractional pixel positions where supported. Releasing your finger commits the final position immediately. See the [Touch Bar and Safari measurements (Korean)](docs/player-scrub-performance.md) for results and initial page load limitations.
 
-In v0.4.3, playback state and input determine when the session wakes next. Carousel reuses the layout of visible titles, and Wide reuses progress bars when the track width is stable. The native digit transitions and scrolling physics are unchanged. See the [rendering and energy analysis (Korean)](docs/performance-0.4.3.md) for comparisons with v0.4.2, including Touch Bar measurements and observations in Low Power Mode.
+In v0.4.3, playback state and input determine when the session wakes next. Chapters reuses the layout of visible titles, and Standard reuses progress bars when the track width is stable. The native digit transitions and scrolling physics are unchanged. See the [rendering and energy analysis (Korean)](docs/performance-0.4.3.md) for comparisons with v0.4.2, including Touch Bar measurements and observations in Low Power Mode.
 
 </details>
 
@@ -176,7 +182,7 @@ Offline session soak: `bash tools/soak-session.sh 3600` (not a physical Safari/T
 
 The clock uses the total duration to choose a format (M:SS, MM:SS, H:MM:SS, HH:MM:SS, etc.). The slash and total duration stay in place as the digits change.
 
-In Wide, the left edge of the track follows the chapter title. The right edge adjusts to make room for the minus sign when you switch to remaining time. Chapter Carousel uses the same spacing. During scrolling or scrubbing, the clock waits until the gesture and any momentum finish before switching formats, so the controls stay under your finger.
+In Standard, the left edge of the track follows the chapter title. The right edge adjusts to make room for the minus sign when you switch to remaining time. Chapters uses the same spacing. During scrolling or scrubbing, the clock waits until the gesture and any momentum finish before switching formats, so the controls stay under your finger.
 
 #### Carousel edge fades (v0.3.32)
 Each edge independently fades in when content extends beyond its boundary and fades out upon reaching the endpoint. Opacity depends on elapsed time, not scroll distance, and uses the shared `CB_FADE_IN_SECONDS` / `CB_FADE_OUT_SECONDS` (200 ms each). Reversal preserves the current alpha; a fitting strip has no edge fades.

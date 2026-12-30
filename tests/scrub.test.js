@@ -17,7 +17,7 @@ function setup(paused=false,ignoreEvents=false){
     if(e.type==='mouseup'&&held){held=false;v.currentTime=(e.clientX-100)/2;}
     return true;
   }};
-  let p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:s=>s==='.ytp-progress-bar'?bar:s.startsWith('.ytp-tooltip')&&tipValue!==null?{textContent:tipValue,getClientRects:()=>[{}]}:null,querySelectorAll:()=>{scans++;return [];}};
+  let p={contains:x=>x===bar,classList:{contains:()=>false},getVideoData:()=>({video_id:'abc'}),seekTo(t){seeks.push(t);v.currentTime=t;},querySelector:s=>s==='video.html5-main-video'?v:s==='.ytp-progress-bar'?bar:s.startsWith('.ytp-tooltip')&&tipValue!==null?{textContent:tipValue,getClientRects:()=>[{}]}:null,querySelectorAll:()=>{scans++;return [];}};
   const document=eventTarget({visibilityState:'visible',elementFromPoint:()=>bar,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:null});
   const location={hostname:'www.youtube.com',pathname:'/watch',href:'https://www.youtube.com/watch?v=abc'};
   class MouseEvent{constructor(type,init){Object.assign(this,init,{type,isTrusted:false});}}
@@ -115,7 +115,7 @@ a.send('scrubPreview',50);a.window.emit('pointerdown',a.event(200));assert.equal
 a.window.emit('blur');assert.equal(a.poll().scrubbing,false);
 a=setup();a.send('scrubEnd',90);assert.equal(a.v.currentTime,90);assert.deepEqual(a.seeks,[]);
 a.send('seek',120,'');assert.deepEqual(a.seeks,[120]);
-a=setup();a.p.querySelector=()=>null;assert.equal(a.send('scrubPreview',20),'scrub-ui-unavailable');assert.deepEqual(a.seeks,[]);
+a=setup();a.p.querySelector=s=>s==='video.html5-main-video'?a.v:null;assert.equal(a.send('scrubPreview',20),'scrub-ui-unavailable');assert.deepEqual(a.seeks,[]);
 // A native synthetic scrub must not be stolen by the fullscreen recovery
 // heuristic. A genuine browser pointer-down still preempts it.
 a=setup();a.poll();a.document.emit('fullscreenchange');a.send('scrubPreview',90);
@@ -177,7 +177,7 @@ assert.equal(verified.window.__chapterBarCommandEvidence.confirmed,true);
 console.log('PASS: ignored synthetic events recover on release with real media-clock evidence');
 // Both timeline modes use the same unbounded protocol. A missing progress
 // bar must never seek while previewing, but release still commits.
-let missing=setup(true);missing.p.querySelector=()=>null;
+let missing=setup(true);missing.p.querySelector=s=>s==='video.html5-main-video'?missing.v:null;
 assert.equal(missing.send('scrubPreview',200),'scrub-ui-unavailable');
 assert.equal(missing.v.currentTime,42);
 assert.equal(missing.send('scrubEnd',200),'ok');

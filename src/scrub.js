@@ -1,12 +1,15 @@
 // Drive YouTube's own progress bar, not repeated media seeks.
 // Mouse events are intentionally synthetic: the page may reject them.
 ((op,id,t,gesture,bounds=null) => {
-  const v=document.querySelector('video.html5-main-video'),p=document.querySelector('#movie_player');
+  const shorts=location.pathname.startsWith('/shorts/');
+  const player=()=>document.querySelector(shorts?'#shorts-player':'#movie_player');
+  const p=player(),video=()=>p?.querySelector('video.html5-main-video'),v=video();
   const same=()=>{
-    if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch'||new URL(location.href).searchParams.get('v')!==id||
-       document.querySelector('video.html5-main-video')!==v||document.querySelector('#movie_player')!==p||p?.classList.contains('ad-showing'))return false;
-    const playerID=p?.getVideoData?.()?.video_id,flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');
-    return (!playerID||playerID===id)&&(!flexID||flexID===id);
+    const route=shorts?location.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]+)\/?$/)?.[1]:
+      location.pathname==='/watch'&&new URL(location.href).searchParams.get('v');
+    if(location.hostname!=='www.youtube.com'||route!==id||video()!==v||player()!==p||p?.classList.contains('ad-showing'))return false;
+    const playerID=p?.getVideoData?.()?.video_id,flexID=shorts?null:document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');
+    return ((!shorts&&!playerID)||playerID===id)&&(!flexID||flexID===id);
   };
   if(!v||!p||!same()||!Number.isFinite(v.duration)||v.duration<=0)return 'stale';
   const browser=window.__chapterBarBrowserScrubV1;
@@ -44,7 +47,7 @@
     if(!s){
       const bar=p.querySelector('.ytp-progress-bar');
       if(!bar||!p.contains(bar)||typeof MouseEvent!=='function')return unavailable();
-      s={version:2,id,video:v,player:p,bar,gesture,initialTime:v.currentTime,wasPlaying:!v.paused&&!v.ended,timer:null,frame:null,lastTarget:null,point:null,down:false};
+      s={version:2,id,shorts,video:v,player:p,bar,gesture,initialTime:v.currentTime,wasPlaying:!v.paused&&!v.ended,timer:null,frame:null,lastTarget:null,point:null,down:false};
       const session=s;
       const fullscreen=()=>document.fullscreenElement||document.webkitFullscreenElement||document.webkitIsFullScreen||v.webkitDisplayingFullscreen;
       const focused=()=>typeof document.hasFocus!=='function'||document.hasFocus();

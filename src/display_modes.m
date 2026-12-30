@@ -156,10 +156,20 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     [self.modeTitleSizes setObject:[NSValue valueWithSize:size] forKey:text];return size;
 }
 - (CGFloat)modeTitleWidth:(NSString *)text {return ceil([self modeTitleSize:text].width);}
+// When metadata arrives or disappears, the menu preference may switch
+// the effective mode. Keep drawing the outgoing geometry until zero alpha.
+// A video change resets both caches, so no titles cross video boundaries.
+- (NSArray *)visibleModeChapters {
+    if(self.renderedMode!=self.displayMode&&self.modeTransitionActive&&!self.resizingTrack){
+        NSArray *visible=self.renderedMode==CB_MODE_CAROUSEL?self.carouselChapters:self.wideGeometryChapters;
+        if(visible.count)return visible;
+    }
+    return CBTimelineChapters(self.state);
+}
 - (NSString *)wideTitleIn:(NSArray *)cs atIndex:(NSUInteger)i {
     if(self.hideChapterNames)return @"";
     NSString *title=CBCardTitle(cs,i,NO);
-    if(!title.length&&!self.dragging&&!self.pendingSeek&&![self.state[@"scrubbing"] boolValue]&&![self.state[@"scrubSettling"] boolValue]){
+    if(!title.length&&self.displayMode==CB_MODE_WIDE&&!self.dragging&&!self.pendingSeek&&![self.state[@"scrubbing"] boolValue]&&![self.state[@"scrubSettling"] boolValue]){
         id index=self.state[@"diagnostics"][@"activeIndex"],candidate=self.state[@"diagnostics"][@"activeTitle"];
         if([index isKindOfClass:NSNumber.class]&&[index unsignedIntegerValue]==i&&[candidate isKindOfClass:NSString.class])title=candidate;
     }
@@ -230,7 +240,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     if(self.renderedMode==CB_MODE_WIDE){
         // Exchange only at zero alpha; use the latest request rather than
         // queueing intermediate chapters during a seek.
-        NSArray *chapters=CBTimelineChapters(self.state);
+        NSArray *chapters=[self visibleModeChapters];
         NSUInteger index=CBChapterIndex(chapters,time);
         NSArray *requested=@[@(index),[self wideTitleIn:chapters atIndex:index]?:@""];
         CBWideFade fade=self.wideTitleFade;
@@ -263,7 +273,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
     if(self.renderedMode!=CB_MODE_CAROUSEL)return;
     double viewport=cb_content_width(w,clock);
     self.carouselViewport=CBModeRect(0,0,viewport,h);
-    NSArray *cs=CBTimelineChapters(self.state);
+    NSArray *cs=[self visibleModeChapters];
     BOOL resized=fabs(self.carouselCachedWidth-viewport)>.001;
     BOOL changed=!self.carouselGeometry||self.carouselChapters!=cs;
     // Below the cap a card depends only on its title. If even the widest
@@ -608,7 +618,7 @@ typedef struct {NSSize widths;CGFloat minimum;} CBWideLabelRange;
     if(NSWidth(track)<8)return;
     [NSGraphicsContext saveGraphicsState];NSRectClip(track);
     double x=NSMinX(track)+tb_axis_left(),span=tb_axis_span(NSWidth(track)),y=11,playhead=x+span*time/d;
-    NSArray *cs=CBTimelineChapters(self.state);
+    NSArray *cs=[self visibleModeChapters];
     CBModeMotion clock=self.clockMotion;
     BOOL changingClock=cb_motion_active(clock,now)&&now>=clock.start;
     BOOL moving=changingClock||cb_track_moving(self.resizingTrack,self.wideFraction,self.dragging,self.wideMotion,now);
@@ -815,7 +825,7 @@ static void CBModeDrawCarouselEdges(NSRect viewport,CBCarouselEdges edges){
     // A browser preview or pending seek owns the position until playback resumes.
     if(!continuous && advancing && !self.dragging && !self.pendingSeek && !self.carouselScrubbing &&
        ![self.state[@"scrubbing"] boolValue] && ![self.state[@"scrubSettling"] boolValue]){
-        NSArray *chapters=CBTimelineChapters(self.state);
+        NSArray *chapters=[self visibleModeChapters];
         NSUInteger i=CBChapterIndex(chapters,t);
         end=i+1<chapters.count?[chapters[i+1][@"start"] doubleValue]:d;
         speed=tb_axis_span(NSWidth(self.modeTrackRect))/d;

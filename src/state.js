@@ -5,10 +5,19 @@
   // Standalone inspection and --verbose keep the candidate lists. Normal
   // rendering needs only the active label and index, including on a full scan.
   const detailed=/*CHAPTERBAR_DIAGNOSTICS*/ true;
-  const v=document.querySelector('video.html5-main-video'), p=document.querySelector('#movie_player');
+  // Shorts keeps preloaded videos beside the active shared player. Never
+  // choose a document-wide video or a dormant watch page on that route.
+  const target=()=>{
+    if(location.hostname!=='www.youtube.com')return {};
+    const shortID=location.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]+)\/?$/)?.[1];
+    const id=shortID||(location.pathname==='/watch'&&new URL(location.href).searchParams.get('v'));
+    if(!id)return {};
+    const player=document.querySelector(shortID?'#shorts-player':'#movie_player');
+    const video=player?.querySelector('video.html5-main-video');
+    return {id,player,video,shorts:!!shortID};
+  };
+  const {id:urlID,player:p,video:v,shorts}=target();
   const native=window.__chapterBarNativeScrubV1;
-  const watch=location.hostname==='www.youtube.com'&&location.pathname==='/watch';
-  const urlID=watch?new URL(location.href).searchParams.get('v'):null;
   if(native&&(native.id!==urlID||native.video!==v||native.player!==p||p?.classList.contains('ad-showing')))native.release(false);
   else if(native&&!p?.contains(native.bar))native.release('cancel');
   const inactive=()=>{
@@ -17,11 +26,11 @@
     window.__chapterBarBrowserScrubV1?.bind?.(null);
     return reply({active:false});
   };
-  if(!watch||!urlID||!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return inactive();
+  if(!urlID||!v||!p||p.classList.contains('ad-showing')||!Number.isFinite(v.duration)||v.duration<=0||!Number.isFinite(v.currentTime)||!Number.isFinite(v.playbackRate))return inactive();
   const id=urlID;
-  const flexy=document.querySelector('ytd-watch-flexy');
+  const flexy=shorts?null:document.querySelector('ytd-watch-flexy');
   const flexID=flexy?.getAttribute('video-id'); if(flexID&&flexID!==id)return inactive();
-  const playerID=p.getVideoData?.()?.video_id; if(playerID&&playerID!==id)return inactive();
+  const playerID=p.getVideoData?.()?.video_id; if((shorts||playerID)&&playerID!==id)return inactive();
   // Keep a document-scoped presentation revision, including transitions that
   // happen entirely between two native polls (leave tab, then return).
   if(!window.__chapterBarPresentationV1){
@@ -32,24 +41,27 @@
     if(typeof document.addEventListener==='function'){
       for(const event of events)document.addEventListener(event,changed,true);
     }
-    if(typeof window.addEventListener==='function')window.addEventListener('pageshow',changed,true);
+    // The first pageshow may arrive after the player is already usable.
+    // Only a restored document needs a new presentation generation.
+    const restored=event=>{if(event.persisted)changed();};
+    if(typeof window.addEventListener==='function')window.addEventListener('pageshow',restored,true);
     revision.dispose=()=>{
       for(const event of events)document.removeEventListener?.(event,changed,true);
-      window.removeEventListener?.('pageshow',changed,true);
+      window.removeEventListener?.('pageshow',restored,true);
     };
   }
   // A previous video's cached paths/titles must not survive a confirmed SPA switch.
   const session=window.__touchBarVideoSession;
   const sameDuration=d=>Number.isFinite(d)&&Math.abs(d-v.duration)<=.01;
-  if(!session||session.id!==id||!sameDuration(session.duration)){
+  if(!session||session.shorts!==shorts||session.id!==id||!sameDuration(session.duration)){
     delete window.__touchBarVerifiedChapters;delete window.__touchBarChapterLabels;delete window.__chapterBarStateSnapshot;delete window.__chapterBarHeatCheckedAt;
     // A raster is immutable data, not a live bridge closure. On reconnect,
     // retain it only if its recorded video ID and duration still match.
     const cached=window.__touchBarHeatCache;
     let identity=null;try{identity=JSON.parse(cached?.identity||'null');}catch{}
-    if(!Array.isArray(identity)||identity[0]!==id||!sameDuration(identity[1]))delete window.__touchBarHeatCache;
+    if((session&&shorts!==session.shorts)||!Array.isArray(identity)||identity[0]!==id||!sameDuration(identity[1]))delete window.__touchBarHeatCache;
     // During in-page navigation the player may still contain the last video's paths.
-    window.__touchBarVideoSession={id,duration:v.duration,
+    window.__touchBarVideoSession={id,shorts,duration:v.duration,
       stalePaths:identity?.[0]!==id?cached?.paths:null, misses:0};
   }
   // A document-scoped tracker survives fullscreen player/bar replacement.
@@ -63,11 +75,10 @@
     const clock=()=>Date.now();
     const stop=()=>{b.active=false;b.pendingX=null;b.pointer=null;b.kind=null;b.bar=null;b.settle=null;b.preview=null;b.initialMedia=null;b.initialSlider=null;};
     const current=()=>{
-      if(location.hostname!=='www.youtube.com'||location.pathname!=='/watch')return null;
-      const id=new URL(location.href).searchParams.get('v'),player=document.querySelector('#movie_player'),video=document.querySelector('video.html5-main-video');
+      const {id,player,video,shorts}=target();
       if(!id||!player||!video||player.classList.contains('ad-showing')||!Number.isFinite(video.duration)||video.duration<=0)return null;
-      const playerID=player.getVideoData?.()?.video_id,flexID=document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');
-      if((playerID&&playerID!==id)||(flexID&&flexID!==id))return null;
+      const playerID=player.getVideoData?.()?.video_id,flexID=shorts?null:document.querySelector('ytd-watch-flexy')?.getAttribute('video-id');
+      if(((shorts||playerID)&&playerID!==id)||(flexID&&flexID!==id))return null;
       return {id,player,video};
     };
     const bind=target=>{
@@ -288,13 +299,13 @@
   const clean=s=>String(s??'').trim().replace(/\s+/g,' ');
   const norm=arr=>{if(!Array.isArray(arr)||arr.length<2)return [];const out=arr.map(x=>({start:Number(x?.chapterRenderer?.timeRangeStartMillis??NaN)/1000,title:clean(text(x?.chapterRenderer?.title))}));return out.every((x,i)=>Number.isFinite(x.start)&&x.start>=0&&x.start<v.duration&&x.title&&(i===0?x.start===0:x.start>out[i-1].start))?out:[];};
   const diag={playerID:playerID||null,flexID:flexID||null,candidates:[],dom:null,activeTitle:null,activeIndex:null};
-  const titleEl=p.querySelector?.('.ytp-chapter-title-content');
+  const titleEl=shorts?null:p.querySelector?.('.ytp-chapter-title-content');
   const activeTitle=clean(titleEl?.textContent);diag.activeTitle=activeTitle||null;
   // Read only actual player's chapter containers, not panels, recommendations or transcripts.
   // Geometry is an approximate cross-check; native metadata supplies exact timestamps.
   let dom=null;
   try {
-    const containers=[...(p.querySelectorAll?.('.ytp-chapters-container')||[])];
+    const containers=shorts?[]:[...(p.querySelectorAll?.('.ytp-chapters-container')||[])];
     for(const container of containers){
       const es=[...(container.querySelectorAll?.('.ytp-chapter-hover-container')||[])];
       if(es.length<1)continue;
@@ -322,7 +333,7 @@
     add(arr,source,key);
   }
   function collectDescription(desc,source){
-    if(typeof desc!=='string')return;
+    if(shorts||typeof desc!=='string')return;
     const arr=[];
     for(const line of desc.split(/\r?\n/)){const m=line.match(/^\s*(?:[-•*]\s*)?(\d{1,3}:\d{2}(?::\d{2})?)\s+[-–—]?\s*(.+?)\s*$/);if(m)arr.push({start:parseTime(m[1]),title:clean(m[2])});}
     // A description is only trusted when matched against the actual player geometry.
@@ -346,15 +357,15 @@
 
   function collect(root,name,verified=true){
     if(!root||typeof root!=='object')return;
-    collectPanel(root,name);
+    if(!shorts)collectPanel(root,name);
     const overlay=root.playerOverlays?.playerOverlayRenderer;
     const decorated=overlay?.decoratedPlayerBarRenderer?.decoratedPlayerBarRenderer||overlay?.decoratedPlayerBarRenderer;
     const bar=decorated?.playerBar;
-    const direct=norm(bar?.chapteredPlayerBarRenderer?.chapters);if(direct.length)candidates.push({chapters:direct,source:`${name}:chapteredPlayerBarRenderer`,key:'DESCRIPTION_CHAPTERS'});
+    const direct=shorts?[]:norm(bar?.chapteredPlayerBarRenderer?.chapters);if(direct.length)candidates.push({chapters:direct,source:`${name}:chapteredPlayerBarRenderer`,key:'DESCRIPTION_CHAPTERS'});
     for(const renderer of [bar?.multiMarkersPlayerBarRenderer,bar?.chapterMarkersRenderer,bar?.chapteredPlayerBarRenderer]){
       for(const marker of Array.isArray(renderer?.markersMap)?renderer.markersMap:[]){
         if(verified&&['HEATSEEKER','HEATMAP'].includes(marker?.key)&&Array.isArray(marker?.value?.heatmap?.heatmapRenderer?.heatMarkers))collectHeat(marker.value.heatmap.heatmapRenderer.heatMarkers,`${name}:heatmap`);
-        if(!['DESCRIPTION_CHAPTERS','AUTO_CHAPTERS'].includes(marker?.key))continue;
+        if(shorts||!['DESCRIPTION_CHAPTERS','AUTO_CHAPTERS'].includes(marker?.key))continue;
         const entries=marker.value?.chapters;
         if(verified&&Array.isArray(entries)&&entries.length>=2&&entries.length<=1000){
           const starts=entries.map(e=>Number(e?.chapterRenderer?.timeRangeStartMillis??NaN)/1000);
@@ -423,7 +434,7 @@
   // verified set. Preserve it briefly only when current geometry agrees or
   // there is no geometry and the current label does not contradict it.
   const previousAge=Date.now()-(previous?.verifiedAt??-Infinity);
-  if(!chosen&&previous?.id===id&&sameDuration(previous.duration)&&valid(previous.chapters)&&geometryMatches(previous.chapters)&&(!candidates.length||(previousAge>=0&&previousAge<15000&&(dom||titleMatches(previous.chapters))))){
+  if(!shorts&&!chosen&&previous?.id===id&&sameDuration(previous.duration)&&valid(previous.chapters)&&geometryMatches(previous.chapters)&&(!candidates.length||(previousAge>=0&&previousAge<15000&&(dom||titleMatches(previous.chapters))))){
     chosen={chapters:previous.chapters,source:previous.source,key:previous.key,retained:true};
   }
   if(chosen&&!chosen.retained)window.__touchBarVerifiedChapters={id,duration:v.duration,signature:signature(chosen.chapters),chapters:chosen.chapters,source:chosen.source,key:chosen.key,verifiedAt:Date.now()};

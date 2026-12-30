@@ -8,8 +8,8 @@ const auto=mark('AUTO_CHAPTERS',[[0,'Intro'],[30,'열대'],[70,'조훈'],[200,'2
 function run({hostname='www.youtube.com',pathname='/watch',v=video,playerID='abc',videoID='abc',ad=false,data={},initialID='abc',flexy=null,activeTitle='',fractions=null,nextResponse=null,playerResponse=null,windowState=null,svgPath=null,canvas=null,Path2DImpl=null,progressRect=null,chapterNodes=null,rawRects=null,knownHeatToken="",presentationEvents=null,fast=false,knownMetadataToken="",detailed=true,now=Date.now()}={}){
  const span=1000;
  const container=rawRects?{getBoundingClientRect:()=>({width:972}),querySelectorAll:()=>rawRects.map(r=>({getBoundingClientRect:()=>r}))}:fractions?{getBoundingClientRect:()=>({width:span}),querySelectorAll:()=>fractions.map((f,i)=>({getBoundingClientRect:()=>({left:f*span,right:(fractions[i+1]??1)*span-(i+1<fractions.length?2:0),top:0})}))}:null;
- const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,getWatchNextResponse:()=>nextResponse,querySelector:s=>s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
- return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_DIAGNOSTICS*/ true',JSON.stringify(detailed)).replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)).replace("/*CHAPTERBAR_FAST*/ false",JSON.stringify(fast)).replace('/*CHAPTERBAR_METADATA_TOKEN*/ ""',JSON.stringify(knownMetadataToken)),{URL,Date:{now:()=>now},location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'?p:s==='ytd-watch-flexy'?flexy:null}}));
+ const p={classList:{contains:()=>ad},getVideoData:()=>({video_id:playerID}),getPlayerResponse:()=>playerResponse,getWatchNextResponse:()=>nextResponse,querySelector:s=>s==='video.html5-main-video'?v:s==='.ytp-progress-bar'?{getBoundingClientRect:()=>progressRect}:({textContent:activeTitle}),querySelectorAll:s=>s==='.ytp-heat-map-chapter'?(chapterNodes||[]):s.startsWith('svg.')?(svgPath?[svgPath]:[]):container?[container]:[]};
+ return JSON.parse(vm.runInNewContext(code.replace('/*CHAPTERBAR_DIAGNOSTICS*/ true',JSON.stringify(detailed)).replace('/*CHAPTERBAR_HEAT_TOKEN*/ ""',JSON.stringify(knownHeatToken)).replace("/*CHAPTERBAR_FAST*/ false",JSON.stringify(fast)).replace('/*CHAPTERBAR_METADATA_TOKEN*/ ""',JSON.stringify(knownMetadataToken)),{URL,Date:{now:()=>now},location:{hostname,pathname,href:`https://${hostname}${pathname}?v=${videoID}`},Path2D:Path2DImpl,window:Object.assign(windowState||{},{ytInitialPlayerResponse:{videoDetails:{videoId:initialID}},ytInitialData:data}),document:{...(presentationEvents?{addEventListener:(name,fn)=>presentationEvents[name]=fn}:{}),createElement:()=>canvas,querySelector:s=>s==='video.html5-main-video'?v:s==='#movie_player'||s==='#shorts-player'?p:s==='ytd-watch-flexy'?flexy:null}}));
 }
 assert.equal(run().active,true);
 assert.equal(run({pathname:'/'}).active,false);
@@ -152,6 +152,13 @@ const newVideo=run({windowState:deltaCache,v:actualVideo,videoID:'new',playerID:
 assert.equal(newVideo.heatImage,'');assert.equal(newVideo.heatToken,'');
 console.log('PASS: heat raster acknowledgement, cache loss, reset, wrong token, new tab and video');
 
+const pageEvents={},pageWindow={addEventListener:(name,fn)=>pageEvents[name]=fn};
+const page={windowState:pageWindow};
+assert.equal(run(page).presentationRevision,0);
+pageEvents.pageshow({persisted:false});
+assert.equal(run(page).presentationRevision,0);
+pageEvents.pageshow({persisted:true});
+assert.equal(run(page).presentationRevision,1);
 const lifecycleWindow={},presentationEvents={};
 const lifecycle={windowState:lifecycleWindow,presentationEvents};
 assert.equal(run(lifecycle).presentationRevision,0);
@@ -336,6 +343,10 @@ console.log('PASS: periodic heat retry, retained calibrated graph, resend, resta
 {
   const ctx={...canvas.getContext(),moveTo(){},lineTo(){},closePath(){},fill(){}};
   const args={data:overlay([marker]),windowState:{},canvas:{...canvas,getContext:()=>ctx},Path2DImpl:PathMock,now:0};
+  const short=run({...args,pathname:'/shorts/abc',windowState:{},data:overlay([manual,marker]),fractions:[0,.4,.8],activeTitle:'Old'});
+  assert.equal(short.heatSource,'server-markers');
+  assert.deepEqual(short.chapters,[]);
+  assert.equal(short.diagnostics.activeTitle,null);
   const estimate=run(args);
   assert.equal(estimate.heatSource,'server-markers');
   assert.equal(run({...args,knownHeatToken:estimate.heatToken}).heatImage,undefined);

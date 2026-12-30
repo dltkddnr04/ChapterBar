@@ -669,6 +669,31 @@ static unsigned long visibleInk(NSData *pixelData){
     for(NSUInteger i=0;i+3<pixelData.length;i+=4)sum+=bytes[i]+bytes[i+1]+bytes[i+2];
     return sum;
 }
+static void test_metadata_swap(void){
+    PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,604,30)];
+    NSWindow *window=[[NSWindow alloc] initWithContentRect:v.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+    window.contentView=v;
+    NSArray *chapters=@[ch(0,@"One"),ch(100,@"Two"),ch(200,@"Three")];
+    v.displayMode=CB_MODE_CAROUSEL;
+    [v acceptState:state(chapters,130)];
+    (void)modePixels(v,2,NO);
+    for(NSNumber *mode in @[@(CB_MODE_WIDE),@(CB_MODE_CAROUSEL)]){
+        BOOL losing=mode.intValue==CB_MODE_WIDE;
+        [v acceptState:state(losing?@[]:chapters,130)];
+        v.displayMode=mode.intValue;
+        double t=[[v valueForKey:@"modeStart"] doubleValue];
+        for(int i=1;i<=12;i++){
+            [v animateFrameAt:t+CB_SWAP_FADE_SECONDS*i/6.];
+            (void)modePixels(v,2,NO);
+            BOOL cards=i<6?losing:!losing;
+            assert(v.renderedMode==(cards?CB_MODE_CAROUSEL:CB_MODE_WIDE));
+            if(cards)assert([v.carouselChapters isEqual:chapters]);
+            else assert(v.wideGeometryChapters.count==1);
+        }
+    }
+    [v clearState];
+    puts("PASS: metadata changes preserve outgoing cards and track until zero opacity");
+}
 static void test_mode_frames(void){
     PlaybackProbe *v=[[PlaybackProbe alloc] initWithFrame:NSMakeRect(0,0,604,30)];
     NSWindow *window=[[NSWindow alloc] initWithContentRect:v.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
@@ -1421,6 +1446,7 @@ static void test_clock_layout(void){
 int main(void){@autoreleasepool{
     test_chapter_lookup();
     test_playback_delivery();
+    test_metadata_swap();
     test_mode_frames();
     test_drag_fade_wake();
     test_sliding_clock();

@@ -117,6 +117,11 @@ static BOOL compactEscapeInsets(NSView *panel){
 }
 // A single item prevents the system from dropping the rightmost timeline independently.
 @implementation PlaybackPanel
+- (NSView *)hitTest:(NSPoint)point {
+    // A departing panel remains attached briefly after its target is retired.
+    if(self.layer&&self.layer.opacity==0)return nil;
+    return [super hitTest:point];
+}
 - (NSSize)intrinsicContentSize { return NSMakeSize(self.widthBudget,30); }
 - (void)layout {
     [super layout];

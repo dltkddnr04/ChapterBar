@@ -51,7 +51,7 @@ function environment(kind,sparse){
   const player={classList:{contains(){return false;}},contains:x=>x===bar||nodes.includes(x),
     getVideoData(){counts.playerReads++;return {video_id:'abc'};},
     getPlayerResponse(){counts.playerReads++;return null;},getWatchNextResponse(){counts.playerReads++;return null;},
-    querySelector(s){counts.queries++;if(s==='.ytp-progress-bar')return bar;if(s==='.ytp-chapter-title-content')return sparse?null:{textContent:'Chapter '+Math.max(0,fixture.starts.findLastIndex(t=>t<=video.currentTime))+(metadataVersion?' updated':'')};return null;},
+    querySelector(s){counts.queries++;if(s==='video.html5-main-video')return video;if(s==='.ytp-progress-bar')return bar;if(s==='.ytp-chapter-title-content')return sparse?null:{textContent:'Chapter '+Math.max(0,fixture.starts.findLastIndex(t=>t<=video.currentTime))+(metadataVersion?' updated':'')};return null;},
     querySelectorAll(s){counts.queries++;return !sparse&&s==='.ytp-chapters-container'?[container]:[];}};
   const document=on({visibilityState:'visible',hasFocus:()=>true,elementFromPoint:()=>bar,
     querySelector(s){counts.queries++;return s==='video.html5-main-video'?video:s==='#movie_player'?player:null;}});
