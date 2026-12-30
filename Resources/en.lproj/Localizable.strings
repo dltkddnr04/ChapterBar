@@ -1,4 +1,3 @@
-"Restore Default Touch Bar" = "Restore Default Touch Bar";
 "Enable ChapterBar" = "Enable ChapterBar";
 "On" = "On";
 "Off" = "Off";
@@ -18,7 +17,6 @@
 "Updates" = "Updates";
 "Check for Updates…" = "Check for Updates…";
 "Automatic Updates" = "Automatic Updates";
-"Reopen Touch Bar" = "Reopen Touch Bar";
 "Quit ChapterBar" = "Quit ChapterBar";
 "OK" = "OK";
 "Enable Automatic Updates?" = "Enable Automatic Updates?";
@@ -75,3 +73,7 @@
 "Video" = "Video";
 "Chapter %lu" = "Chapter %lu";
 "Couldn’t start the task." = "Couldn’t start the task.";
+"Playback Bar Items" = "Playback Bar Items";
+"Playback Bar" = "Playback Bar";
+"Chapter Names" = "Chapter Names";
+"Heatmap" = "Heatmap";

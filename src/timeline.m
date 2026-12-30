@@ -700,7 +700,7 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
 // and label strips stay reusable, and all horizontal gesture geometry stays put.
 - (double)targetTrackLift {
     double wide=_renderedMode==CB_MODE_WIDE?self.modeLabelAlpha:0;
-    return cb_track_lift(_trackHasLabels,_heatImage!=nil,wide);
+    return cb_track_lift(_trackHasLabels,!_hideHeatmap&&_heatImage!=nil,wide);
 }
 - (CBTrackLayout)trackLayout {
     double lift=[self targetTrackLift]+_trackCorrection,height=NSHeight(self.bounds);
@@ -723,6 +723,23 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
     if(_renderedMode==CB_MODE_TIMELINE)self.staticView.needsDisplay=YES;
     self.needsDisplay=YES;
 }
+- (void)setHideChapterNames:(BOOL)hidden {
+    if(_hideChapterNames==hidden)return;
+    _hideChapterNames=hidden;
+    _trackLabelGeometry=nil;
+    if(_renderedMode==CB_MODE_CAROUSEL)return;
+    self.staticView.needsDisplay=YES;
+    self.needsDisplay=YES;
+}
+- (void)setHideHeatmap:(BOOL)hidden {
+    if(_hideHeatmap==hidden)return;
+    double oldLift=[self targetTrackLift]+_trackCorrection;
+    _hideHeatmap=hidden;
+    if(hidden){[self stopHeatFade];_wideHeatStrip=nil;}
+    if(!_heatImage||_renderedMode==CB_MODE_CAROUSEL)return;
+    [self reflowTrackFrom:oldLift];
+    [self invalidateHeatLayer];
+}
 // A boundary need not have a title, and a dense track may not fit even one
 // grapheme. Check once per settled geometry. Keep the row stable while the
 // clock or title animates, including the frame when labels have zero alpha.
@@ -734,7 +751,7 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
     // A single Timeline title always lives in the header. With several
     // chapters reserve the row across seeks, even when the only known
     // title happens to be active and is temporarily drawn above.
-    NSUInteger count=(_renderedMode==CB_MODE_TIMELINE&&chapters.count==1)?0:chapters.count;
+    NSUInteger count=(_hideChapterNames||(_renderedMode==CB_MODE_TIMELINE&&chapters.count==1))?0:chapters.count;
     for(NSUInteger i=0;i<count;i++){
         NSString *title=chapters[i][@"title"];
         if(!title.length||segments[i].width<=0||[title rangeOfCharacterFromSet:ink].location==NSNotFound)continue;
@@ -857,9 +874,11 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
                             double oldLift=[view targetTrackLift]+view.trackCorrection;
                             view.heatImage=[[NSImage alloc] initWithCGImage:raster size:NSMakeSize(CGImageGetWidth(raster),CGImageGetHeight(raster))];
                             view.heatImageKey=token;
-                            if(prior)[view startHeatFade:prior];
-                            else [view reflowTrackFrom:oldLift];
-                            [view invalidateHeatLayer];
+                            if(!view.hideHeatmap){
+                                if(prior)[view startHeatFade:prior];
+                                else [view reflowTrackFrom:oldLift];
+                                [view invalidateHeatLayer];
+                            }
                         }else view.heatDecodeRetryAt=CACurrentMediaTime()+2;
                     }
                     if(raster)CGImageRelease(raster);
@@ -876,7 +895,7 @@ static BOOL CBFieldEqual(NSDictionary *a,NSDictionary *b,NSString *key){
     }
     BOOL redraw=![self canReusePlaybackFrame:obj];
     self.state=obj;self.received=now;
-    if(same&&oldHeat&&!self.heatImage){
+    if(!_hideHeatmap&&same&&oldHeat&&!self.heatImage){
         double wide=_renderedMode==CB_MODE_WIDE?self.modeLabelAlpha:0;
         [self reflowTrackFrom:cb_track_lift(_trackHasLabels,true,wide)+_trackCorrection];
     }
@@ -1098,7 +1117,7 @@ static void CBPaintBand(const TBSegment *segments,NSUInteger count,NSUInteger fi
     CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
     if(_paintedTrackLift){CGContextSaveGState(ctx);CGContextTranslateCTM(ctx,0,_paintedTrackLift);}
     NSRect heatRect=NSMakeRect(x,y+7,span,rows.heatHeight);
-    if(self.heatImage&&NSIntersectsRect(heatRect,CGContextGetClipBoundingBox(NSGraphicsContext.currentContext.CGContext))){
+    if(!_hideHeatmap&&self.heatImage&&NSIntersectsRect(heatRect,CGContextGetClipBoundingBox(NSGraphicsContext.currentContext.CGContext))){
         [NSGraphicsContext saveGraphicsState];
         if(!self.geometryMask)self.geometryMask=CBHeatMask(self.geometrySegments);
         [self.geometryMask addClip];
@@ -1377,6 +1396,7 @@ static NSDictionary *CBBottomText(void){
         id title=self.state[@"diagnostics"][@"activeTitle"];
         if([title isKindOfClass:NSString.class])activeChapter=title;
     }
+    if(_hideChapterNames)activeChapter=@"";
     CGFloat lift=header?0:self.trackLayout.lift;
     CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
     if(lift){CGContextSaveGState(ctx);CGContextTranslateCTM(ctx,0,lift);}
@@ -1386,7 +1406,7 @@ static NSDictionary *CBBottomText(void){
         CBPaintBand(cachedSegments,currentChapter+1,0,y,1,activeCenter,YES);
     }
     // Keep both text snapshots while exchanging the active/inactive roles.
-    long activeLabelIndex=([self.state[@"chapters"] count]>0&&currentChapter!=NSNotFound)?(long)currentChapter:-1;
+    long activeLabelIndex=(!_hideChapterNames&&[self.state[@"chapters"] count]>0&&currentChapter!=NSNotFound)?(long)currentChapter:-1;
     TBChapterKey requested={activeLabelIndex,activeChapter.hash};
     TBChapterFade before=_chapterFade;
     // For an exceptionally wide incoming title, keep both exchanging titles
@@ -1417,7 +1437,7 @@ static NSDictionary *CBBottomText(void){
     // Anticipate normal playback crossing into a chapter that needs the other
     // side. Fade out before the boundary so the new chapter never gets covered.
     double rate=[self.state[@"rate"] doubleValue];
-    if(!paused&&!seeking&&!self.dragging&&!self.pendingSeek&&rate>0&&currentChapter!=NSNotFound&&currentChapter+1<cs.count){
+    if(!_hideChapterNames&&!paused&&!seeking&&!self.dragging&&!self.pendingSeek&&rate>0&&currentChapter!=NSNotFound&&currentChapter+1<cs.count){
         NSUInteger next=currentChapter+1;double a=[cs[next][@"start"] doubleValue];
         double until=(a-time)/rate;
         if(until>=0&&until<=CB_CLOCK_WARMUP_SECONDS){

@@ -81,6 +81,7 @@ FOUNDATION_EXPORT NSData *CBTrackSegments(NSArray *chapters,double x,double span
 @property(strong) NSDictionary *state;
 @property(strong) NSImage *heatImage;
 @property(copy) NSString *heatImageKey;
+@property(nonatomic) BOOL hideChapterNames,hideHeatmap;
 @property(nonatomic,readonly) BOOL trackHasLabels;
 - (void)measureTrackLabels:(NSArray *)chapters geometry:(NSData *)geometry moving:(BOOL)moving;
 - (CBTrackLayout)trackLayout;

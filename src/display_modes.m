@@ -157,6 +157,7 @@ static void CBModeDrawText(Timeline *view,NSString *title,NSRect r,NSDictionary 
 }
 - (CGFloat)modeTitleWidth:(NSString *)text {return ceil([self modeTitleSize:text].width);}
 - (NSString *)wideTitleIn:(NSArray *)cs atIndex:(NSUInteger)i {
+    if(self.hideChapterNames)return @"";
     NSString *title=CBCardTitle(cs,i,NO);
     if(!title.length&&!self.dragging&&!self.pendingSeek&&![self.state[@"scrubbing"] boolValue]&&![self.state[@"scrubSettling"] boolValue]){
         id index=self.state[@"diagnostics"][@"activeIndex"],candidate=self.state[@"diagnostics"][@"activeTitle"];
@@ -654,7 +655,7 @@ typedef struct {NSSize widths;CGFloat minimum;} CBWideLabelRange;
             [self drawBottomLabel:CBCardTitle(cs,i,NO) inRect:CBModeRect(seg.left,0,seg.width,10) alpha:alpha moving:moving widths:widths];
         }
     }
-    if(self.heatImage)[self drawWideHeatInRect:CBModeRect(x,y+7,span,rows.heatHeight) resizingClock:changingClock&&!self.resizingTrack];
+    if(!self.hideHeatmap&&self.heatImage)[self drawWideHeatInRect:CBModeRect(x,y+7,span,rows.heatHeight) resizingClock:changingClock&&!self.resizingTrack];
     BOOL transient=moving||self.resizingTrack;
     [self drawTrackInRect:CBModeRect(x,y,span,5) geometry:self.wideGeometrySegments bars:bars time:time transient:transient];
     if(fill){

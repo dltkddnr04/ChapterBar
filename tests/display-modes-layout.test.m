@@ -595,6 +595,27 @@ static void test_track_rows(void){
             assert(NSEqualRects(back.dirty,NSMakeRect(0,(double)bar/scale,604,5)));
         }
     }
+    for(int mode=CB_MODE_TIMELINE;mode<=CB_MODE_WIDE;mode++){
+        TrackFrame *v=[[TrackFrame alloc] initWithFrame:NSMakeRect(0,0,604,30)];
+        v.reduced=YES;v.displayMode=mode;
+        v.hideChapterNames=YES;v.hideHeatmap=YES;
+        [v acceptState:state(cases[2],60)];
+        v.heatImage=red;
+        for(int mask=0;mask<4;mask++){
+            v.hideHeatmap=!(mask&1);v.hideChapterNames=!(mask&2);
+            NSData *pixels=modePixels(v,2,NO);
+            assert(v.trackHasLabels==!!(mask&2));
+            assert(v.heatImage==red);
+            double expected=cb_track_lift(mask&2,mask&1,mode==CB_MODE_WIDE);
+            assert(v.trackLayout.lift==expected);
+            const unsigned char *bytes=pixels.bytes;
+            BOOL painted=NO;
+            for(NSUInteger i=0;i<pixels.length;i+=4)
+                if(bytes[i]>240&&bytes[i+1]<10&&bytes[i+2]<10){painted=YES;break;}
+            assert(painted==!!(mask&1));
+        }
+    }
+    puts("PASS: saved track choices apply before metadata and toggle independently on a paused video");
     puts("PASS: track, buffered band, heat and chapter gaps align in all row combinations at 1x, 2x and 3x");
 }
 static void test_track_reflow(void){

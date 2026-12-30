@@ -87,6 +87,7 @@ s=$(curl -fsSL https://dltkddnr04.github.io/ChapterBar/i) && bash -c "$s" -- --t
 ## Playback and settings
 
 - **Playback** — Tap play to pause or resume. Scrubbing restores the previous playback state on release. Seeking in YouTube also moves the Touch Bar.
+- **Playback Bar Items** lets you toggle chapter names and the heatmap independently in Timeline and Wide. Your choices persist even when a video lacks those features. The playback bar stays on.
 - **Time Display** — Tap the clock in Wide or Chapter Carousel to switch all three modes between elapsed and remaining time. You can also choose the format or lock touch switching from the menu bar.
 - **Touch learning** — The hold threshold starts at 176.5 ms and adapts using up to 128 touches from the last seven days. Choose **Settings → Reset Touch Learning** to restore the default.
 - **Updates → Automatic Updates** — Off by default. When enabled, ChapterBar checks about 20 seconds after launch and every 30 minutes thereafter, then installs while idle.
@@ -100,7 +101,7 @@ ChapterBar uses private macOS interfaces, so compatibility can vary by system ve
 <details>
 <summary>Touch Bar not showing</summary>
 
-ChapterBar menu bar icon → **Reopen Touch Bar**.
+Check **Enable ChapterBar** in the menu bar. If already checked, turn it off and back on.
 
 </details>
 

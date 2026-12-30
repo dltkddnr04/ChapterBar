@@ -90,11 +90,9 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     [self invalidatePresentation];[self.setupWizard show];
 }
 - (void)updateStatusMenu {
-    // enabled is the user's auto-display preference, not the unreliable cached
-    // private modal visibility. Keep explicit recovery available while enabled.
-    self.modeMenuItem.title=self.enabled?NSLocalizedString(@"Restore Default Touch Bar", nil):NSLocalizedString(@"Enable ChapterBar", nil);
-    self.modeMenuItem.action=self.enabled?@selector(returnToSystem:):@selector(toggle:);
-    self.reopenMenuItem.hidden=!self.enabled;
+    self.modeMenuItem.state=self.enabled?NSControlStateValueOn:NSControlStateValueOff;
+    self.namesItem.state=self.timeline.hideChapterNames?NSControlStateValueOff:NSControlStateValueOn;
+    self.heatItem.state=self.timeline.hideHeatmap?NSControlStateValueOff:NSControlStateValueOn;
     self.autoUpdateMenuItem.state=self.autoUpdateEnabled?NSControlStateValueOn:NSControlStateValueOff;
     self.clockLockItem.state=self.timeline.clockLocked?NSControlStateValueOn:NSControlStateValueOff;
     for(NSMenuItem *item in self.clockMenu.itemArray){
@@ -102,6 +100,16 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         item.state=item.tag==(NSInteger)self.timeline.remainingTime?NSControlStateValueOn:NSControlStateValueOff;
     }
     for(NSMenuItem *item in self.displayModeMenu.itemArray)item.state=item.tag==self.timeline.displayMode?NSControlStateValueOn:NSControlStateValueOff;
+}
+- (void)toggleNames:(id)sender {
+    self.timeline.hideChapterNames=!self.timeline.hideChapterNames;
+    [NSUserDefaults.standardUserDefaults setBool:self.timeline.hideChapterNames forKey:@"hideChapterNamesV1"];
+    [self updateStatusMenu];
+}
+- (void)toggleHeat:(id)sender {
+    self.timeline.hideHeatmap=!self.timeline.hideHeatmap;
+    [NSUserDefaults.standardUserDefaults setBool:self.timeline.hideHeatmap forKey:@"hideHeatmapV1"];
+    [self updateStatusMenu];
 }
 - (void)chooseClock:(NSMenuItem *)sender {
     [self.timeline selectRemainingTime:sender.tag==1];
@@ -161,6 +169,8 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.autoUpdateEnabled=[NSUserDefaults.standardUserDefaults boolForKey:@"autoUpdateEnabledV1"];
     self.timeline=[[Timeline alloc] initWithFrame:NSMakeRect(0,0,555,30)];
     self.timeline.displayMode=cb_display_mode([NSUserDefaults.standardUserDefaults integerForKey:@"displayModeV1"]);
+    self.timeline.hideChapterNames=[NSUserDefaults.standardUserDefaults boolForKey:@"hideChapterNamesV1"];
+    self.timeline.hideHeatmap=[NSUserDefaults.standardUserDefaults boolForKey:@"hideHeatmapV1"];
     self.timeline.allowedTouchTypes=NSTouchTypeMaskDirect;
     __weak Delegate *weakSelf=self;self.timeline.command=^(NSString *op,double t,NSString *gesture){[weakSelf send:op time:t gesture:gesture];};
     self.timeline.remainingTime=[NSUserDefaults.standardUserDefaults boolForKey:@"remainingTimeV1"];
@@ -238,6 +248,14 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
         [self.displayModeMenu addChoice:modeNames[i] target:self action:@selector(chooseDisplayMode:)].tag=i;
     }
     display.submenu=self.displayModeMenu;[menu addItem:display];
+    NSMenuItem *parts=[menu addCommand:NSLocalizedString(@"Playback Bar Items", nil) target:nil action:NULL];
+    CBStatusMenu *items=[[CBStatusMenu alloc] initWithTitle:parts.title];
+    items.autoenablesItems=NO;
+    NSMenuItem *bar=[items addChoice:NSLocalizedString(@"Playback Bar", nil) target:nil action:NULL];
+    bar.state=NSControlStateValueOn;bar.enabled=NO;
+    self.namesItem=[items addChoice:NSLocalizedString(@"Chapter Names", nil) target:self action:@selector(toggleNames:)];
+    self.heatItem=[items addChoice:NSLocalizedString(@"Heatmap", nil) target:self action:@selector(toggleHeat:)];
+    parts.submenu=items;
     NSMenuItem *clockItem=[[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"Time Display", nil) action:NULL keyEquivalent:@""];
     self.clockMenu=[[CBStatusMenu alloc] initWithTitle:NSLocalizedString(@"Time Display", nil)];
     NSArray *clockNames=@[NSLocalizedString(@"Elapsed Time", nil),NSLocalizedString(@"Remaining Time", nil)];
@@ -261,8 +279,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.autoUpdateMenuItem=[updates addChoice:NSLocalizedString(@"Automatic Updates", nil) target:self action:@selector(toggleAutoUpdate:)];
     updatesItem.submenu=updates;[menu addItem:updatesItem];
     [menu addItem:NSMenuItem.separatorItem];
-    self.modeMenuItem=[menu addCommand:@"" target:self action:@selector(toggle:)];
-    self.reopenMenuItem=[menu addCommand:NSLocalizedString(@"Reopen Touch Bar", nil) target:self action:@selector(manual:)];
+    self.modeMenuItem=[menu addChoice:NSLocalizedString(@"Enable ChapterBar", nil) target:self action:@selector(toggle:)];
     [menu addCommand:NSLocalizedString(@"Quit ChapterBar", nil) target:self action:@selector(quit:)];
     for(NSMenuItem *item in menu.itemArray)item.submenu.delegate=self;
     self.status.menu=menu;[self updateStatusMenu];[self startAutoUpdater];
@@ -343,7 +360,12 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
 }
 // Focus/enable transitions invalidate any outstanding sample without losing the
 // in-flight command's completion (which independently owns the busy flag).
-- (void)toggle:(id)sender {self.enabled=!self.enabled;[NSUserDefaults.standardUserDefaults setBool:self.enabled forKey:@"displayEnabledV1"];if(!self.enabled)[self invalidatePresentation];else {[self resetBridgeBackoff];[self tick:nil];}[self updateStatusIcon];}
+- (void)toggle:(id)sender {
+    if(self.enabled){[self returnToSystem:sender];return;}
+    self.enabled=YES;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"displayEnabledV1"];
+    [self resetBridgeBackoff];[self tick:nil];[self updateStatusIcon];
+}
 - (void)returnToSystem:(id)sender {
     self.enabled=NO;[NSUserDefaults.standardUserDefaults setBool:NO forKey:@"displayEnabledV1"];[self updateStatusIcon];BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
 }
@@ -354,7 +376,7 @@ static NSImage *chapterBarStatusImage(BOOL enabled){
     self.reopenNotBefore=0;[self resetBridgeBackoff];
     NSLog(@"manual reopen: cached presented=%d",self.presented);
     BOOL wasPresented=self.presented;[self invalidatePresentation];if(!wasPresented)[self dismissModal];
-    // The menu item can also be invoked while another app is foreground.
+    // The optional tray button can also be invoked while another app is foreground.
     // Explicitly restore Safari; polling will validate the active video before showing.
     if(![self safariFront]){
         NSRunningApplication *safari=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Safari"].firstObject;

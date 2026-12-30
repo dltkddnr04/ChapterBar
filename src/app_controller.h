@@ -17,7 +17,7 @@
 @property(strong) NSStatusItem *status;
 @property(strong) CBStatusMenu *displayModeMenu,*clockMenu;
 @property(strong) NSMenuItem *clockLockItem;
-@property(strong) NSMenuItem *modeMenuItem,*reopenMenuItem,*updateMenuItem;
+@property(strong) NSMenuItem *modeMenuItem,*namesItem,*heatItem,*updateMenuItem;
 @property BOOL updating,autoUpdateEnabled,updateMenuTracking;
 @property(nonatomic) BOOL autoUpdateDrainingPoll;
 @property(strong) NSMenuItem *autoUpdateMenuItem;
